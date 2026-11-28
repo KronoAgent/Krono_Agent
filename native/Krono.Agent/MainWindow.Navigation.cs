@@ -18,8 +18,8 @@ public sealed partial class MainWindow
 
     void InitializeAppNavigation()
     {
-        KronoInputMotion.AttachFlatHover(AppBack);
-        KronoInputMotion.AttachFlatHover(AppForward);
+        KronoInputMotion.AttachFlatHover(AppBack, hoverWhenDisabled: true);
+        KronoInputMotion.AttachFlatHover(AppForward, hoverWhenDisabled: true);
         InitializeNavigationHitRegion();
         InitializeNavigationHints();
         AppBack.Click += (_, _) => NavigateHistory(-1);

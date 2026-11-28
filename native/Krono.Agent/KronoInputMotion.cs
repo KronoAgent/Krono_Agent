@@ -674,7 +674,7 @@ internal static class KronoInputMotion
         AttachFlatHover(button);
     }
 
-    internal static void AttachFlatHover(ButtonBase button)
+    internal static void AttachFlatHover(ButtonBase button, bool hoverWhenDisabled = false)
     {
         if (StyledButtons.TryGetValue(button, out _)) return;
         button.Template = (ControlTemplate)Application.Current.Resources["KronoFlatIconTemplate"];
@@ -688,14 +688,15 @@ internal static class KronoInputMotion
             if (tint is null || paint is null) return;
             if (content is not null) content.Opacity = button.IsEnabled ? 1 : .45;
             var highContrast = new AccessibilitySettings().HighContrast;
-            var role = down ? "ButtonBackgroundPressed" : "ButtonBackgroundPointerOver";
+            var pressed = button.IsEnabled && down;
+            var hovered = over && (button.IsEnabled || hoverWhenDisabled);
+            var role = pressed ? "ButtonBackgroundPressed" : "ButtonBackgroundPointerOver";
             var color = ((SolidColorBrush)KronoDesign.ThemeBrush(role, button.ActualTheme)).Color;
-            var visible = button.IsEnabled && (over || down);
-            var lift = button.IsEnabled && over && !down && !highContrast ? -2 : 0;
+            var lift = hovered && !pressed && !highContrast ? -2 : 0;
             KronoPressSurface.LiftFace(tint, lift, immediate);
             if (content is not null) KronoPressSurface.LiftFace(content, lift, immediate);
             if (highContrast) color = Microsoft.UI.Colors.Transparent;
-            else if (!visible) color.A = 0;
+            else if (!hovered && !pressed) color.A = 0;
             var from = paint.Color;
             motion?.Stop();
             paint.Color = color;

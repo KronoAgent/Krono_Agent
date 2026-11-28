@@ -1,4 +1,4 @@
-﻿param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
+param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -33,6 +33,12 @@ public static class KronoWindowCapture {
         var entries = new Input[] {
             Key(control, 0), Key(key, 0), Key(key, 2), Key(control, 2)
         };
+        return SendInput((uint)entries.Length, entries, Marshal.SizeOf(typeof(Input))) == entries.Length;
+    }
+    public static bool PressAltArrow(bool left) {
+        const ushort alt = 0x12;
+        ushort arrow = left ? (ushort)0x25 : (ushort)0x27;
+        var entries = new Input[] { Key(alt, 0), Key(arrow, 1), Key(arrow, 3), Key(alt, 2) };
         return SendInput((uint)entries.Length, entries, Marshal.SizeOf(typeof(Input))) == entries.Length;
     }
     public static bool PressSideButton(uint button) {
@@ -512,19 +518,29 @@ function Capture([string]$Name, [switch]$Screen) {
     $bitmap.Save((Join-Path $ReportDirectory $Name), [Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bitmap.Dispose()
 }
-function ClickNavigationButton([string]$Id, [switch]$CaptureHover) {
+function MoveToNavigationButton([string]$Id) {
     $bounds = WaitForBounds $Id
-    if (!(Find $Id).Current.IsEnabled) { throw "Expected $Id to be enabled" }
     if (![KronoWindowCapture]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
         throw "Could not move the pointer to $Id"
     }
     [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
-    if ($CaptureHover) {
-        $hint = if ($Id -eq 'AppBack') { 'Go back (Alt+Left)' } else { 'Go forward (Alt+Right)' }
-        Find $hint -ByName | Out-Null
-        Capture "native-$Id-hover.png" -Screen
+}
+function CaptureNavigationHover([string]$Id, [string]$FileName) {
+    $shortcut = if ($Id -eq 'AppBack') { 'Alt+Left' } else { 'Alt+Right' }
+    $action = if ($Id -eq 'AppBack') { 'Go back' } else { 'Go forward' }
+    Find "$action ($shortcut)" -ByName | Out-Null
+    Start-Sleep -Milliseconds 1000
+    Capture $FileName -Screen
+    $duplicate = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $shortcut)
+    if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $duplicate)) {
+        throw "A second tooltip displayed $shortcut"
     }
+}
+function ClickNavigationButton([string]$Id, [switch]$CaptureHover) {
+    if (!(Find $Id).Current.IsEnabled) { throw "Expected $Id to be enabled" }
+    MoveToNavigationButton $Id
+    Start-Sleep -Milliseconds 150
+    if ($CaptureHover) { CaptureNavigationHover $Id "native-$Id-hover.png" }
     if (![KronoWindowCapture]::ClickMouse(2, 4, 0)) { throw "Windows did not send a click to $Id" }
 }
 function TestWorkspaceInputs {
@@ -756,6 +772,19 @@ public static class PluginFixture {
     $windowPattern = $script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
     if ($windowPattern.Current.WindowVisualState -ne [Windows.Automation.WindowVisualState]::Maximized) { throw 'Krono did not open maximized' }
     Find 'EmailInput' | Out-Null
+    if ($env:KRONO_SMOKE_SCOPE -eq 'title-navigation-ui') {
+        if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate Krono to test disabled title-bar arrows' }
+        $email = WaitForBounds 'EmailInput'
+        [KronoWindowCapture]::SetCursorPos([int]($email.Left + 10), [int]($email.Top + 10)) | Out-Null
+        Capture 'native-title-navigation-disabled.png' -Screen
+        foreach ($id in @('AppBack', 'AppForward')) {
+            if ((Find $id).Current.IsEnabled) { throw "Expected $id to be disabled before signing in" }
+            MoveToNavigationButton $id
+            CaptureNavigationHover $id "native-$id-disabled-hover.png"
+            if (![KronoWindowCapture]::ClickMouse(2, 4, 0)) { throw "Windows did not send a click to $id" }
+            Find 'EmailInput' | Out-Null
+        }
+    }
     if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
@@ -1428,7 +1457,12 @@ public static class PluginFixture {
             Find 'Sign out' -ByName | Out-Null
             ClickNavigationButton 'AppForward' -CaptureHover
             Find 'Appearance' | Out-Null
-            Write-Output 'NATIVE_SMOKE_PASS: title-bar Back and Forward pointer clicks and hints'
+            if (![KronoWindowCapture]::PressAltArrow($true)) { throw 'Windows did not send Alt+Left' }
+            Find 'Sign out' -ByName | Out-Null
+            Start-Sleep -Milliseconds 250
+            if (![KronoWindowCapture]::PressAltArrow($false)) { throw 'Windows did not send Alt+Right' }
+            Find 'Appearance' | Out-Null
+            Write-Output 'NATIVE_SMOKE_PASS: title-bar hover when disabled, single hints, pointer clicks, and shortcuts'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'visual-ui') {

@@ -79,6 +79,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="KeyboardAcceleratorPlacementMode" Value="Hidden"/>
     </Style>
     <Style x:Key="KronoButtonBase" TargetType="ButtonBase">
         <Setter Property="Template" Value="{StaticResource KronoPressTemplate}" />
