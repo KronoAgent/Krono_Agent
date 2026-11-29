@@ -114,8 +114,8 @@ public sealed partial class MainPage
 
     void InitializeNavigationIconMotion()
     {
+        KronoToolTips.TrackNavigationItems(Nav);
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>()) {
-            KronoToolTips.SetNavigationItem(item);
             if (item.Tag is "chats" or "settings")
                 AutomationProperties.SetAutomationId(item, "Nav-" + item.Tag);
             if (item.Icon is PathIcon icon) {

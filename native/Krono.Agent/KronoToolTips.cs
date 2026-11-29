@@ -52,13 +52,37 @@ public static class KronoToolTips
     internal static void Set(FrameworkElement owner, object? content) =>
         Hints.GetValue(owner, static element => new HintRegistration(element)).Set(content?.ToString());
 
-    internal static void SetNavigationItem(NavigationViewItem item)
+    internal static void TrackNavigationItems(NavigationView nav)
     {
-        // An explicit, disabled tooltip suppresses the compact pane's suggested tooltip.
-        ToolTipService.SetToolTip(item, new ToolTip { IsEnabled = false });
-        var registration = Hints.GetValue(item, static element => new HintRegistration(element));
-        registration.PlaceBeside = true;
-        if (item.Content is string label) registration.Set(label);
+        var items = nav.MenuItems.Concat(nav.FooterMenuItems).OfType<NavigationViewItem>().ToArray();
+        var registrations = items.Select(item => {
+            ToolTipService.SetToolTip(item, new ToolTip { IsEnabled = false });
+            var registration = Hints.GetValue(item, static element => new HintRegistration(element));
+            registration.PlaceBeside = true;
+            if (item.Content is string label) registration.Set(label);
+            return (Item: item, Hint: registration);
+        }).ToArray();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        HintRegistration? current = null;
+        timer.Tick += (_, _) => {
+            HintRegistration? next = null;
+            if (nav.Visibility == Visibility.Visible && MainWindow.Instance is { } window &&
+                GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(window) && GetCursorPos(out var cursor)) {
+                var point = new Windows.Foundation.Point(cursor.X, cursor.Y);
+                foreach (var (item, hint) in registrations) {
+                    if (item.Visibility != Visibility.Visible || !hint.Contains(point)) continue;
+                    next = hint;
+                    break;
+                }
+            }
+            if (ReferenceEquals(next, current)) return;
+            current?.EndHover();
+            current = next;
+            current?.BeginHover();
+        };
+        nav.Loaded += (_, _) => timer.Start();
+        nav.Unloaded += (_, _) => { timer.Stop(); current?.EndHover(); current = null; };
+        if (nav.IsLoaded) timer.Start();
     }
 
     // Own the mouse delay and the popup together so native tooltip timers cannot
@@ -68,6 +92,9 @@ public static class KronoToolTips
 
     [DllImport("user32.dll")]
     static extern bool GetCursorPos(out ScreenPoint point);
+
+    [DllImport("user32.dll")]
+    static extern nint GetForegroundWindow();
 
     sealed class HintRegistration
     {
@@ -95,15 +122,12 @@ public static class KronoToolTips
                     !bounds.Contains(new Windows.Foundation.Point(cursor.X, cursor.Y))) Reset();
             };
             var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
-                if (hovering || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse || string.IsNullOrEmpty(Label)) return;
-                hovering = true;
-                if (CanSwitchTo(owner)) Open();
-                else delay.Start();
+                if (!PlaceBeside && args.Pointer.PointerDeviceType == PointerDeviceType.Mouse) BeginHover();
             });
             owner.AddHandler(UIElement.PointerEnteredEvent, hover, true);
             owner.AddHandler(UIElement.PointerMovedEvent, hover, true);
             owner.AddHandler(UIElement.PointerExitedEvent,
-                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Reset()), true);
+                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => { if (!PlaceBeside) Reset(); }), true);
             owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
@@ -112,6 +136,23 @@ public static class KronoToolTips
             };
             owner.LostFocus += (_, _) => { if (!hovering) Reset(); };
         }
+
+        internal bool Contains(Windows.Foundation.Point point)
+        {
+            if (!owner.IsLoaded) return false;
+            peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
+            return peer?.GetBoundingRectangle().Contains(point) == true;
+        }
+
+        internal void BeginHover()
+        {
+            if (hovering || string.IsNullOrEmpty(Label)) return;
+            hovering = true;
+            if (CanSwitchTo(owner)) Open();
+            else delay.Start();
+        }
+
+        internal void EndHover() => Reset();
 
         internal void Set(string? label)
         {
@@ -151,7 +192,7 @@ public static class KronoToolTips
             if (hovering) {
                 Opened(owner);
                 peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-                hoverMonitor.Start();
+                if (!PlaceBeside) hoverMonitor.Start();
             }
         }
 
