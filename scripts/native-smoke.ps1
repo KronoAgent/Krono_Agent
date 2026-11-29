@@ -570,7 +570,7 @@ function TestTooltipHandoff {
         }
         [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
     }
-    MoveTestPointer (Find 'BrowserAddress')
+    MoveTestPointer (Find 'Search Google or enter an address' -ByName)
     Start-Sleep -Milliseconds 650
     $back = Find 'Back' -ByName
     $forward = Find 'Forward' -ByName
@@ -579,11 +579,11 @@ function TestTooltipHandoff {
     if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }
     MoveTestPointer $forward
     if (!(TestToolTip 'Forward' 300)) { Capture 'tooltip-failure.png' -Screen; throw 'The second tooltip did not open immediately' }
-    MoveTestPointer (Find 'BrowserAddress')
+    MoveTestPointer (Find 'Search Google or enter an address' -ByName)
     Start-Sleep -Milliseconds 650
     MoveTestPointer $back
     if (TestToolTip 'Back' 140) { throw 'The tooltip delay did not recover after leaving the controls' }
-    MoveTestPointer (Find 'BrowserAddress')
+    MoveTestPointer (Find 'Search Google or enter an address' -ByName)
 }
 function TestWorkspaceInputs {
     $shell = New-Object -ComObject WScript.Shell
@@ -622,16 +622,13 @@ function TestWorkspaceInputs {
     1..3 | ForEach-Object { Invoke 'Reload' -ByName }
     Find 'Search Google or enter an address' -ByName | Out-Null
     Capture 'native-browser-new-tab.png'
-    $deadline = (Get-Date).AddSeconds(30)
-    do {
-        Start-Sleep -Milliseconds 200
-        $browserAddress = Find 'BrowserAddress'
-    } while (!$browserAddress.Current.IsEnabled -and (Get-Date) -lt $deadline)
-    if (!$browserAddress.Current.IsEnabled) { throw 'Browser initialization did not finish' }
     TestTooltipHandoff
-    SetValue 'BrowserAddress' ($Fixture + '/probe')
-    PressEnterOn 'BrowserAddress'
+    $homeSearch = Find 'Search Google or enter an address' -ByName
+    $homeSearch.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Fixture + '/probe')
+    $homeSearch.SetFocus()
+    (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')
     Find 'Native browser fixture' -ByName | Out-Null
+    if (!(Find 'BrowserAddress').Current.IsEnabled) { throw 'Browser initialization did not finish' }
     $deadline = (Get-Date).AddSeconds(5)
     do { Start-Sleep -Milliseconds 100; $assertions = Invoke-RestMethod ($Fixture + '/assertions') } while (!$assertions.browserIsolated -and (Get-Date) -lt $deadline)
     if (!$assertions.browserIsolated) { throw 'Browser fixture did not prove host API / Node isolation' }
