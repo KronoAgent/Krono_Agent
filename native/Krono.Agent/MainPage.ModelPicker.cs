@@ -12,6 +12,8 @@ namespace Krono_Agent;
 public sealed partial class MainPage
 {
     readonly Dictionary<string, JsonArray> discoveredModels = new(StringComparer.Ordinal);
+    readonly Dictionary<string, long> modelCatalogRequests = new(StringComparer.Ordinal);
+    long modelCatalogRequest;
     readonly DispatcherTimer modelDiscoveryTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     bool discoveringChatModel;
     (string Provider, string Model)? absentLocalModel;
@@ -126,13 +128,16 @@ public sealed partial class MainPage
         var endpoint = workspace.Setting("native.endpoint." + id) is { Length: > 0 } custom ? custom : ProviderCatalog.Endpoint(id);
         var key = workspace.Key(id);
         if (key.Length == 0 && ProviderCatalog.RequiresKey(id, endpoint)) return [];
-        if (!refresh && !ProviderCatalog.AutomaticLocal(id) && discoveredModels.TryGetValue(id, out var cached)) return cached;
+        if (!refresh && !ProviderCatalog.AutomaticLocal(id) && discoveredModels.TryGetValue(id, out var cached) && cached.Count > 0) return cached;
         if (worker is null) return [];
         var generation = sessionGeneration;
+        var request = ++modelCatalogRequest;
+        modelCatalogRequests[id] = request;
         var result = await worker.Request(Guid.NewGuid().ToString(), "models",
             new { providerId = id, apiKey = key, endpoint, toolsEnabled = false });
         var models = result?.AsArray() ?? [];
-        if (generation == sessionGeneration) discoveredModels[id] = models;
+        if (generation == sessionGeneration && modelCatalogRequests.GetValueOrDefault(id) == request)
+            discoveredModels[id] = models;
         return models;
     }
 
@@ -257,7 +262,7 @@ public sealed partial class MainPage
                     reasoningFlyout?.Hide();
                     OpenModelSettings();
                 }));
-                ShowReasoningFlyout(panel, empty: true);
+                ShowChatModelFlyout(panel, empty: true);
                 return;
             }
             var capabilities = available.FirstOrDefault(item => item?["id"]?.ToString() == model)?["capabilities"];
@@ -272,7 +277,7 @@ public sealed partial class MainPage
             var initial = Array.FindIndex(efforts, name => name.Equals(saved, StringComparison.OrdinalIgnoreCase));
             var advanced = Button("Advanced…", async () => {
                 reasoningFlyout?.Hide();
-                await ChooseAdvancedModel(id, generation, available);
+                await ChooseAdvancedModel(id, generation);
             });
             if (supportsEffort) panel.Children.Add(KronoDesign.DiscreteSlider("Reasoning effort", labels, Math.Max(0, initial),
                 index => { reasoningEffort = efforts[index]; RememberChatChoices(); }));
@@ -284,8 +289,42 @@ public sealed partial class MainPage
                 panel.Children.Add(fast);
             }
             panel.Children.Add(advanced);
-            ShowReasoningFlyout(panel);
+            ShowChatModelFlyout(panel);
         } finally { choosingModel = false; }
+    }
+
+    void ShowChatModelFlyout(StackPanel panel, bool empty = false)
+    {
+        var picker = new KronoComboBox { Header = "Model", IsEnabled = false, PlaceholderText = "Loading models…" };
+        AutomationProperties.SetAutomationId(picker, "QuickChatModelPicker");
+        panel.Children.Insert(0, picker);
+        ShowReasoningFlyout(panel, empty);
+        var flyout = reasoningFlyout;
+        var generation = sessionGeneration;
+        var origin = loadedContext;
+        _ = Populate();
+
+        bool Current() => generation == sessionGeneration && origin == loadedContext &&
+            ReferenceEquals(Body.Content, chatView) && ReferenceEquals(reasoningFlyout, flyout);
+
+        async Task Populate()
+        {
+            try {
+                var entries = await ChatModelEntries();
+                if (!Current()) return;
+                picker.ItemsSource = ChatModelLabels(entries);
+                picker.SelectedIndex = Array.FindIndex(entries, entry => entry.Provider == provider && entry.Name == model);
+                picker.PlaceholderText = entries.Length == 0 ? "No models available" : "Choose an available model";
+                picker.IsEnabled = entries.Length > 0;
+                picker.SelectionChanged += (_, _) => {
+                    if (!Current() || picker.SelectedIndex < 0) return;
+                    var selected = entries[picker.SelectedIndex];
+                    flyout?.Hide();
+                    provider = selected.Provider;
+                    SelectChatModel(selected.Name);
+                };
+            } catch (Exception error) { if (Current()) Error(error); }
+        }
     }
 
     void ShowReasoningFlyout(StackPanel panel, bool empty = false)
@@ -307,26 +346,36 @@ public sealed partial class MainPage
         flyout.ShowAt(modelChoice);
     }
 
-    async Task ChooseAdvancedModel(string id, int generation, JsonArray available)
+    sealed record ChatModelEntry(string Provider, string Name, long Date);
+
+    async Task<ChatModelEntry[]> ChatModelEntries()
     {
-        if (generation != sessionGeneration || id != provider) return;
-        var origin = loadedContext;
         var optionsByProvider = await Task.WhenAll(ChatProviders().Select(async candidate => {
             try {
-                var catalog = candidate == id ? available : await DiscoverModels(candidate);
-                return ModelChoices(candidate, catalog, "").Select(name => (Provider: candidate, Name: name, Date: ModelDate(catalog, name))).ToArray();
+                var catalog = await DiscoverModels(candidate);
+                return ModelChoices(candidate, catalog, "").Select(name => new ChatModelEntry(candidate, name, ModelDate(catalog, name))).ToArray();
             } catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { return []; }
         }));
-        if (generation != sessionGeneration || origin != loadedContext || !ReferenceEquals(Body.Content, chatView)) return;
-        var entries = optionsByProvider.SelectMany(group => group)
+        return optionsByProvider.SelectMany(group => group)
             .GroupBy(entry => ModelIdentity(entry.Provider, entry.Name))
-            .Select(group => group.FirstOrDefault(entry => entry.Provider == id && entry.Name == model) is { Provider: not null } active
-                ? active : group.OrderBy(entry => entry.Provider == "local").First())
+            .Select(group => group.FirstOrDefault(entry => entry.Provider == provider && entry.Name == model)
+                ?? group.OrderBy(entry => entry.Provider == "local").First())
             .OrderByDescending(entry => entry.Date)
             .ThenByDescending(entry => entry.Name, Comparer<string>.Create(StrCmpLogicalW))
             .ToArray();
-        var labels = entries.Select(entry => entries.Count(other => other.Name == entry.Name) > 1
+    }
+
+    static string[] ChatModelLabels(ChatModelEntry[] entries) => entries.Select(entry =>
+        entries.Count(other => other.Name == entry.Name) > 1
             ? entry.Name + " · " + ProviderCatalog.Name(entry.Provider) : entry.Name).ToArray();
+
+    async Task ChooseAdvancedModel(string id, int generation)
+    {
+        if (generation != sessionGeneration || id != provider) return;
+        var origin = loadedContext;
+        var entries = await ChatModelEntries();
+        if (generation != sessionGeneration || origin != loadedContext || !ReferenceEquals(Body.Content, chatView)) return;
+        var labels = ChatModelLabels(entries);
         var options = new StackPanel { Width = 330, Spacing = 12 };
         var picker = new KronoComboBox { Header = "Model", ItemsSource = labels, SelectedIndex = Array.FindIndex(entries, entry => entry.Provider == id && entry.Name == model),
             PlaceholderText = "Choose an available model" };

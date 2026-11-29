@@ -887,7 +887,7 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
@@ -1558,6 +1558,39 @@ public static class PluginFixture {
             TestTooltipHandoff
             Capture 'tooltip-switch.png' -Screen
             Write-Output 'NATIVE_SMOKE_PASS: delayed first tooltip, immediate switch, and single-line input press captures'
+            return
+        }
+        if ($env:KRONO_SMOKE_SCOPE -eq 'mixed-model-ui') {
+            Invoke-RestMethod ($Fixture + '/seed-provider-settings') -Method Post | Out-Null
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'Ollama'
+            Find 'local-fixture-model' -ByName | Out-Null
+            SelectConfiguredModel 'local-fixture-model'
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            SelectNav 'Chats'
+            if ((Find 'ComposerModelButton').Current.Name -ne 'local-fixture-model') { throw 'Saving the OpenAI key changed the active chat model' }
+            Invoke 'ComposerModelButton'
+            $picker = Find 'QuickChatModelPicker'
+            $deadline = (Get-Date).AddSeconds(15)
+            while (!$picker.Current.IsEnabled -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if (!$picker.Current.IsEnabled) { throw 'The chat model list did not load' }
+            $popup = $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $popup.Expand()
+            $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'gpt-native-fixture-model')
+            $entry = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) |
+                Where-Object { $_.Current.ClassName -like '*ComboBoxItem' -and !$_.Current.IsOffscreen } | Select-Object -First 1
+            if (!$entry) { throw 'The chat model list omitted the configured OpenAI model while Ollama was selected' }
+            ($entry.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+            $deadline = (Get-Date).AddSeconds(5)
+            while ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model') { throw 'The chat did not switch to OpenAI' }
+            Write-Output 'NATIVE_SMOKE_PASS: configured OpenAI models appear in a chat with Ollama selected and can be selected'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'models-focus-scroll-ui') {
