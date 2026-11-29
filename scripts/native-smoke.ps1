@@ -149,7 +149,22 @@ function UseFixtureModel {
     # Make the cloud fixture selection explicit even when OpenAI is already displayed during local discovery.
     SelectChoice 'Provider' 'Anthropic'
     SelectChoice 'Provider' 'OpenAI'
-    SetValue 'ProviderKey' 'fixture-provider-key'
+    if (!$script:testedModelKeyInput) {
+        if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate the models fixture' }
+        $key = WaitForBounds 'ProviderKey'
+        [KronoWindowCapture]::SetCursorPos([int]($key.Left + $key.Width / 2), [int]($key.Top + $key.Height / 2)) | Out-Null
+        if (![KronoWindowCapture]::ClickMouse(2, 4, 0)) { throw 'Windows did not click the API-key field' }
+        $deadline = (Get-Date).AddSeconds(3)
+        do {
+            if ((Find 'ProviderKey').Current.HasKeyboardFocus) { break }
+            Start-Sleep -Milliseconds 50
+        } while ((Get-Date) -lt $deadline)
+        if (!(Find 'ProviderKey').Current.HasKeyboardFocus) { throw 'The API-key field did not receive focus on click' }
+        if (![KronoWindowCapture]::TypeText('fixture-provider-key')) { throw 'Windows did not type into the API-key field' }
+        $script:testedModelKeyInput = $true
+    } else {
+        SetValue 'ProviderKey' 'fixture-provider-key'
+    }
     Invoke 'Save key' -ByName
     $newer = Find 'gpt-native-fixture-model' -ByName
     $older = Find 'gpt-5-mini' -ByName
@@ -157,6 +172,13 @@ function UseFixtureModel {
     foreach ($id in @('gpt-image-1', 'gpt-4o-search-preview')) {
         $query = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $id)
         if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $query)) { throw "Specialized model $id appeared in the catalog" }
+    }
+    if (!$script:testedNavigationHint) {
+        $nav = WaitForBounds 'Nav-settings'
+        [KronoWindowCapture]::SetCursorPos([int]($nav.Left + $nav.Width / 2), [int]($nav.Top + $nav.Height / 2)) | Out-Null
+        [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
+        if (!(TestToolTip 'Settings' 3000)) { throw 'The sidebar did not use the shared tooltip' }
+        $script:testedNavigationHint = $true
     }
     SelectConfiguredModel 'gpt-native-fixture-model'
 }

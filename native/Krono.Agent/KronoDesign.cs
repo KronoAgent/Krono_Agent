@@ -363,7 +363,6 @@ public static class KronoDesign
         var scroll = content as ScrollViewer ?? new ScrollViewer { Content = content,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        scroll.AllowFocusOnInteraction = false;
         root.Children.Add(scroll);
         var top = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         var bottom = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };

@@ -52,6 +52,15 @@ public static class KronoToolTips
     internal static void Set(FrameworkElement owner, object? content) =>
         Hints.GetValue(owner, static element => new HintRegistration(element)).Set(content?.ToString());
 
+    internal static void SetNavigationItem(NavigationViewItem item)
+    {
+        // An explicit, disabled tooltip suppresses the compact pane's suggested tooltip.
+        ToolTipService.SetToolTip(item, new ToolTip { IsEnabled = false });
+        var registration = Hints.GetValue(item, static element => new HintRegistration(element));
+        registration.PlaceBeside = true;
+        if (item.Content is string label) registration.Set(label);
+    }
+
     // Own the mouse delay and the popup together so native tooltip timers cannot
     // cancel an immediate handoff between two Krono controls.
     [StructLayout(LayoutKind.Sequential)]
@@ -72,6 +81,7 @@ public static class KronoToolTips
         bool hovering;
 
         internal string? Label { get; private set; }
+        internal bool PlaceBeside { get; set; }
 
         internal HintRegistration(FrameworkElement owner)
         {
@@ -126,11 +136,14 @@ public static class KronoToolTips
                 Padding = new Thickness(9, 5, 9, 5), IsHitTestVisible = false
             };
             surface.Measure(root.Size);
-            var preferredTop = origin.Y + owner.ActualHeight + 4;
+            var preferredLeft = PlaceBeside ? origin.X + owner.ActualWidth + 4 : origin.X;
+            var preferredTop = PlaceBeside ? origin.Y + (owner.ActualHeight - surface.DesiredSize.Height) / 2 :
+                origin.Y + owner.ActualHeight + 4;
             popup = new Popup {
                 XamlRoot = root, Child = surface, IsHitTestVisible = false,
-                HorizontalOffset = Math.Clamp(origin.X, 0, Math.Max(0, root.Size.Width - surface.DesiredSize.Width)),
-                VerticalOffset = preferredTop + surface.DesiredSize.Height <= root.Size.Height ? preferredTop :
+                HorizontalOffset = Math.Clamp(preferredLeft, 0, Math.Max(0, root.Size.Width - surface.DesiredSize.Width)),
+                VerticalOffset = PlaceBeside ? Math.Clamp(preferredTop, 0, Math.Max(0, root.Size.Height - surface.DesiredSize.Height)) :
+                    preferredTop + surface.DesiredSize.Height <= root.Size.Height ? preferredTop :
                     Math.Max(0, origin.Y - surface.DesiredSize.Height - 4)
             };
             popup.IsOpen = true;

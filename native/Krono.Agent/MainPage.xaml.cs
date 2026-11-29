@@ -67,7 +67,6 @@ public sealed partial class MainPage : Page
         void NamePaneToggle() => KronoDesign.NameTemplateButton(Nav, "TogglePaneButton", Nav.IsPaneOpen ? "Close navigation" : "Open navigation");
         Nav.Loaded += (_, _) => NamePaneToggle();
         Nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => DispatcherQueue.TryEnqueue(NamePaneToggle));
-        KronoToolTips.Set(SignOutButton, "Sign out");
         InitializeUpdates();
         InitializeNavigationIconMotion();
         InitializeSync(); InitializeSchedule();
@@ -150,10 +149,12 @@ public sealed partial class MainPage : Page
         EmailInput.Focus(FocusState.Programmatic);
     }
     uint? outsideInputPointer;
+    int focusPressVersion;
 
     void ReleaseInputFocusOnOutsidePress(object sender, PointerRoutedEventArgs args)
     {
         if (!args.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        ++focusPressVersion;
         outsideInputPointer = IsInteractiveTarget(args) ? null : args.Pointer.PointerId;
         if (outsideInputPointer is null) return;
         ClearPageFocus();
@@ -163,7 +164,9 @@ public sealed partial class MainPage : Page
     {
         if (outsideInputPointer != args.Pointer.PointerId) return;
         if (IsInteractiveTarget(args)) { outsideInputPointer = null; return; }
+        var version = focusPressVersion;
         DispatcherQueue.TryEnqueue(() => {
+            if (version != focusPressVersion || outsideInputPointer is null) return;
             ClearPageFocus();
             outsideInputPointer = null;
         });
