@@ -577,7 +577,9 @@ function TestTooltipHandoff {
     if ($env:KRONO_SMOKE_SCOPE -eq 'tooltip-input-ui' -and (TestToolTip 'Back' 140)) { throw 'The first tooltip omitted its initial delay' }
     if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }
     MoveTestPointer $forward
-    if (!(TestToolTip 'Forward' 300)) { Capture 'tooltip-failure.png' -Screen; throw 'The second tooltip did not open immediately' }
+    # Keep the strict timing check in the focused pointer test, independent of CI UI Automation latency.
+    $handoffTimeout = if ($env:KRONO_SMOKE_SCOPE -eq 'tooltip-input-ui') { 300 } else { 3000 }
+    if (!(TestToolTip 'Forward' $handoffTimeout)) { Capture 'tooltip-failure.png' -Screen; throw 'The replacement tooltip did not open' }
     MoveTestPointer (Find 'Search Google or enter an address' -ByName)
     Start-Sleep -Milliseconds 650
     MoveTestPointer $back
