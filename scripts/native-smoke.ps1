@@ -387,10 +387,11 @@ function SelectConfiguredModel([string]$Name) {
     SelectNav 'Chats'
     if ((Find 'ComposerModelButton').Current.Name -eq $Name) { return }
     OpenChatModelPicker
-    SelectChoice 'QuickChatModelPicker' $Name -ClosesOwner
+    SelectChoice 'QuickChatModelPicker' $Name
     $deadline = (Get-Date).AddSeconds(5)
     while ((Find 'ComposerModelButton').Current.Name -ne $Name -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
     if ((Find 'ComposerModelButton').Current.Name -ne $Name) { throw "The chat did not select $Name" }
+    Invoke 'ComposerModelButton'
 }
 function OpenChatModelPicker {
     if (!(FindOptional 'QuickChatModelPicker')) { Invoke 'ComposerModelButton' }
@@ -1583,9 +1584,7 @@ public static class PluginFixture {
             $deadline = (Get-Date).AddSeconds(5)
             while ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
             if ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model') { throw 'The chat did not switch to OpenAI' }
-            $deadline = (Get-Date).AddSeconds(3)
-            while ((FindOptional 'QuickChatModelPicker') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-            OpenChatModelPicker
+            if (!(FindOptional 'QuickChatModelPicker')) { throw 'Selecting a model closed the popover' }
             $context = (Find 'Conversationcontext').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
             if ($context.Count -ne 1 -or $context[0].Current.Name -ne 'Recent messages') { throw 'Conversation context did not persist' }
             Invoke 'ComposerModelButton'
@@ -1837,15 +1836,57 @@ public static class PluginFixture {
             Write-Output 'NATIVE_SMOKE_PASS: terminal, browser start page, history, address navigation, and Enter submission'
             return
         }
-        SelectNav 'Chats'
-        $attachment = Join-Path $ReportDirectory 'keyboard-attachment.txt'
-        [IO.File]::WriteAllText($attachment, 'Keyboard submission fixture')
+        SelectNav 'Settings'
+        SelectSettingsCategory 'Models'
+        SelectChoice 'Provider' 'OpenAI'
+        SetValue 'ProviderKey' 'fixture-provider-key'
+        Invoke 'Save key' -ByName
+        Find 'gpt-native-fixture-model' -ByName | Out-Null
+        SelectConfiguredModel 'gpt-native-fixture-model'
+        $heading = Find 'What would you like to work on?' -ByName
+        $before = $heading.Current.BoundingRectangle.Top
+        $attachment = Join-Path $ReportDirectory 'fixture-attachment.txt'
+        [IO.File]::WriteAllText($attachment, 'Attachment regression fixture')
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' $attachment
-        PressEnterOn 'AttachmentPath'
-        Capture 'native-attachment-enter.png'
-        Find 'Remove keyboard-attachment.txt' -ByName | Out-Null
-        Write-Output 'NATIVE_SMOKE_PASS: attachment path submitted with Enter'
+        Invoke 'Attach path' -ByName
+        Find 'Remove fixture-attachment.txt' -ByName | Out-Null
+        Find 'Plain text' -ByName | Out-Null
+        if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
+            throw 'Attaching a file moved the welcome title'
+        }
+        $imagePath = Join-Path $ReportDirectory 'attachment-preview.png'
+        $image = [Drawing.Bitmap]::new(30,20)
+        $image.SetPixel(8,8,[Drawing.Color]::Red)
+        try { $image.Save($imagePath,[Drawing.Imaging.ImageFormat]::Png) } finally { $image.Dispose() }
+        Invoke 'Attach files…' -ByName
+        SetValue 'AttachmentPath' $imagePath
+        Invoke 'Attach path' -ByName
+        Find 'AttachmentImagePreview' | Out-Null
+        if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
+            throw 'Attaching an image moved the welcome title'
+        }
+        Capture 'native-attachment-preview.png'
+        Invoke 'Remove image' -ByName
+        Invoke 'Remove fixture-attachment.txt' -ByName
+        SelectNav 'Settings'
+        SelectSettingsCategory 'Conversations'
+        SelectChoice 'Newprojectmode' 'plan'
+        SelectChoice 'Newprojectpermissions' 'project'
+        SelectNav 'Chats'
+        Invoke 'Projects' -ByName
+        Invoke 'New project' -ByName
+        SetValue 'ProjectName' 'Default options project'
+        Invoke 'Save project' -ByName
+        Find 'Edit project' -ByName | Out-Null
+        Invoke 'Back to chat' -ByName
+        Invoke 'ChatProjectButton'
+        SelectChoice 'ChatProjectSelector' 'Default options project' -ClosesOwner
+        foreach ($expected in @(@('Mode','plan'), @('Permissions','project'))) {
+            $chosen = (Find $expected[0]).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+            if ($chosen.Count -ne 1 -or $chosen[0].Current.Name -ne $expected[1]) { throw "Project did not apply $($expected[0]) default" }
+        }
+        Write-Output 'NATIVE_SMOKE_PASS: image preview, typed file card, stable welcome heading, and new-project defaults'
         return
     }
     Capture 'native-login.png'

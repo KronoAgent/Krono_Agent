@@ -1,6 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -10,10 +13,13 @@ namespace Krono_Agent;
 public sealed partial class MainPage
 {
     readonly List<TextAttachment> attachments = [];
-    readonly StackPanel attachmentTray = new() { Spacing = 5, Visibility = Visibility.Collapsed };
+    readonly StackPanel attachmentTray = new() { Orientation = Orientation.Horizontal, Spacing = 8,
+        Visibility = Visibility.Collapsed };
+    static readonly string[] ImageAttachmentExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+    sealed record ImageAttachment(string Name, string Base64, BitmapImage Preview);
     string? attachmentChat;
     bool pickingAttachment;
-    string? pastedImage;
+    ImageAttachment? attachedImage;
     void PasteComposerImage(object sender, TextControlPasteEventArgs args)
     {
         if (TryPasteComposerImage()) args.Handled = true;
@@ -45,34 +51,48 @@ public sealed partial class MainPage
                 await encoder.FlushAsync();
             } else {
                 using var input = await (await clipboard.GetBitmapAsync()).OpenReadAsync();
-                if (input.Size > 32 * 1024 * 1024) throw new InvalidOperationException("The clipboard image is too large.");
-                var decoder = await BitmapDecoder.CreateAsync(input);
-                if (decoder.PixelWidth > 4096 || decoder.PixelHeight > 4096) throw new InvalidOperationException("Paste an image no larger than 4096 × 4096 pixels.");
-                using var bitmap = await decoder.GetSoftwareBitmapAsync();
-                encoder.SetSoftwareBitmap(bitmap);
-                await encoder.FlushAsync();
+                await EncodeAttachmentImage(input, encoder);
             }
-            if (output.Size > 4 * 1024 * 1024) throw new InvalidOperationException("Paste a smaller image (up to 4 MB as PNG).");
-            using var reader = new DataReader(output.GetInputStreamAt(0));
-            await reader.LoadAsync((uint)output.Size);
-            var bytes = new byte[(int)output.Size];
-            reader.ReadBytes(bytes);
+            var image = await ReadAttachmentImage("Clipboard image", output);
             if (generation != sessionGeneration || chatId != target) return;
-            pastedImage = Convert.ToBase64String(bytes);
+            attachedImage = image;
             attachmentChat = target;
             RenderAttachments();
         } catch (Exception error) { Error(error); }
     }
+    static async Task EncodeAttachmentImage(IRandomAccessStream input, BitmapEncoder encoder)
+    {
+        if (input.Size > 32 * 1024 * 1024) throw new InvalidOperationException("The image file is too large.");
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        if (decoder.PixelWidth > 4096 || decoder.PixelHeight > 4096)
+            throw new InvalidOperationException("Choose an image no larger than 4096 × 4096 pixels.");
+        using var bitmap = await decoder.GetSoftwareBitmapAsync();
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync();
+    }
+
+    static async Task<ImageAttachment> ReadAttachmentImage(string name, InMemoryRandomAccessStream output)
+    {
+        if (output.Size > 4 * 1024 * 1024) throw new InvalidOperationException("Choose a smaller image (up to 4 MB as PNG).");
+        using var reader = new DataReader(output.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)output.Size);
+        var bytes = new byte[(int)output.Size];
+        reader.ReadBytes(bytes);
+        output.Seek(0);
+        var preview = new BitmapImage { DecodePixelWidth = 320 };
+        await preview.SetSourceAsync(output);
+        return new(name, Convert.ToBase64String(bytes), preview);
+    }
+
     async Task PickAttachments()
     {
         if (pickingAttachment || workspace.AccountId.Length == 0) return;
-        if (attachments.Count >= 4) throw new InvalidOperationException("A message can include up to four text files.");
         pickingAttachment = true; var generation = sessionGeneration; var target = chatId;
         try {
             var path = new KronoTextBox { Header = "Or paste a local file path", MinWidth = 340, PlaceholderText = "C:\\…\\notes.txt" }; AutomationProperties.SetAutomationId(path, "AttachmentPath");
-            var content = new StackPanel { Spacing = 10 }; content.Children.Add(new TextBlock { Text = "Attach up to four text or source files, 64 KB each.", TextWrapping = TextWrapping.Wrap }); content.Children.Add(path);
+            var content = new StackPanel { Spacing = 10 }; content.Children.Add(new TextBlock { Text = "Attach up to four text files (64 KB each) or an image.", TextWrapping = TextWrapping.Wrap }); content.Children.Add(path);
             var dialog = new KronoDialog {
-                XamlRoot = XamlRoot, Title = "Attach text files", Content = content,
+                XamlRoot = XamlRoot, Title = "Attach files", Content = content,
                 PrimaryButtonText = "Browse…", SecondaryButtonText = "Attach path", CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Secondary, IsSecondaryButtonEnabled = false
             };
@@ -83,7 +103,7 @@ public sealed partial class MainPage
             string[] paths;
             if (choice == ContentDialogResult.Primary) {
                 var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
-                foreach (var extension in TextAttachment.Extensions) picker.FileTypeFilter.Add(extension);
+                foreach (var extension in TextAttachment.Extensions.Concat(ImageAttachmentExtensions)) picker.FileTypeFilter.Add(extension);
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(MainWindow.Instance!));
                 paths = (await picker.PickMultipleFilesAsync()).Select(file => file.Path).ToArray();
             } else {
@@ -92,31 +112,99 @@ public sealed partial class MainPage
                 paths = [entered];
             }
             if (generation != sessionGeneration || target != chatId || paths.Length == 0) return;
-            if (paths.Length > 4 - attachments.Count) throw new InvalidOperationException("A message can include up to four text files.");
             var selected = new List<TextAttachment>();
-            foreach (var file in paths) selected.Add(await TextAttachment.Read(file));
+            ImageAttachment? image = null;
+            foreach (var file in paths) {
+                if (!ImageAttachmentExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)) {
+                    if (attachments.Count + selected.Count >= 4)
+                        throw new InvalidOperationException("A message can include up to four text files.");
+                    selected.Add(await TextAttachment.Read(file));
+                    continue;
+                }
+                if (provider != "openai") throw new InvalidOperationException("Choose an OpenAI model that supports images before attaching an image.");
+                if (image is not null) throw new InvalidOperationException("Choose one image per message.");
+                var storageFile = await StorageFile.GetFileFromPathAsync(file);
+                using var input = await storageFile.OpenReadAsync();
+                using var output = new InMemoryRandomAccessStream();
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+                await EncodeAttachmentImage(input, encoder);
+                image = await ReadAttachmentImage(storageFile.Name, output);
+            }
             if (generation != sessionGeneration || target != chatId) return;
-            attachmentChat = target; attachments.AddRange(selected); RenderAttachments();
+            attachmentChat = target;
+            attachments.AddRange(selected);
+            if (image is not null) attachedImage = image;
+            RenderAttachments();
         } finally { pickingAttachment = false; }
     }
-    void ClearAttachments() { attachments.Clear(); pastedImage = null; attachmentChat = null; RenderAttachments(); }
+    void ClearAttachments() { attachments.Clear(); attachedImage = null; attachmentChat = null; RenderAttachments(); }
+
     void RenderAttachments()
     {
-        attachmentTray.Children.Clear(); attachmentTray.Visibility = attachments.Count > 0 || pastedImage is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (pastedImage is not null) {
-            var image = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            image.Children.Add(new TextBlock { Text = "Clipboard image · sent with this message", VerticalAlignment = VerticalAlignment.Center });
-            var removeImage = Button("Remove image", () => { pastedImage = null; RenderAttachments(); });
-            KronoDesign.MarkDestructive(removeImage);
-            image.Children.Add(removeImage);
-            attachmentTray.Children.Add(image);
+        attachmentTray.Children.Clear();
+        attachmentTray.Visibility = attachments.Count > 0 || attachedImage is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (attachedImage is { } image) {
+            var preview = new Image { Source = image.Preview, Width = 112, Height = 72, Stretch = Stretch.Uniform };
+            AutomationProperties.SetAutomationId(preview, "AttachmentImagePreview");
+            AutomationProperties.SetName(preview, image.Name);
+            var remove = AttachmentRemoveButton("Remove image", () => { attachedImage = null; RenderAttachments(); });
+            attachmentTray.Children.Add(AttachmentCard(preview, remove));
         }
-        if (attachments.Count == 0) return;
-        attachmentTray.Children.Add(new TextBlock { Text = "Text snapshots will be part of this conversation.", FontSize = 12, Opacity = .65 });
         foreach (var file in attachments) {
-            var chip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            chip.Children.Add(new TextBlock { Text = $"{file.Name} · {(file.Bytes / 1024.0):0.#} KB", TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 310, VerticalAlignment = VerticalAlignment.Center });
-            var remove = Button("Remove", () => { attachments.Remove(file); RenderAttachments(); }); KronoDesign.MarkDestructive(remove); AutomationProperties.SetName(remove, "Remove " + file.Name); chip.Children.Add(remove); attachmentTray.Children.Add(chip);
+            var labels = new StackPanel { Spacing = 2, MaxWidth = 230, VerticalAlignment = VerticalAlignment.Center };
+            labels.Children.Add(new TextBlock { Text = file.Name, TextWrapping = TextWrapping.Wrap });
+            var type = FileAttachmentType(file.Name);
+            labels.Children.Add(new TextBlock { Text = type, FontSize = 12, Opacity = .72 });
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+            content.Children.Add(new SymbolIcon(Symbol.Document) { VerticalAlignment = VerticalAlignment.Center });
+            content.Children.Add(labels);
+            var remove = AttachmentRemoveButton("Remove " + file.Name, () => { attachments.Remove(file); RenderAttachments(); });
+            attachmentTray.Children.Add(AttachmentCard(content, remove));
         }
     }
+
+    Border AttachmentCard(FrameworkElement content, Button remove)
+    {
+        var row = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
+        row.Children.Add(content);
+        row.Children.Add(remove);
+        var card = new Border {
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8), VerticalAlignment = VerticalAlignment.Center, Child = row
+        };
+        void Repaint() {
+            card.Background = KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
+            card.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", ActualTheme);
+        }
+        Repaint();
+        KronoInputMotion.RegisterPaletteRefresh(card, Repaint);
+        card.ActualThemeChanged += (_, _) => Repaint();
+        return card;
+    }
+
+    static Button AttachmentRemoveButton(string label, Action remove)
+    {
+        var button = new Button { Width = 24, Height = 24, Content = new SymbolIcon(Symbol.Cancel) };
+        AutomationProperties.SetName(button, label);
+        KronoToolTips.Set(button, label);
+        KronoInputMotion.StyleButton(button);
+        button.Click += (_, _) => remove();
+        return button;
+    }
+
+    static string FileAttachmentType(string name) => Path.GetExtension(name).ToLowerInvariant() switch {
+        ".txt" => "Plain text",
+        ".md" or ".markdown" => "Markdown document",
+        ".csv" => "CSV table",
+        ".log" => "Log file",
+        ".jsonl" => "JSON Lines data",
+        ".json" => "JSON data",
+        ".xml" => "XML document",
+        ".yaml" or ".yml" => "YAML configuration",
+        ".toml" => "TOML configuration",
+        ".html" => "HTML document",
+        ".css" => "CSS stylesheet",
+        ".svg" => "SVG source",
+        var extension => extension.TrimStart('.').ToUpperInvariant() + " source file"
+    };
 }

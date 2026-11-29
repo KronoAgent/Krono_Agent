@@ -67,6 +67,21 @@ public sealed partial class MainPage
         panel.Children.Add(fixedProject);
     }
 
+    const string NewProjectModeKey = "native.newProjectMode";
+    const string NewProjectPermissionsKey = "native.newProjectPermissions";
+
+    void AddNewProjectDefaults(StackPanel panel)
+    {
+        var modes = new[] { "chat", "plan", "agent", "goal" };
+        var selectedMode = workspace.Setting(NewProjectModeKey);
+        panel.Children.Add(Choices("New project mode", modes, modes.Contains(selectedMode) ? selectedMode : "agent",
+            value => workspace.SetSetting(NewProjectModeKey, value)));
+        var options = new[] { "ask", "project", "full" };
+        var selected = workspace.Setting(NewProjectPermissionsKey);
+        panel.Children.Add(Choices("New project permissions", options, options.Contains(selected) ? selected : "ask",
+            value => workspace.SetSetting(NewProjectPermissionsKey, value)));
+    }
+
     List<(string Id, string Name)> OrderedProjects()
     {
         var positions = OrderPositions("native.projectOrder");
@@ -257,7 +272,9 @@ public sealed partial class MainPage
                 }
             } catch (Exception error) { Error(error); }
         }));
-        var permission = id is null ? "ask" : workspace.ProjectPreferences(id)["permissions"]?.ToString() ?? "ask";
+        var defaultPermission = workspace.Setting(NewProjectPermissionsKey);
+        var permission = id is null ? (defaultPermission is "project" or "full" ? defaultPermission : "ask") :
+            workspace.ProjectPreferences(id)["permissions"]?.ToString() ?? "ask";
         var permissions = Choices("Default permissions", ["ask", "project", "full"], permission, value => permission = value);
         permissions.SelectionChanged += (_, _) => MarkFullAccess(permissions, permission);
         if (id is not null) page.Children.Add(KronoDesign.Section("Permissions", permissions));
@@ -273,6 +290,10 @@ public sealed partial class MainPage
                 var project = id ?? Guid.NewGuid().ToString();
                 var config = workspace.ProjectPreferences(project);
                 config["permissions"] = permission;
+                if (id is null) {
+                    var defaultMode = workspace.Setting(NewProjectModeKey);
+                    config["mode"] = defaultMode is "chat" or "plan" or "goal" ? defaultMode : "agent";
+                }
                 workspace.Execute("BEGIN");
                 try {
                     workspace.Execute("""

@@ -222,7 +222,6 @@ public sealed partial class MainPage
         if (first is null) return;
         model = first;
         absentLocalModel = null;
-        if (emptyReasoningFlyout) reasoningFlyout?.Hide();
         RefreshChatModelLabel();
     }
 
@@ -236,7 +235,6 @@ public sealed partial class MainPage
     }
 
     Flyout? reasoningFlyout;
-    bool emptyReasoningFlyout;
     bool choosingModel;
     async Task ChooseChatModel()
     {
@@ -255,40 +253,43 @@ public sealed partial class MainPage
             }
             if (generation != sessionGeneration || id != provider || !ReferenceEquals(Body.Content, chatView) || !modelChoice.IsLoaded) return;
             var panel = new StackPanel { Width = 270, Spacing = 10 };
-            if (model.Length == 0) {
-                panel.Children.Add(new TextBlock { Text = "No models available", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-                panel.Children.Add(new TextBlock { Text = "Add a model in Settings to start a conversation.", TextWrapping = TextWrapping.Wrap });
-                panel.Children.Add(Button("Model settings", () => {
-                    reasoningFlyout?.Hide();
-                    OpenModelSettings();
-                }));
-                ShowChatModelFlyout(panel, empty: true);
-                return;
-            }
-            var capabilities = available.FirstOrDefault(item => item?["id"]?.ToString() == model)?["capabilities"];
-            var supportsEffort = capabilities?["supportsReasoningEffort"]?.GetValue<bool>() == true;
-            var levels = capabilities?["reasoningEfforts"]?.AsArray().Select(entry => entry?.ToString())
-                .Where(IsReasoningEffort).Select(entry => entry!).ToArray() ?? ["low", "medium", "high"];
-            var efforts = new[] { "default" }.Concat(levels).ToArray();
-            var labels = efforts.Select(level => level switch {
-                "xhigh" => "Extra high", "max" => "Maximum", _ => char.ToUpperInvariant(level[0]) + level[1..]
-            }).ToArray();
-            var saved = reasoningEffort;
-            var initial = Array.FindIndex(efforts, name => name.Equals(saved, StringComparison.OrdinalIgnoreCase));
-            if (supportsEffort) panel.Children.Add(KronoDesign.DiscreteSlider("Reasoning effort", labels, Math.Max(0, initial),
-                index => { reasoningEffort = efforts[index]; RememberChatChoices(); }));
-            else panel.Children.Add(new TextBlock { Text = "This model manages its reasoning effort.", TextWrapping = TextWrapping.Wrap });
-            if (capabilities?["supportsFastMode"]?.GetValue<bool>() == true) {
-                var fast = KronoDesign.Toggle("Fast mode", workspace.Setting(ChatFastModeKey) == "true");
-                KronoToolTips.Set(fast, "Uses the provider’s higher-priced priority processing tier.");
-                fast.Toggled += (_, _) => workspace.SetSetting(ChatFastModeKey, fast.IsOn ? "true" : "false");
-                panel.Children.Add(fast);
-            }
-            ShowChatModelFlyout(panel);
+            var options = new StackPanel { Spacing = 10 };
+            panel.Children.Add(options);
+            RenderModelOptions(options, available);
+            ShowChatModelFlyout(panel, options);
         } finally { choosingModel = false; }
     }
 
-    void ShowChatModelFlyout(StackPanel panel, bool empty = false)
+    void RenderModelOptions(StackPanel panel, JsonArray available)
+    {
+        panel.Children.Clear();
+        if (model.Length == 0) {
+            panel.Children.Add(new TextBlock { Text = "Add a model in Settings to start a conversation.", TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(Button("Model settings", OpenModelSettings));
+            return;
+        }
+        var capabilities = available.FirstOrDefault(item => item?["id"]?.ToString() == model)?["capabilities"];
+        var supportsEffort = capabilities?["supportsReasoningEffort"]?.GetValue<bool>() == true;
+        var levels = capabilities?["reasoningEfforts"]?.AsArray().Select(entry => entry?.ToString())
+            .Where(IsReasoningEffort).Select(entry => entry!).ToArray() ?? ["low", "medium", "high"];
+        var efforts = new[] { "default" }.Concat(levels).ToArray();
+        var labels = efforts.Select(level => level switch {
+            "xhigh" => "Extra high", "max" => "Maximum", _ => char.ToUpperInvariant(level[0]) + level[1..]
+        }).ToArray();
+        var saved = reasoningEffort;
+        var initial = Array.FindIndex(efforts, name => name.Equals(saved, StringComparison.OrdinalIgnoreCase));
+        if (supportsEffort) panel.Children.Add(KronoDesign.DiscreteSlider("Reasoning effort", labels, Math.Max(0, initial),
+            index => { reasoningEffort = efforts[index]; RememberChatChoices(); }));
+        else panel.Children.Add(new TextBlock { Text = "This model manages its reasoning effort.", TextWrapping = TextWrapping.Wrap });
+        if (capabilities?["supportsFastMode"]?.GetValue<bool>() == true) {
+            var fast = KronoDesign.Toggle("Fast mode", workspace.Setting(ChatFastModeKey) == "true");
+            KronoToolTips.Set(fast, "Uses the provider’s higher-priced priority processing tier.");
+            fast.Toggled += (_, _) => workspace.SetSetting(ChatFastModeKey, fast.IsOn ? "true" : "false");
+            panel.Children.Add(fast);
+        }
+    }
+
+    void ShowChatModelFlyout(StackPanel panel, StackPanel options)
     {
         var picker = new KronoComboBox { Header = "Model", IsEnabled = false, PlaceholderText = "Loading models…" };
         AutomationProperties.SetAutomationId(picker, "QuickChatModelPicker");
@@ -304,7 +305,7 @@ public sealed partial class MainPage
         });
         panel.Children.Insert(0, context);
         panel.Children.Insert(0, picker);
-        ShowReasoningFlyout(panel, empty);
+        ShowReasoningFlyout(panel);
         flyout = reasoningFlyout;
         _ = Populate();
 
@@ -323,17 +324,15 @@ public sealed partial class MainPage
                 picker.SelectionChanged += (_, _) => {
                     if (!Current() || picker.SelectedIndex < 0) return;
                     var selected = entries[picker.SelectedIndex];
-                    reasoningFlyout = null;
-                    emptyReasoningFlyout = false;
-                    flyout?.Hide();
                     provider = selected.Provider;
                     SelectChatModel(selected.Name);
+                    RenderModelOptions(options, discoveredModels.GetValueOrDefault(provider) ?? []);
                 };
             } catch (Exception error) { if (Current()) Error(error); }
         }
     }
 
-    void ShowReasoningFlyout(StackPanel panel, bool empty = false)
+    void ShowReasoningFlyout(StackPanel panel)
     {
         AutomationProperties.SetAutomationId(panel, "ReasoningPanel");
         var flyout = new Flyout {
@@ -344,10 +343,8 @@ public sealed partial class MainPage
         flyout.Closed += (_, _) => {
             if (!ReferenceEquals(reasoningFlyout, flyout)) return;
             reasoningFlyout = null;
-            emptyReasoningFlyout = false;
         };
         reasoningFlyout = flyout;
-        emptyReasoningFlyout = empty;
         KronoDesign.RefreshTypography(panel);
         flyout.ShowAt(modelChoice);
     }

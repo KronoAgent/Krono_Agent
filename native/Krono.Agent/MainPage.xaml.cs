@@ -27,7 +27,7 @@ public sealed partial class MainPage : Page
     string provider = "openai", model = "", mode = "agent", permissions = "ask";
     readonly ListView chatList = new() { Width = 220, SelectionMode = ListViewSelectionMode.Single };
     readonly StackPanel messages = new() { Spacing = 20, MaxWidth = 850, HorizontalAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
-    readonly Grid welcomeChat = new() { ColumnSpacing = 12, MaxWidth = 520, Margin = new Thickness(20, 0, 20, 0),
+    readonly Grid welcomeChat = new() { ColumnSpacing = 12, MaxWidth = 520, Margin = new Thickness(20, 0, 20, 132),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     readonly KronoTextBox composer = new() { PlaceholderText = "Message Krono…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxHeight = 180, PressMotionEnabled = false };
     readonly ScrollViewer transcript;
@@ -479,7 +479,11 @@ public sealed partial class MainPage : Page
             var conversation = new Grid { RowSpacing = 12 }; chatView.Children.Add(conversation);
             foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            modeSelector = Choices("Mode", ["chat", "plan", "agent", "goal"], mode, value => mode = value); toolbar.Children.Add(modeSelector);
+            modeSelector = Choices("Mode", ["chat", "plan", "agent", "goal"], mode, value => {
+                if (mode == value) return;
+                mode = value;
+                if (ComposerProject is not null) RememberChatChoices();
+            }); toolbar.Children.Add(modeSelector);
             permissionSelector = Choices("Permissions", ["ask", "project", "full"], permissions, _ => { });
             toolbar.Children.Add(permissionSelector);
             var permissionBox = permissionSelector;
@@ -516,7 +520,6 @@ public sealed partial class MainPage : Page
             transcriptArea.ColumnDefinitions.Add(new ColumnDefinition());
             transcriptArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript));
-            transcriptArea.Children.Add(welcomeChat);
             var map = new ScrollViewer { Content = conversationMap, HorizontalScrollMode = ScrollMode.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
             Grid.SetColumn(map, 1);
@@ -526,7 +529,9 @@ public sealed partial class MainPage : Page
             var live = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { progressPulse, progress } };
             Grid.SetRow(live, 2); conversation.Children.Add(live);
             var input = new StackPanel { Spacing = 4 };
-            input.Children.Add(attachmentTray);
+            input.Children.Add(new ScrollViewer { Content = attachmentTray,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled });
             input.Children.Add(NativeMarkdown.Editor(composer, workspace, TryPasteComposerImage));
             send.Click += async (_, _) => {
                 if (!ComposerCanStop) await SendMessage();
@@ -570,6 +575,9 @@ public sealed partial class MainPage : Page
             input.Children.Add(actions);
             Grid.SetRow(input, 3);
             conversation.Children.Add(input);
+            Grid.SetRow(welcomeChat, 1);
+            Grid.SetRowSpan(welcomeChat, 3);
+            conversation.Children.Add(welcomeChat);
         }
         reasoningFlyout?.Hide();
         if (backToChats is not null) backToChats.Visibility = Visibility.Collapsed;
@@ -626,7 +634,7 @@ public sealed partial class MainPage : Page
         if (sideChatButton is not null)
             sideChatButton.Visibility = chatId is null ? Visibility.Collapsed : Visibility.Visible;
         if (sideChat is not null && sideChat.ParentChatId != chatId) CloseSideChat();
-        if ((attachments.Count > 0 || pastedImage is not null) && attachmentChat != chatId) ClearAttachments();
+        if ((attachments.Count > 0 || attachedImage is not null) && attachmentChat != chatId) ClearAttachments();
         messages.Children.Clear();
         conversationMap.Children.Clear();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
@@ -639,7 +647,8 @@ public sealed partial class MainPage : Page
             if (provider.Length == 0) provider = "openai";
             model = saved?.Model ?? workspace.Setting("native.model." + provider);
             reasoningEffort = saved?.Reasoning ?? workspace.Setting(ChatReasoningKey);
-            mode = chatId is null ? "agent" : saved?.Mode ?? "agent";
+            mode = chatId is null && project is null ? "agent" :
+                saved?.Mode ?? (project is null ? null : workspace.ProjectPreferences(project)["mode"]?.ToString()) ?? "agent";
             var legacyPermission = project is null ? "" : workspace.Setting("native.lastProjectPermission." + project);
             permissions = saved?.Permissions ?? (legacyPermission.Length > 0 ? legacyPermission :
                 project is null ? "ask" : workspace.ProjectPreferences(project)["permissions"]?.ToString() ?? "ask");
@@ -686,11 +695,11 @@ public sealed partial class MainPage : Page
         workspace.Setting("native.codePalette"));
     async Task SendMessage()
     {
-        if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0 && pastedImage is null)) return;
+        if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0 && attachedImage is null)) return;
         var generation = sessionGeneration;
         try {
             var apiKey = ConnectionKey();
-            var image = pastedImage;
+            var image = attachedImage?.Base64;
             if (image is not null && provider != "openai") throw new InvalidOperationException("Choose an OpenAI model that supports images, or remove the pasted image.");
             var title = string.IsNullOrWhiteSpace(composer.Text) ? (image is null ? "Attached text files" : "Clipboard image") : composer.Text;
             var text = TextAttachment.Compose(composer.Text, attachments);
@@ -1076,6 +1085,7 @@ public sealed partial class MainPage : Page
             choice => SetProjectChatOrder(choice == "Manual" ? "manual" : "activity"));
         panel.Children.Add(projectOrder);
         AddNewChatProjectSettings(panel);
+        AddNewProjectDefaults(panel);
         AddCategory("Plugins");
         AddUpdateSettings(AddCategory("Updates"));
         var names = pages.Keys.ToList();
