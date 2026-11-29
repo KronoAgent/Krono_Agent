@@ -80,7 +80,7 @@ public sealed partial class MainPage
         var differences = workspace.SyncConflicts(); if (differences.Count == 0) return;
         var generation = sessionGeneration; reviewingSync = true;
         try {
-            var picker = new KronoComboBox { ItemsSource = differences.Select(item => item.Table.Replace('_', ' ') + " · " + item.Id).ToArray(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var picker = new KronoComboBox { ItemsSource = differences.Select(item => item.Table.Replace('_', ' ') + " · " + item.Id).ToArray(), SelectedIndex = 0 };
             var local = new KronoTextBox { Header = "This device", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 135 };
             var cloud = new KronoTextBox { Header = "Cloud", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 135 };
             void Compare() { var item = differences[Math.Max(0, picker.SelectedIndex)]; local.Text = Describe(item.Local); cloud.Text = Describe(item.Cloud); }

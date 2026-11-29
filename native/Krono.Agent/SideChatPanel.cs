@@ -15,7 +15,7 @@ public sealed class SideChatPanel : Grid, IDisposable
     readonly Action<string> openChat;
     readonly Action transferQueued;
     readonly StackPanel transcript = new() { Spacing = 14 };
-    readonly ComboBox saved = new KronoComboBox { Header = "Branches of this chat", HorizontalAlignment = HorizontalAlignment.Stretch, DisplayMemberPath = "Name" };
+    readonly ComboBox saved = new KronoComboBox { Header = "Branches of this chat", DisplayMemberPath = "Name" };
     readonly TextBlock expiry = new() { FontSize = 12, Opacity = .7, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .8 };
     readonly KronoTextBox input = new() { PlaceholderText = "Ask in this side chat…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 70, MaxHeight = 120 };

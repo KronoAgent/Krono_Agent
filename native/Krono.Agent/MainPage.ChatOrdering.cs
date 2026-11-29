@@ -278,7 +278,6 @@ public sealed partial class MainPage
             workspace.Query("SELECT project_id FROM chats WHERE id=$p0", target).FirstOrDefault()?["project_id"]?.ToString();
         var projects = OrderedProjects();
         var selector = new KronoComboBox {
-            MinWidth = 260,
             ItemsSource = new[] { "No project" }.Concat(projects.Select(project => project.Name)).ToArray(),
             SelectedIndex = projects.FindIndex(project => project.Id == currentProject) + 1,
         };

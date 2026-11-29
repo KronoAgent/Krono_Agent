@@ -109,7 +109,7 @@ public sealed partial class MainWindow
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         var back = FrameworkElementAutomationPeer.CreatePeerForElement(AppBack);
         var forward = FrameworkElementAutomationPeer.CreatePeerForElement(AppForward);
-        FrameworkElement? hovered = null;
+        FrameworkElement? hovered = null, shownFor = null;
         long enteredAt = 0;
 
         timer.Tick += (_, _) => {
@@ -129,7 +129,7 @@ public sealed partial class MainWindow
             KronoInputMotion.SetFlatButtonHover(AppForward, target == AppForward);
             if (!ReferenceEquals(hovered, target)) {
                 hovered = target;
-                enteredAt = NavigationHint.Visibility == Visibility.Visible ? now - 400 : now;
+                enteredAt = KronoToolTips.CanSwitchTo(target) ? now - 400 : now;
             }
             if (now - enteredAt < 400) return;
 
@@ -140,6 +140,8 @@ public sealed partial class MainWindow
             NavigationHintText.Text = label;
             AutomationProperties.SetName(NavigationHintText, label);
             NavigationHint.Visibility = Visibility.Visible;
+            shownFor = target;
+            KronoToolTips.Opened(target);
         };
         Activated += (_, args) => {
             if (args.WindowActivationState == WindowActivationState.Deactivated) Stop();
@@ -152,7 +154,8 @@ public sealed partial class MainWindow
         {
             KronoInputMotion.SetFlatButtonHover(AppBack, false);
             KronoInputMotion.SetFlatButtonHover(AppForward, false);
-            hovered = null;
+            if (NavigationHint.Visibility == Visibility.Visible && shownFor is not null) KronoToolTips.Closed(shownFor);
+            shownFor = hovered = null;
             NavigationHint.Visibility = Visibility.Collapsed;
         }
 

@@ -132,7 +132,7 @@ public sealed partial class BrowserWorkspace
         var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 6, 10, 6) };
         AutomationProperties.SetName(button, visit.Title + ", " + time);
-        ToolTipService.SetToolTip(button, uri.Host);
+        KronoToolTips.Set(button, uri.Host);
         button.Click += (_, _) => _ = Open(visit.Url, privateContext);
         return button;
     }

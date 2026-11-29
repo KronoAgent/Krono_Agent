@@ -255,7 +255,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         var button = new Button { Content = ToolbarIcon(symbol), Width = 26, Height = 26 };
         KronoInputMotion.StyleButton(button);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
-        ToolTipService.SetToolTip(button, label);
+        KronoToolTips.Set(button, label);
         if (action is not null) button.Click += (_, _) => action();
         return button;
     }

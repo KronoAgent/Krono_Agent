@@ -115,7 +115,7 @@ public sealed partial class MainPage
         var label = model.Length == 0 ? "Choose model" : model;
         modelChoice.Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis };
         AutomationProperties.SetName(modelChoice, label);
-        ToolTipService.SetToolTip(modelChoice, model.Length == 0 ? label : ProviderCatalog.Name(provider) + " / " + model);
+        KronoToolTips.Set(modelChoice, model.Length == 0 ? label : ProviderCatalog.Name(provider) + " / " + model);
     }
 
     async Task<JsonArray> DiscoverModels(string id, bool refresh = false)
@@ -242,7 +242,7 @@ public sealed partial class MainPage
             else panel.Children.Add(new TextBlock { Text = "This model manages its reasoning effort.", TextWrapping = TextWrapping.Wrap });
             if (capabilities?["supportsFastMode"]?.GetValue<bool>() == true) {
                 var fast = KronoDesign.Toggle("Fast mode", workspace.Setting(ChatFastModeKey) == "true");
-                ToolTipService.SetToolTip(fast, "Uses the provider’s higher-priced priority processing tier.");
+                KronoToolTips.Set(fast, "Uses the provider’s higher-priced priority processing tier.");
                 fast.Toggled += (_, _) => workspace.SetSetting(ChatFastModeKey, fast.IsOn ? "true" : "false");
                 panel.Children.Add(fast);
             }
@@ -290,7 +290,7 @@ public sealed partial class MainPage
             ? entry.Name + " · " + ProviderCatalog.Name(entry.Provider) : entry.Name).ToArray();
         var options = new StackPanel { Width = 330, Spacing = 12 };
         var picker = new KronoComboBox { Header = "Model", ItemsSource = labels, SelectedIndex = Array.IndexOf(entries, (id, model)),
-            HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Choose an available model" };
+            PlaceholderText = "Choose an available model" };
         AutomationProperties.SetAutomationId(picker, "ChatModelPicker");
         options.Children.Add(picker);
         var contextOptions = new[] { "Full conversation", "Recent messages" };

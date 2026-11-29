@@ -18,7 +18,7 @@
             </Button>
             <Button Grid.Column="1" Loaded="LoadChatRailButton" Width="28" Height="28"
                     Visibility="{Binding ProjectActionVisibility}" Click="NewRailProjectChat"
-                    AutomationProperties.Name="{Binding NewChatLabel}" ToolTipService.ToolTip="{Binding NewChatLabel}">
+                    AutomationProperties.Name="{Binding NewChatLabel}" local:KronoToolTips.Label="{Binding NewChatLabel}">
                 <SymbolIcon Symbol="Add"/>
             </Button>
         </Grid>
@@ -35,7 +35,7 @@
             <ProgressRing Grid.Column="1" Width="13" Height="13" Foreground="{ThemeResource KronoAccentForeground}" Visibility="{Binding WorkingVisibility}" IsActive="{Binding Working}" AutomationProperties.Name="Agent working"/>
             <Button Grid.Column="2" Loaded="LoadChatRailButton" Width="28" Height="28"
                     Content="⋯" Click="ChatActionsClicked" AutomationProperties.Name="Chat actions"
-                    ToolTipService.ToolTip="Chat actions"/>
+                    local:KronoToolTips.Label="Chat actions"/>
         </Grid>
     </DataTemplate>
 </Page.Resources>

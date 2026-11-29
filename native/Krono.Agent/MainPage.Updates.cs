@@ -103,7 +103,7 @@ public sealed partial class MainPage
         var label = installingUpdate ? "Starting installer…" : updateDownloadPercent.HasValue ? "Downloading update…" : "Download and install update";
         UpdateLabel.Text = label;
         AutomationProperties.SetName(UpdateButton, label);
-        ToolTipService.SetToolTip(UpdateButton, label);
+        KronoToolTips.Set(UpdateButton, label);
         if (settingsUpdateButton is not null) {
             settingsUpdateButton.Content = label;
             settingsUpdateButton.IsEnabled = availableUpdate.HasValue && !updateInProgress;

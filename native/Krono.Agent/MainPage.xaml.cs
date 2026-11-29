@@ -67,7 +67,7 @@ public sealed partial class MainPage : Page
         void NamePaneToggle() => KronoDesign.NameTemplateButton(Nav, "TogglePaneButton", Nav.IsPaneOpen ? "Close navigation" : "Open navigation");
         Nav.Loaded += (_, _) => NamePaneToggle();
         Nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => DispatcherQueue.TryEnqueue(NamePaneToggle));
-        ToolTipService.SetToolTip(SignOutButton, "Sign out");
+        KronoToolTips.Set(SignOutButton, "Sign out");
         InitializeUpdates();
         InitializeNavigationIconMotion();
         InitializeSync(); InitializeSchedule();
@@ -417,7 +417,7 @@ public sealed partial class MainPage : Page
     }
     static ComboBox Choices(string label, string[] choices, string selected, Action<string> change)
     {
-        var box = new KronoComboBox { Header = label, MinWidth = 120, ItemsSource = choices, SelectedItem = selected };
+        var box = new KronoComboBox { Header = label, ItemsSource = choices, SelectedItem = selected };
         AutomationProperties.SetAutomationId(box, label.Replace(" ", ""));
         box.SelectionChanged += (_, _) => { if (box.SelectedItem is string value) change(value); }; return box;
     }
@@ -473,9 +473,9 @@ public sealed partial class MainPage : Page
             var conversation = new Grid { RowSpacing = 12 }; chatView.Children.Add(conversation);
             foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            modeSelector = Choices("Mode", ["chat", "plan", "agent", "goal"], mode, value => mode = value); modeSelector.MinWidth = 110; toolbar.Children.Add(modeSelector);
+            modeSelector = Choices("Mode", ["chat", "plan", "agent", "goal"], mode, value => mode = value); toolbar.Children.Add(modeSelector);
             permissionSelector = Choices("Permissions", ["ask", "project", "full"], permissions, _ => { });
-            permissionSelector.MinWidth = 110; toolbar.Children.Add(permissionSelector);
+            toolbar.Children.Add(permissionSelector);
             var permissionBox = permissionSelector;
             permissionBox.SelectionChanged += async (_, _) => {
                 if (permissionBox.SelectedItem is not string value) return;
@@ -500,7 +500,7 @@ public sealed partial class MainPage : Page
                 MarkFullAccess(permissionBox, value);
                 RememberChatChoices();
             };
-            ToolTipService.SetToolTip(permissionSelector, "Ask: approve changes/commands. Project: bounded file tools; no shell or desktop execution. Full: supplied tools run with your Windows account.");
+            KronoToolTips.Set(permissionSelector, "Ask: approve changes/commands. Project: bounded file tools; no shell or desktop execution. Full: supplied tools run with your Windows account.");
             chatProjectButton = Button("Project…", () => ChooseChatProject(chatId));
             AutomationProperties.SetAutomationId(chatProjectButton, "ChatProjectButton");
             toolbar.Children.Add(chatProjectButton);
@@ -529,7 +529,7 @@ public sealed partial class MainPage : Page
             var attach = Button("", PickAttachments);
             attach.Content = new SymbolIcon(Symbol.Add);
             AutomationProperties.SetName(attach, "Attach files…");
-            ToolTipService.SetToolTip(attach, "Attach files…");
+            KronoToolTips.Set(attach, "Attach files…");
             send.Style = (Style)Application.Current.Resources["KronoPrimaryButton"];
             foreach (var action in new[] { attach, send }) {
                 action.Width = 40;
@@ -580,7 +580,7 @@ public sealed partial class MainPage : Page
         var label = canStop ? "Stop" : "Send";
         send.Content = new SymbolIcon(canStop ? Symbol.Stop : Symbol.Send);
         AutomationProperties.SetName(send, label);
-        ToolTipService.SetToolTip(send, label);
+        KronoToolTips.Set(send, label);
         send.IsEnabled = canStop || (runId is null && scheduledRun is null);
         progressPulse.IsActive = runId is not null;
         progressPulse.Visibility = progressPulse.IsActive ? Visibility.Visible : Visibility.Collapsed;
@@ -601,7 +601,7 @@ public sealed partial class MainPage : Page
     {
         var button = new Button { Content = icon, Width = 28, Height = 28 };
         AutomationProperties.SetName(button, name);
-        ToolTipService.SetToolTip(button, name);
+        KronoToolTips.Set(button, name);
         KronoInputMotion.StyleButton(button);
         button.Click += (_, _) => action();
         return button;
@@ -981,7 +981,7 @@ public sealed partial class MainPage : Page
         KronoComboBox FontChoice(string header, string key, string[] choices) {
             var value = workspace.Setting(key) is { Length: > 0 } saved ? saved : choices[0];
             return new KronoComboBox { Header = header, ItemsSource = choices.Append(value).Distinct().ToArray(),
-                SelectedItem = value, HorizontalAlignment = HorizontalAlignment.Stretch };
+                SelectedItem = value };
         }
         var textFont = FontChoice("Text font", "native.textFont", ["Rubik", "Space Grotesk", "Segoe UI", "Segoe UI Variable", "Arial", "Verdana", "Georgia", "Tahoma", "Trebuchet MS"]);
         var codeFont = FontChoice("Code font", "native.codeFont", ["JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "Courier New", "Lucida Console"]);

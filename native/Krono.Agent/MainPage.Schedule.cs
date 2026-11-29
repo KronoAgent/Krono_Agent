@@ -173,10 +173,10 @@ public sealed partial class MainPage
             var offset = t.BaseUtcOffset;
             var sign = offset < TimeSpan.Zero ? "-" : "+";
             return $"{t.Id} (UTC{sign}{offset.Duration().ToString(@"hh\:mm", CultureInfo.InvariantCulture)})";
-        }).ToArray(), MinWidth = 260 };
-        var providerIds = ProviderCatalog.Ids; var providerChoice = new KronoComboBox { Header = "Provider", ItemsSource = providerIds.Select(ProviderCatalog.Name).ToArray(), MinWidth = 180 };
+        }).ToArray() };
+        var providerIds = ProviderCatalog.Ids; var providerChoice = new KronoComboBox { Header = "Provider", ItemsSource = providerIds.Select(ProviderCatalog.Name).ToArray() };
         AutomationProperties.SetAutomationId(providerChoice, "ScheduleProvider");
-        var modelField = new KronoComboBox { Header = "Model", PlaceholderText = "Choose an available model", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var modelField = new KronoComboBox { Header = "Model", PlaceholderText = "Choose an available model" };
         AutomationProperties.SetAutomationId(modelField, "ScheduleModel");
         var limit = new NumberBox { Header = "Total runs (0 means no limit)", Minimum = 0, Maximum = 10000, Value = 0 };
         KronoInputMotion.Attach(interval);
@@ -191,12 +191,12 @@ public sealed partial class MainPage
         var jobPermissions = Choices("Task permissions", ["ask","project","full"], "ask", _ => { });
         jobPermissions.SelectionChanged += (_, _) => MarkFullAccess(jobPermissions, jobPermissions.SelectedItem?.ToString() ?? "ask");
         var projects = workspace.Query("SELECT id,name FROM projects WHERE deleted_at IS NULL ORDER BY name");
-        var projectChoice = new KronoComboBox { Header = "Project", ItemsSource = new[] { "No project" }.Concat(projects.Select(p => p["name"]!.ToString())).ToArray(), SelectedIndex = 0, MinWidth = 180 };
+        var projectChoice = new KronoComboBox { Header = "Project", ItemsSource = new[] { "No project" }.Concat(projects.Select(p => p["name"]!.ToString())).ToArray(), SelectedIndex = 0 };
         var chats = workspace.Query("SELECT id,name,project_id FROM chats WHERE account_id=$p0 AND deleted_at IS NULL AND id NOT IN (SELECT chat_id FROM side_chats) ORDER BY updated_at DESC", workspace.AccountId);
         var target = new KronoComboBox { Header = "Run in", ItemsSource = new[] { "New conversation", "Existing conversation" },
             SelectedIndex = selected?.Chat is null ? 0 : 1 };
         var conversation = new KronoComboBox { Header = "Conversation", ItemsSource = chats.Select(row => row["name"]!.ToString()).ToArray(),
-            SelectedIndex = chats.FindIndex(row => row["id"]?.ToString() == selected?.Chat), HorizontalAlignment = HorizontalAlignment.Stretch };
+            SelectedIndex = chats.FindIndex(row => row["id"]?.ToString() == selected?.Chat) };
         void Load() {
             title.Text = selected?.Name ?? ""; prompt.Text = selected?.Prompt ?? "";
             var zoneId = selected?.TimeZone ?? TimeZoneInfo.Local.Id; zone.SelectedIndex = Math.Max(0, Array.FindIndex(zones, t => t.Id == zoneId));

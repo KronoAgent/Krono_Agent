@@ -772,6 +772,32 @@ public static class PluginFixture {
     $windowPattern = $script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
     if ($windowPattern.Current.WindowVisualState -ne [Windows.Automation.WindowVisualState]::Maximized) { throw 'Krono did not open maximized' }
     Find 'EmailInput' | Out-Null
+    if ($env:KRONO_SMOKE_SCOPE -eq 'tooltip-input-ui') {
+        function HoverAt($element) {
+            if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) {
+                throw 'Krono lost foreground before the pointer test'
+            }
+            $rect = $element.Current.BoundingRectangle
+            if (![KronoWindowCapture]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))) {
+                throw 'Could not move the mouse to the target'
+            }
+            [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
+        }
+        function CaptureInputPress($element, [string]$label) {
+            HoverAt $element
+            Capture "$label-rest.png" -Screen
+            if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) {
+                throw 'Krono lost foreground before the click test'
+            }
+            [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            try { Capture "$label-pressed.png" -Screen } finally {
+                [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            }
+        }
+        if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate Krono to test input motion' }
+        CaptureInputPress (Find 'EmailInput') 'email'
+        CaptureInputPress (Find 'PasswordInput') 'password'
+    }
     if ($env:KRONO_SMOKE_SCOPE -eq 'title-navigation-ui') {
         if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate Krono to test disabled title-bar arrows' }
         $email = WaitForBounds 'EmailInput'
@@ -785,7 +811,7 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
@@ -1389,6 +1415,9 @@ public static class PluginFixture {
                 SelectSettingsCategory 'Appearance'
                 SelectChoice 'Appearance' $theme
                 SelectNav 'Chats'
+                if ((WaitForBounds 'Mode').Width -ge (WaitForBounds 'Permissions').Width) {
+                    throw "Dropdown trigger widths did not reflect their option lengths ($theme)"
+                }
                 $picker = (Find 'Mode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
                 $picker.Expand()
                 $item = Find 'plan' -ByName
@@ -1441,6 +1470,36 @@ public static class PluginFixture {
             $selection = $categories.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
             if ($selection.Count -ne 1 -or $selection[0].Current.Name -ne 'Account') { throw 'Settings did not reopen on Account' }
             Write-Output 'NATIVE_SMOKE_PASS: chat sidebar toggles, Settings keeps its sidebar and reopens on Account'
+            return
+        }
+        if ($env:KRONO_SMOKE_SCOPE -eq 'tooltip-input-ui') {
+            SelectNav 'Scheduled tasks'
+            Invoke '+ New task' -ByName
+            SelectChoice 'Repeat' 'interval'
+            CaptureInputPress (Find 'Repeat every (minutes)' -ByName) 'schedule-number'
+            SelectNav 'Browser'
+            Find 'Search Google or enter an address' -ByName | Out-Null
+            function TestToolTip([string]$Label, [int]$Timeout) {
+                $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ToolTip)
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                do {
+                    foreach ($tip in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $type)) {
+                        if ($tip.Current.Name -eq $Label -or $tip.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label))) { return $true }
+                    }
+                    Start-Sleep -Milliseconds 10
+                } while ($clock.ElapsedMilliseconds -lt $Timeout)
+                return $false
+            }
+            $back = Find 'Back' -ByName
+            $forward = Find 'Forward' -ByName
+            HoverAt $back
+            if (TestToolTip 'Back' 150) { throw 'The first tooltip omitted its initial delay' }
+            if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }
+            HoverAt $forward
+            if (!(TestToolTip 'Forward' 200)) { Capture 'tooltip-failure.png' -Screen; throw 'The second tooltip did not open immediately' }
+            Capture 'tooltip-switch.png' -Screen
+            Write-Output 'NATIVE_SMOKE_PASS: delayed first tooltip, immediate switch, and single-line input press captures'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'title-navigation-ui') {

@@ -176,7 +176,7 @@ public sealed partial class MainPage
         open.Padding = new Thickness(8, 4, 8, 4);
         AutomationProperties.SetName(open, name);
         AutomationProperties.SetAutomationId(open, "ProjectRow-" + id);
-        ToolTipService.SetToolTip(open, name);
+        KronoToolTips.Set(open, name);
         open.Template = (ControlTemplate)Application.Current.Resources["KronoFlatIconTemplate"];
         Grid.SetColumnSpan(open, 2);
         row.Children.Add(open);

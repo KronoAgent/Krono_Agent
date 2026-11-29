@@ -164,6 +164,7 @@ public sealed class KronoComboBox : ComboBox
         set
         {
             emptyText = value;
+            InvalidateMeasure();
             if (emptyMessage is not null) emptyMessage.Text = value;
         }
     }
@@ -177,6 +178,10 @@ public sealed class KronoComboBox : ComboBox
 
     public KronoComboBox()
     {
+        HorizontalAlignment = HorizontalAlignment.Left;
+        foreach (var property in new[] { FontFamilyProperty, FontSizeProperty, FontWeightProperty, PaddingProperty,
+                     DisplayMemberPathProperty, PlaceholderTextProperty })
+            RegisterPropertyChangedCallback(property, (_, _) => InvalidateMeasure());
         ScrollViewer.SetHorizontalScrollBarVisibility(this, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollMode(this, ScrollMode.Disabled);
         outsidePress = (_, args) => {
@@ -204,7 +209,14 @@ public sealed class KronoComboBox : ComboBox
             outsideRoot?.AddHandler(UIElement.PointerPressedEvent, outsidePress, true);
             if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = ActualWidth;
         };
-        Items.VectorChanged += (_, _) => { if (Items.Count != 0) emptyMenu?.Hide(); };
+        Items.VectorChanged += (_, _) => {
+            InvalidateMeasure();
+            if (Items.Count != 0) emptyMenu?.Hide();
+        };
+        SizeChanged += (_, _) => {
+            if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = ActualWidth;
+            if (emptySurface is not null) emptySurface.Width = ActualWidth;
+        };
         DropDownClosed += (_, _) => {
             DetachOutsidePress();
             if (GetTemplateChild("PopupBorder") is Border popup) {
@@ -231,6 +243,34 @@ public sealed class KronoComboBox : ComboBox
         if (GetTemplateChild("ScrollViewer") is ScrollViewer items)
             items.MinWidth = 0;
         RefreshPalette();
+    }
+
+    protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+    {
+        var probe = new TextBlock { FontFamily = FontFamily, FontSize = FontSize, FontWeight = FontWeight,
+            FontStyle = FontStyle, FontStretch = FontStretch };
+        var unlimited = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+        double widest = 0;
+
+        if (Items.Count == 0) {
+            probe.Text = string.IsNullOrEmpty(PlaceholderText) ? EmptyText : PlaceholderText;
+            probe.Measure(unlimited);
+            widest = probe.DesiredSize.Width;
+        }
+        foreach (var item in Items) {
+            if (string.IsNullOrEmpty(DisplayMemberPath)) probe.Text = (item as ComboBoxItem)?.Content?.ToString() ?? item?.ToString() ?? "";
+            else probe.SetBinding(TextBlock.TextProperty, new Microsoft.UI.Xaml.Data.Binding {
+                Source = item, Path = new PropertyPath(DisplayMemberPath)
+            });
+            probe.Measure(unlimited);
+            widest = Math.Max(widest, probe.DesiredSize.Width);
+        }
+
+        const double arrowWidth = 32;
+        var width = Math.Min(availableSize.Width, Math.Ceiling(widest + Padding.Left + Padding.Right +
+            BorderThickness.Left + BorderThickness.Right + arrowWidth));
+        var desired = base.MeasureOverride(new Windows.Foundation.Size(width, availableSize.Height));
+        return new Windows.Foundation.Size(width, desired.Height);
     }
 
     void ShowEmptyMenu()
@@ -477,7 +517,7 @@ internal static class KronoInputMotion
                 field is KronoComboBox { IsEditable: true } && Descendants(field).OfType<TextBox>().Any(editor => editor.FocusState != FocusState.Unfocused);
             var active = field.IsEnabled && (focused || hover);
             var pressing = field.IsEnabled && (pressed || pressFeedback.IsEnabled);
-            if (IsLargeEditor() || PressMotionEnabled() && field is not PasswordBox) {
+            if (IsLargeEditor() || PressMotionEnabled()) {
                 var motion = IsLargeEditor() && active ? (1.006f, -1.5f) :
                     (PressMotionEnabled() && !IsLargeEditor() && pressing ? .98f : 1f, 0f);
                 if (surfaceMotion != motion) {
@@ -614,6 +654,7 @@ internal static class KronoInputMotion
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
         if (ToolTipService.GetToolTip(button) is ToolTip existing) {
             existing.Content = label;
+            KronoToolTips.Set(button, existing);
             return;
         }
         var hint = new ToolTip { Content = label, CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 5, 9, 5) };
@@ -623,7 +664,7 @@ internal static class KronoInputMotion
             hint.BorderThickness = new Thickness(1);
             hint.FontFamily = KronoDesign.TextFont;
         };
-        ToolTipService.SetToolTip(button, hint);
+        KronoToolTips.Set(button, hint);
     }
 
     internal static void StyleButton(ButtonBase button)
@@ -656,7 +697,7 @@ internal static class KronoInputMotion
                     icon.Glyph = eye.IsChecked == true ? "\uED1A" : "\uE890";
                     var label = eye.IsChecked == true ? "Hide password" : "Show password";
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(eye, label);
-                    ToolTipService.SetToolTip(eye, label);
+                    KronoToolTips.Set(eye, label);
                 }
                 eye.Checked += (_, _) => RefreshEye();
                 eye.Unchecked += (_, _) => RefreshEye();
@@ -743,13 +784,14 @@ internal static class KronoInputMotion
 
     static void AnimateSurface(Control field, float scale, FrameworkElement? companion, float lift = 0)
     {
-        if (VisualTreeHelper.GetChildrenCount(field) == 0 || VisualTreeHelper.GetChild(field, 0) is not Grid root) return;
+        var editor = field is NumberBox ? Descendants(field).OfType<TextBox>().FirstOrDefault() ?? field : field;
+        if (VisualTreeHelper.GetChildrenCount(editor) == 0 || VisualTreeHelper.GetChild(editor, 0) is not Grid root) return;
         // The native templates put the header in row 0, input in row 1, and description in row 2.
         var surfaces = root.Children.OfType<FrameworkElement>().Where(element => Grid.GetRow(element) == 1 && element is not Popup).ToArray();
         var face = surfaces.FirstOrDefault(element => element.Name is "BorderElement" or "Background" or "InputBox");
         if (face is null) return;
         // Native text hit testing and the caret must share untransformed editor coordinates.
-        if (field is TextBox or RichEditBox) surfaces = [face];
+        if (editor is TextBox or PasswordBox or RichEditBox) surfaces = [face];
         var center = face.ActualOffset + new System.Numerics.Vector3(face.ActualSize / 2, 0);
         var animationsEnabled = new UISettings().AnimationsEnabled;
         if (!animationsEnabled) { scale = 1; lift = 0; }

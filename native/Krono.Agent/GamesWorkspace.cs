@@ -160,7 +160,7 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
         library = new Grid(); var content = new StackPanel { Spacing = 12 };
         content.Children.Add(new TextBlock { Text = "Games", FontFamily = (FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 34, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         var search = new KronoTextBox { PlaceholderText = "Search games", MinWidth = 160 };
-        var category = new KronoComboBox { ItemsSource = new[] { "All categories", "Puzzle", "Arcade", "Strategy" }, SelectedIndex = 0, MinWidth = 138 };
+        var category = new KronoComboBox { ItemsSource = new[] { "All categories", "Puzzle", "Arcade", "Strategy" }, SelectedIndex = 0 };
         var favoritesOnly = new ToggleButton { Content = "Favorites", Style = (Style)Application.Current.Resources["KronoToggleButton"] };
         var recentOnly = new ToggleButton { Content = "Recent", Style = (Style)Application.Current.Resources["KronoToggleButton"] };
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };

@@ -449,7 +449,7 @@ public static class KronoDesign
                 StyleTabButton(add, add: true);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(add, "WorkspaceAddTab");
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add new tab");
-                ToolTipService.SetToolTip(add, "Add new tab");
+                KronoToolTips.Set(add, "Add new tab");
                 if (add.Parent is Border addCell) {
                     addCell.Height = TabHeight;
                     addCell.Padding = new Thickness(3, 0, 3, 0);
@@ -649,6 +649,6 @@ public static class KronoDesign
             target.Content = new SymbolIcon(Symbol.More);
         }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, label);
-        ToolTipService.SetToolTip(target, label);
+        KronoToolTips.Set(target, label);
     }
 }

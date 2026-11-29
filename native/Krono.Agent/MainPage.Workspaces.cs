@@ -203,7 +203,7 @@ public sealed partial class MainPage
         foreach (var change in runChanges.Values) {
             var entry = Button(Path.GetFileName(change.Path), () => ShowChange(change));
             entry.HorizontalAlignment = HorizontalAlignment.Stretch;
-            ToolTipService.SetToolTip(entry, change.Path);
+            KronoToolTips.Set(entry, change.Path);
             changes.Children.Add(entry);
         }
     }
@@ -280,7 +280,7 @@ public sealed partial class MainPage
         KronoInputMotion.RegisterPaletteRefresh(mark, PaintMark);
         KronoInputMotion.AttachFlatHover(mark);
         AutomationProperties.SetName(mark, preview.Length > 0 ? preview : "Message");
-        ToolTipService.SetToolTip(mark, preview);
+        KronoToolTips.Set(mark, preview);
         mark.Click += (_, _) => bubble.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0 });
         conversationMap.Children.Add(mark);
     }

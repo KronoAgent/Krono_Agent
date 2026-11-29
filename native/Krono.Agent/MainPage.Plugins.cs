@@ -134,7 +134,7 @@ public sealed partial class MainPage
             remove.Content = new SymbolIcon(Symbol.Delete);
             KronoDesign.MarkDestructive(remove);
             AutomationProperties.SetName(remove, "Remove " + plugin.Name);
-            ToolTipService.SetToolTip(remove, "Remove " + plugin.Name);
+            KronoToolTips.Set(remove, "Remove " + plugin.Name);
             AutomationProperties.SetAutomationId(remove, "PluginRemove-" + plugin.Id);
             actions.Children.Add(remove);
             var more = new Button { Content = "…", Style = actionStyle };
@@ -155,7 +155,7 @@ public sealed partial class MainPage
             copyCode.Content = new SymbolIcon(Symbol.Copy);
             AutomationProperties.SetAutomationId(copyCode, "PluginCopyCode-" + plugin.Id);
             AutomationProperties.SetName(copyCode, "Copy sign-in code");
-            ToolTipService.SetToolTip(copyCode, "Copy the sign-in code to paste on the approval page");
+            KronoToolTips.Set(copyCode, "Copy the sign-in code to paste on the approval page");
             actions.Children.Add(copyCode);
             var openSignIn = Button("", () => {
                 if (pluginOperation?.Plugin == plugin.Id && pluginAuthorization is { } address) OpenPluginBrowser(address);
@@ -164,7 +164,7 @@ public sealed partial class MainPage
             openSignIn.Style = actionStyle;
             AutomationProperties.SetName(openSignIn, "Open sign-in browser");
             AutomationProperties.SetAutomationId(openSignIn, "PluginOpenSignIn-" + plugin.Id);
-            ToolTipService.SetToolTip(openSignIn, "Open sign-in in your default browser");
+            KronoToolTips.Set(openSignIn, "Open sign-in in your default browser");
             actions.Children.Add(openSignIn);
             actions.Children.Add(primary);
             footer.Children.Add(status);

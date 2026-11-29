@@ -45,7 +45,7 @@ public sealed partial class BrowserWorkspace
         var saved = address is not null && bookmarks.Any(item => item.Visit.Url == address.AbsoluteUri);
         var label = saved ? "Edit bookmark" : "Add bookmark";
         bookmarkAction.IsEnabled = address is not null;
-        ToolTipService.SetToolTip(bookmarkAction, label);
+        KronoToolTips.Set(bookmarkAction, label);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(bookmarkAction, label);
         bookmarkAction.Content = KronoDesign.OutlineIcon(KronoDesign.OutlineGlyph.Star, filled: saved);
     }
@@ -130,7 +130,7 @@ public sealed partial class BrowserWorkspace
             var context = KronoDesign.CreateMenu();
             AddBookmarkActions(context.Items, visit);
             button.ContextFlyout = context;
-            ToolTipService.SetToolTip(button, visit.Title);
+            KronoToolTips.Set(button, visit.Title);
             button.Click += (_, _) => OpenBookmark(visit);
             bookmarks.Add((visit, button));
         }
