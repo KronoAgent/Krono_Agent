@@ -81,22 +81,32 @@ public sealed partial class MainPage
         var savedPermission = options.Contains(selected) ? selected : "ask";
         var permissions = Choices("New project permissions", options, savedPermission, _ => { });
         MarkFullAccess(permissions, savedPermission);
-        permissions.SelectionChanged += async (_, _) => {
+        void SavePermission(string value) {
+            savedPermission = value;
+            workspace.SetSetting(NewProjectPermissionsKey, value);
+            MarkFullAccess(permissions, value);
+        }
+        permissions.SelectionChanged += (_, _) => {
             if (permissions.SelectedItem is not string value || value == savedPermission) return;
-            if (value == "full") {
+            if (value != "full") {
+                SavePermission(value);
+                return;
+            }
+            var generation = sessionGeneration;
+            // Let the dropdown finish committing the selection before opening the confirmation.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () => {
+                if (generation != sessionGeneration || !permissions.IsLoaded || permissions.SelectedItem is not "full") return;
+                permissions.IsDropDownOpen = false;
                 permissions.SelectedItem = savedPermission;
                 permissions.IsEnabled = false;
-                var generation = sessionGeneration;
                 try {
                     if (!await Confirm("Enable full access for new projects?",
                         "Tools in new projects can run commands and change files with your Windows permissions without asking.",
                         "Enable full access") || generation != sessionGeneration || !permissions.IsLoaded) return;
-                    savedPermission = value;
+                    SavePermission(value);
                     permissions.SelectedItem = value;
                 } finally { permissions.IsEnabled = true; }
-            } else savedPermission = value;
-            workspace.SetSetting(NewProjectPermissionsKey, savedPermission);
-            MarkFullAccess(permissions, savedPermission);
+            });
         };
         panel.Children.Add(permissions);
     }
