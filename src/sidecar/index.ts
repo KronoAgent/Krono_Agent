@@ -2,8 +2,12 @@
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { AgentRuntime } from '../agent/runtime'
 import { agentBrowserTool } from '../agent/tools/browser'
+import { screenshotTool } from '../agent/tools/screenshot'
+import { parseAttachments, stageAttachments } from './attachments'
 import type { ToolResult } from '../agent/types'
 import { AnthropicProvider } from '../agent/providers/anthropic'
 import { GoogleProvider } from '../agent/providers/google'
@@ -22,6 +26,7 @@ function createRuntime() {
   return runtime
 }
 const active = new Map<string, AbortController>()
+const scratchDirectories = new Set<string>()
 const approvals = new Map<string, (approved: boolean) => void>()
 const browserRequests = new Map<string, { run: string; finish: (result: ToolResult) => void }>()
 const terminals = new Map<string, pty.IPty>()
@@ -32,6 +37,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     let id = ''
     let credential = ''
     let cleanupRun: (() => void) | undefined
+    let scratchDir: string | undefined
     let text = ''
     let textTimer: ReturnType<typeof setTimeout> | undefined
     const flushText = () => {
@@ -129,7 +135,26 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         const messages = z.array(z.object({ role: z.enum(['user','assistant','system']), content: z.string(), imagePng: z.string().max(5_592_408).regex(/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/).optional() })).parse(data.messages)
         if (messages.some(message => message.imagePng && (provider !== 'openai' || message.role !== 'user')))
           throw new Error('Pasted images require an OpenAI model that accepts images.')
-        for await (const chunk of runtime.execute(messages, { ...config, toolsEnabled, providerId: provider, signal: controller.signal,
+        const files = parseAttachments(data.attachments ?? [])
+        const agentTools = toolsEnabled && (config.mode === 'agent' || config.mode === 'goal')
+        const canCapture = agentTools && process.platform === 'win32' && config.permissions !== 'project'
+        if (canCapture || (files.length > 0 && agentTools)) {
+          scratchDir = await mkdtemp(join(tmpdir(), 'krono-run-'))
+          scratchDirectories.add(scratchDir)
+        }
+        if (canCapture) runtime.registerTools([screenshotTool])
+        const latest = messages.at(-1)
+        if (files.length > 0 && latest?.role !== 'user') throw new Error('Attachments require a user message.')
+        const direct = files.flatMap(file =>
+          provider === 'openai' && file.mediaType !== null ? [{ ...file, mediaType: file.mediaType }] : [])
+        if (latest?.role === 'user' && scratchDir && files.length > 0) {
+          const paths = await stageAttachments(files, scratchDir)
+          latest.content += '\n\nTemporary copies available for this run:\n' +
+            paths.map((path, index) => JSON.stringify({ name: files[index].name, path })).join('\n')
+        }
+        const runMessages = messages.map(message => message === latest && direct.length > 0
+          ? { ...message, attachments: direct } : message)
+        for await (const chunk of runtime.execute(runMessages, { ...config, scratchDir, toolsEnabled, providerId: provider, signal: controller.signal,
           emitFileChange: change => { flushText(); send({ id, event: 'file-change', data: change }) },
           emitProgress: progress => {
             if (!progress.terminalPhase) return
@@ -159,7 +184,18 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         send({ id, result: true })
       }
     } catch (error) { flushText(); const message = error instanceof Error ? error.message : 'Worker request failed'; send({ id, error: credential ? message.split(credential).join('[redacted]') : message }) }
-    finally { cleanupRun?.() }
+    finally {
+      cleanupRun?.()
+      if (scratchDir) {
+        await rm(scratchDir, { recursive: true, force: true }).catch(() => {})
+        scratchDirectories.delete(scratchDir)
+      }
+    }
   })()
 })
-process.stdin.on('end', () => { for (const controller of active.values()) controller.abort(); for (const terminal of terminals.values()) terminal.kill(); stopLocalRuntime(); process.exit(0) })
+process.stdin.on('end', () => {
+  for (const controller of active.values()) controller.abort()
+  for (const terminal of terminals.values()) terminal.kill()
+  stopLocalRuntime()
+  void Promise.allSettled([...scratchDirectories].map(path => rm(path, { recursive: true, force: true }))).then(() => process.exit(0))
+})

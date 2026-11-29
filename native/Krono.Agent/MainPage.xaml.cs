@@ -634,7 +634,7 @@ public sealed partial class MainPage : Page
         if (sideChatButton is not null)
             sideChatButton.Visibility = chatId is null ? Visibility.Collapsed : Visibility.Visible;
         if (sideChat is not null && sideChat.ParentChatId != chatId) CloseSideChat();
-        if ((attachments.Count > 0 || attachedImage is not null) && attachmentChat != chatId) ClearAttachments();
+        if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
         messages.Children.Clear();
         conversationMap.Children.Clear();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
@@ -695,15 +695,18 @@ public sealed partial class MainPage : Page
         workspace.Setting("native.codePalette"));
     async Task SendMessage()
     {
-        if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0 && attachedImage is null)) return;
+        if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0)) return;
         var generation = sessionGeneration;
         try {
             var apiKey = ConnectionKey();
-            var image = attachedImage?.Base64;
-            if (image is not null && provider != "openai") throw new InvalidOperationException("Choose an OpenAI model that supports images, or remove the pasted image.");
-            var title = string.IsNullOrWhiteSpace(composer.Text) ? (image is null ? "Attached text files" : "Clipboard image") : composer.Text;
-            var text = TextAttachment.Compose(composer.Text, attachments);
-            if (image is not null) text = (text.Length == 0 ? "" : text + "\n\n") + "[Clipboard image attached]";
+            var files = attachments.ToArray();
+            if (files.Any(file => file.Text is null && (provider != "openai" || file.MediaType is null)) &&
+                (mode is "chat" or "plan" || !ProviderToolsEnabled))
+                throw new InvalidOperationException("Use Agent mode with tools to work with unsupported files, or choose an OpenAI model for supported documents and images.");
+            var title = string.IsNullOrWhiteSpace(composer.Text) ? "Attached files" : composer.Text;
+            var text = TextAttachment.Compose(composer.Text, files.Select(file => file.Text).OfType<TextAttachment>().ToArray());
+            foreach (var file in files.Where(file => file.Text is null))
+                text += (text.Length == 0 ? "" : "\n\n") + "[Attached file: " + file.Name + "]";
             chatId ??= workspace.CreateChat(draftProject);
             var reasoning = reasoningEffort;
             var context = workspace.Setting("native.chatContext");
@@ -725,7 +728,9 @@ public sealed partial class MainPage : Page
             if (workspace.Setting("native.chatContext") == "Recent messages") history = history.TakeLast(20).ToArray();
             var request = JsonSerializer.SerializeToNode(new { providerId = provider, apiKey, endpoint = ProviderEndpoint, toolsEnabled = ProviderToolsEnabled, modelId = model, mode, permissions, messages = history, projectDirs = dirs, instructions = workspace.Instructions(project), memories, fastMode,
                 plugins = PluginCatalog.Enabled(workspace, (mode is "agent" or "goal") && ProviderToolsEnabled) })!.AsObject();
-            if (image is not null) request["messages"]!.AsArray()[^1]!["imagePng"] = image;
+            if (files.Length > 0) request["attachments"] = JsonSerializer.SerializeToNode(files.Select(file => new {
+                name = file.Name, mediaType = file.MediaType, base64 = Convert.ToBase64String(file.Data)
+            }));
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
             await worker!.Request(runId, "run", request);
             if (generation != sessionGeneration) return;

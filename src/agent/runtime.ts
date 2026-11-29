@@ -22,6 +22,7 @@ interface AgentConfig {
   providerId: string
   projectPath?: string
   projectDirs?: string[]
+  scratchDir?: string
   instructions?: string
   memories?: string[]
   signal?: AbortSignal
@@ -134,6 +135,7 @@ export class AgentRuntime {
         const parsed = (tool.inputSchema as ZodTypeAny).parse(call.arguments)
         const context: ExecutionContext = {
           projectDirs: config.projectDirs ?? (config.projectPath ? [config.projectPath] : []),
+          scratchDir: config.scratchDir,
           permissions: config.permissions,
           signal: config.signal,
           redactValues,
@@ -144,20 +146,20 @@ export class AgentRuntime {
         const permission = tool.capabilities.requiresPermission
         if (permission !== 'none' && permission !== 'read' && config.permissions === 'ask') {
           const details = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : call.arguments
-          const approval = await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? ''), details })
+          const approval = await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? (call.name === 'capture_screenshot' ? 'Primary display' : '')), details })
           if (!approval.approved) throw new Error(config.signal?.aborted ? 'Run cancelled' : 'Tool execution requires user approval')
           // Approval is bound to this one action, not future calls.
           context.requestApproval = async () => ({ approved: true })
         }
         yield { type: 'tool_call', toolCall: call }
-        const raw = await tool.execute(parsed, context)
+        const { imagePng, ...raw } = await tool.execute(parsed, context)
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
         const step = call.name + JSON.stringify(call.arguments, Object.keys(call.arguments).sort())
         if (!result.success) {
           const count = (failures.get(step) ?? 0) + 1; failures.set(step, count)
           if (count >= 3) throw new Error('Stopped after three failures of the same tool action')
         } else failures.delete(step)
-        request.messages.push({ role: 'tool', content: JSON.stringify(result), toolCallId: call.id })
+        request.messages.push({ role: 'tool', content: JSON.stringify(result), toolCallId: call.id, imagePng: config.providerId === 'openai' ? imagePng : undefined })
       }
     }
   }

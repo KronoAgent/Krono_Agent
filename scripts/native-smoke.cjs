@@ -256,6 +256,21 @@ const server = http.createServer((request, response) => {
         attachmentAccepted = !input.tools && lastUser.includes('fixture-attachment.txt') && lastUser.includes('ATTACHMENT_PROOF_TEXT \u05e9\u05dc\u05d5\u05dd') && !lastUser.includes(home)
         complete(response, 'Native attachment fixture result.'); return
       }
+      if (lastUser === 'NATIVE_SCREENSHOT_PROOF') {
+        const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-screenshot')
+        if (!result && input.tools?.some(tool => tool.name === 'capture_screenshot')) {
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call', call_id: 'native-screenshot', name: 'capture_screenshot', arguments: '{}' } }) + '\n\n')
+          complete(response, ''); return
+        }
+        const output = Array.isArray(result?.output) ? result.output : []
+        const file = JSON.parse(output.find(part => part.type === 'input_text')?.text ?? '{}')
+        const image = output.find(part => part.type === 'input_image')?.image_url
+        const saved = file.success && typeof file.output === 'string' &&
+          path.basename(path.dirname(file.output)).startsWith('krono-run-') &&
+          fs.existsSync(file.output) && image === 'data:image/png;base64,' + fs.readFileSync(file.output).toString('base64')
+        complete(response, saved ? 'Native screenshot saved and received.' : 'Native screenshot proof failed.')
+        return
+      }
       if (lastUser === 'NATIVE_PLUGIN_PROOF') {
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-node-plugin')
         if (!result) {

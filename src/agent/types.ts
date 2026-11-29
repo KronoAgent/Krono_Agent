@@ -67,6 +67,7 @@ export interface Message {
   role: 'user' | 'assistant' | 'system' | 'tool'
   content: string
   imagePng?: string
+  attachments?: Array<{ name: string; mediaType: string; base64: string }>
   toolCallId?: string
   toolCalls?: ToolCall[]
   providerState?: Record<string, unknown>
@@ -117,6 +118,7 @@ export interface ToolCapabilities {
 
 export interface ExecutionContext {
   projectDirs: string[]
+  scratchDir?: string
   permissions: 'ask' | 'project' | 'full'
   signal?: AbortSignal
   // Private redaction values; never serialize into model/tool requests.
@@ -146,6 +148,7 @@ export interface Progress {
 
 export interface ToolResult {
   success: boolean
+  imagePng?: string
   output?: string
   error?: string
   artifacts?: Artifact[]

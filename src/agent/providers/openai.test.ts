@@ -26,6 +26,23 @@ describe('OpenAI Responses transport', () => {
     expect(chunks[0]).toEqual({ type: 'text', content: 'Hello' })
     expect(chunks.at(-1)?.usage?.totalTokens).toBe(3)
   })
+  it('sends files and screenshots as typed Responses input', async () => {
+    create.mockResolvedValue(events([]))
+    const provider = new OpenAIProvider(); await provider.configure({ apiKey: 'test-placeholder' })
+    const imagePng = 'iVBORw0KGgo='
+    const messages = [
+      { role: 'user' as const, content: 'Compare these files', attachments: [
+        { name: 'report.pdf', mediaType: 'application/pdf', base64: 'JVBERg==' },
+        { name: 'capture.png', mediaType: 'image/png', base64: imagePng },
+      ] },
+      { role: 'tool' as const, toolCallId: 'screenshot', content: 'Saved to temporary files', imagePng },
+    ]
+    for await (const chunk of provider.createCompletion({ model: 'test-model', messages })) void chunk
+    const [user, screenshot] = create.mock.calls[0][0].input
+    expect(user.content.map((part: { type: string }) => part.type)).toEqual(['input_text', 'input_file', 'input_image'])
+    expect(user.content[1]).toEqual({ type: 'input_file', filename: 'report.pdf', file_data: 'data:application/pdf;base64,JVBERg==' })
+    expect(screenshot.output[1]).toMatchObject({ type: 'input_image', image_url: 'data:image/png;base64,' + imagePng })
+  })
   it('parses complete tool arguments and returns function outputs on the wire', async () => {
     create.mockResolvedValue(events([
       { type: 'response.function_call_arguments.delta', delta: '{"path":' },

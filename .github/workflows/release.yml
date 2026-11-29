@@ -51,6 +51,11 @@ jobs:
           $repaired = Start-Process -FilePath $repair -ArgumentList "$repairArgs /SUPPRESSMSGBOXES" -WindowStyle Hidden -Wait -PassThru
           if ($repaired.ExitCode -ne 0 -or !(Test-Path -LiteralPath $env:KRONO_SMOKE_EXE) -or
               (Get-Content -LiteralPath $sentinel) -ne 'repair preserves this profile') { throw 'Windows repair failed or changed the profile.' }
+          $env:KRONO_SMOKE_SCOPE = 'attachment-ui'
+          $env:KRONO_SMOKE_CAPTURE_DESKTOP = '1'
+          node scripts/native-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed app failed attachment, screenshot, or project-default acceptance.' }
+          Remove-Item Env:KRONO_SMOKE_SCOPE, Env:KRONO_SMOKE_CAPTURE_DESKTOP
           node scripts/native-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Installed app failed native acceptance.' }
           $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru

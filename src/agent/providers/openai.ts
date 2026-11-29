@@ -139,12 +139,25 @@ export class OpenAIProvider implements ProviderAdapter {
     if (!this.client) throw new Error('Not configured')
 
     const input = request.messages.flatMap((message): any[] => {
-      if (message.role === 'tool') return [{ type: 'function_call_output', call_id: message.toolCallId, output: message.content }]
+      if (message.role === 'tool') return [{
+        type: 'function_call_output', call_id: message.toolCallId,
+        output: message.imagePng ? [
+          { type: 'input_text', text: message.content },
+          { type: 'input_image', image_url: `data:image/png;base64,${message.imagePng}`, detail: 'auto' },
+        ] : message.content,
+      }]
       if (message.toolCalls) return message.toolCalls.map(call => ({ type: 'function_call', call_id: call.id, name: call.name, arguments: JSON.stringify(call.arguments) }))
-      if (message.role === 'user' && message.imagePng) return [{ role: 'user', content: [
-        { type: 'input_text', text: message.content },
-        { type: 'input_image', image_url: `data:image/png;base64,${message.imagePng}`, detail: 'auto' },
-      ] }]
+      if (message.role === 'user' && (message.imagePng || message.attachments?.length)) {
+        const content: OpenAI.Responses.ResponseInputContent[] = [{ type: 'input_text', text: message.content }]
+        if (message.imagePng) content.push({ type: 'input_image', image_url: `data:image/png;base64,${message.imagePng}`, detail: 'auto' })
+        for (const file of message.attachments ?? []) {
+          const data = `data:${file.mediaType};base64,${file.base64}`
+          content.push(file.mediaType.startsWith('image/')
+            ? { type: 'input_image', image_url: data, detail: 'auto' }
+            : { type: 'input_file', filename: file.name, file_data: data })
+        }
+        return [{ role: 'user', content }]
+      }
       return [{ role: message.role, content: message.content }]
     })
     const stream = await this.client.responses.create({

@@ -11,7 +11,8 @@ export async function authorizePath(target: string, context: ExecutionContext, w
     if (!writing || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     canonical = join(await realpath(dirname(target)), basename(target))
   }
-  for (const root of context.projectDirs) {
+  const roots = context.scratchDir ? [context.scratchDir, ...context.projectDirs] : context.projectDirs
+  for (const root of roots) {
     const rel = relative(await realpath(root), canonical)
     if (rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + requireSeparator()))) return
   }

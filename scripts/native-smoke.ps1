@@ -1846,7 +1846,7 @@ public static class PluginFixture {
         $heading = Find 'What would you like to work on?' -ByName
         $before = $heading.Current.BoundingRectangle.Top
         $attachment = Join-Path $ReportDirectory 'fixture-attachment.txt'
-        [IO.File]::WriteAllText($attachment, 'Attachment regression fixture')
+        [IO.File]::WriteAllText($attachment, ('Attachment regression fixture' * 4000))
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' $attachment
         Invoke 'Attach path' -ByName
@@ -1859,20 +1859,33 @@ public static class PluginFixture {
         $image = [Drawing.Bitmap]::new(30,20)
         $image.SetPixel(8,8,[Drawing.Color]::Red)
         try { $image.Save($imagePath,[Drawing.Imaging.ImageFormat]::Png) } finally { $image.Dispose() }
+        $secondImage = Join-Path $ReportDirectory 'attachment-preview-2.png'
+        Copy-Item -LiteralPath $imagePath -Destination $secondImage
+        $pdf = Join-Path $ReportDirectory 'fixture-document.pdf'
+        [IO.File]::WriteAllText($pdf, '%PDF-1.7')
         Invoke 'Attach files…' -ByName
-        SetValue 'AttachmentPath' $imagePath
+        SetValue 'AttachmentPath' (@($imagePath, $secondImage, $pdf) -join [Environment]::NewLine)
         Invoke 'Attach path' -ByName
         Find 'AttachmentImagePreview' | Out-Null
+        Find 'AttachmentImagePreview2' | Out-Null
+        Find 'PDF document' -ByName | Out-Null
         if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
             throw 'Attaching an image moved the welcome title'
         }
         Capture 'native-attachment-preview.png'
-        Invoke 'Remove image' -ByName
+        Invoke 'Remove attachment-preview.png' -ByName
+        Invoke 'Remove attachment-preview-2.png' -ByName
+        Invoke 'Remove fixture-document.pdf' -ByName
         Invoke 'Remove fixture-attachment.txt' -ByName
         SelectNav 'Settings'
         SelectSettingsCategory 'Conversations'
         SelectChoice 'Newprojectmode' 'plan'
         SelectChoice 'Newprojectpermissions' 'project'
+        SelectChoice 'Newprojectpermissions' 'full' -ClosesOwner
+        Find 'Enable full access for new projects?' -ByName | Out-Null
+        Invoke 'Cancel' -ByName
+        $selectedPermission = (Find 'Newprojectpermissions').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+        if ($selectedPermission.Count -ne 1 -or $selectedPermission[0].Current.Name -ne 'project') { throw 'Cancelling Full access changed the new-project default' }
         SelectNav 'Chats'
         Invoke 'Projects' -ByName
         Invoke 'New project' -ByName
@@ -1885,6 +1898,14 @@ public static class PluginFixture {
         foreach ($expected in @(@('Mode','plan'), @('Permissions','project'))) {
             $chosen = (Find $expected[0]).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
             if ($chosen.Count -ne 1 -or $chosen[0].Current.Name -ne $expected[1]) { throw "Project did not apply $($expected[0]) default" }
+        }
+        if ($env:KRONO_SMOKE_CAPTURE_DESKTOP -eq '1') {
+            SelectChoice 'Mode' 'agent'
+            SelectChoice 'Permissions' 'ask'
+            SetValue 'Composer' 'NATIVE_SCREENSHOT_PROOF'
+            Invoke 'Send' -ByName
+            Invoke 'Allow once' -ByName
+            Find 'Native screenshot saved and received.' -ByName | Out-Null
         }
         Write-Output 'NATIVE_SMOKE_PASS: image preview, typed file card, stable welcome heading, and new-project defaults'
         return
