@@ -78,8 +78,27 @@ public sealed partial class MainPage
             value => workspace.SetSetting(NewProjectModeKey, value)));
         var options = new[] { "ask", "project", "full" };
         var selected = workspace.Setting(NewProjectPermissionsKey);
-        panel.Children.Add(Choices("New project permissions", options, options.Contains(selected) ? selected : "ask",
-            value => workspace.SetSetting(NewProjectPermissionsKey, value)));
+        var savedPermission = options.Contains(selected) ? selected : "ask";
+        var permissions = Choices("New project permissions", options, savedPermission, _ => { });
+        MarkFullAccess(permissions, savedPermission);
+        permissions.SelectionChanged += async (_, _) => {
+            if (permissions.SelectedItem is not string value || value == savedPermission) return;
+            if (value == "full") {
+                permissions.SelectedItem = savedPermission;
+                permissions.IsEnabled = false;
+                var generation = sessionGeneration;
+                try {
+                    if (!await Confirm("Enable full access for new projects?",
+                        "Tools in new projects can run commands and change files with your Windows permissions without asking.",
+                        "Enable full access") || generation != sessionGeneration || !permissions.IsLoaded) return;
+                    savedPermission = value;
+                    permissions.SelectedItem = value;
+                } finally { permissions.IsEnabled = true; }
+            } else savedPermission = value;
+            workspace.SetSetting(NewProjectPermissionsKey, savedPermission);
+            MarkFullAccess(permissions, savedPermission);
+        };
+        panel.Children.Add(permissions);
     }
 
     List<(string Id, string Name)> OrderedProjects()
