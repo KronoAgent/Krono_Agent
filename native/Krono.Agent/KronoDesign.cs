@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI.ViewManagement;
@@ -359,12 +361,49 @@ public static class KronoDesign
     {
         var root = new Grid();
         var scroll = content as ScrollViewer ?? new ScrollViewer { Content = content,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        scroll.AllowFocusOnInteraction = false;
         root.Children.Add(scroll);
         var top = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         var bottom = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         root.Children.Add(top);
         root.Children.Add(bottom);
+        var bar = new ScrollBar {
+            Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 3, 8), IsTabStop = false, AllowFocusOnInteraction = false,
+            Style = (Style)Application.Current.Resources["KronoOverlayScrollBar"]
+        };
+        AutomationProperties.SetName(bar, "Vertical scroll bar");
+        AutomationProperties.SetAutomationId(bar, "KronoPageScrollBar");
+        root.Children.Add(bar);
+        Thumb? grip = null;
+        bool updatingBar = false;
+        double dragOffset = 0;
+        bar.Loaded += (_, _) => {
+            bar.ApplyTemplate();
+            var templateGrip = KronoInputMotion.Descendants(bar).OfType<Thumb>().FirstOrDefault();
+            if (templateGrip is null || ReferenceEquals(grip, templateGrip)) return;
+            grip = templateGrip;
+            grip.DragStarted += (_, _) => dragOffset = scroll.VerticalOffset;
+            grip.DragDelta += (_, args) => {
+                var travel = bar.ActualHeight - grip.ActualHeight;
+                if (travel <= 0) return;
+                dragOffset = Math.Clamp(dragOffset + args.VerticalChange * scroll.ScrollableHeight / travel, 0, scroll.ScrollableHeight);
+                bar.Value = dragOffset;
+            };
+            RefreshEdges();
+        };
+        bar.PointerPressed += (_, args) => {
+            if (!args.GetCurrentPoint(bar).Properties.IsLeftButtonPressed || grip is null) return;
+            var y = args.GetCurrentPoint(bar).Position.Y;
+            if (y < grip.Margin.Top) bar.Value -= bar.LargeChange;
+            else if (y > grip.Margin.Top + grip.ActualHeight) bar.Value += bar.LargeChange;
+        };
+        bar.ValueChanged += (_, args) => {
+            if (!updatingBar) scroll.ChangeView(null, args.NewValue, null, disableAnimation: true);
+        };
+        bar.SizeChanged += (_, _) => RefreshEdges();
         void RefreshPalette()
         {
             var fill = ((SolidColorBrush)ThemeBrush(background, root.ActualTheme)).Color;
@@ -377,13 +416,27 @@ public static class KronoDesign
         {
             top.Visibility = scroll.VerticalOffset > 1 ? Visibility.Visible : Visibility.Collapsed;
             bottom.Visibility = scroll.VerticalOffset + 1 < scroll.ScrollableHeight ? Visibility.Visible : Visibility.Collapsed;
+            bar.Visibility = scroll.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+            updatingBar = true;
+            bar.Maximum = scroll.ScrollableHeight;
+            bar.ViewportSize = scroll.ViewportHeight;
+            bar.SmallChange = 36;
+            bar.LargeChange = scroll.ViewportHeight;
+            bar.Value = scroll.VerticalOffset;
+            updatingBar = false;
+            if (grip is not null && scroll.ScrollableHeight > 0 && bar.ActualHeight > 0 && scroll.ExtentHeight > 0) {
+                var height = Math.Min(bar.ActualHeight, Math.Max(26, bar.ActualHeight * scroll.ViewportHeight / scroll.ExtentHeight));
+                grip.Height = height;
+                grip.Margin = new Thickness(0, (bar.ActualHeight - height) * scroll.VerticalOffset / scroll.ScrollableHeight, 0, 0);
+            }
         }
         root.Loaded += (_, _) => { RefreshPalette(); RefreshEdges(); };
         root.ActualThemeChanged += (_, _) => RefreshPalette();
         KronoInputMotion.RegisterPaletteRefresh(root, RefreshPalette);
         scroll.ViewChanged += (_, _) => RefreshEdges();
         scroll.SizeChanged += (_, _) => RefreshEdges();
-        content.SizeChanged += (_, _) => RefreshEdges();
+        if (scroll.Content is FrameworkElement scrollContent && !ReferenceEquals(scrollContent, scroll))
+            scrollContent.SizeChanged += (_, _) => RefreshEdges();
         RefreshEdges();
         return root;
 

@@ -103,7 +103,7 @@ public sealed partial class MainPage
             catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { available = []; }
             if (generation == sessionGeneration && id == provider && model == previousModel && chatId == initialChat &&
                 runId is null && ReferenceEquals(Body.Content, chatView) &&
-                !ModelChoices(id, available, "", false).Contains(model, StringComparer.Ordinal)) {
+                !available.Any(entry => entry?["id"]?.ToString() == model)) {
                 absentLocalModel = (id, model);
                 model = "";
                 ChooseDefaultModel(available);
@@ -142,17 +142,29 @@ public sealed partial class MainPage
         if (honorHidden && (IsLocalModelProvider(id) || id == "local"))
             foreach (var alias in new[] { "local", "ollama", "lmstudio" }.Where(alias => alias != id))
                 hidden.UnionWith(HiddenModels(alias).Select(name => ModelIdentity(alias, name)));
-        var names = available.Select(entry => entry?["id"]?.ToString() ?? "")
-            .Where(name => !honorHidden || name == selected || !hidden.Contains(ModelIdentity(id, name)));
-        return names.Append(selected).Where(IsConversationModel).Distinct(StringComparer.Ordinal)
+        var offered = available.Select(entry => entry?["id"]?.ToString() ?? "")
+            .Where(IsConversationModel).ToHashSet(StringComparer.Ordinal);
+        return offered.Append(selected).Where(IsConversationModel).Distinct(StringComparer.Ordinal)
+            .Where(name => name == selected || (!HasModelAlias(name, offered) &&
+                (!honorHidden || !hidden.Contains(ModelIdentity(id, name)))))
             .OrderByDescending(name => ModelDate(available, name))
             .ThenByDescending(name => name, Comparer<string>.Create(StrCmpLogicalW)).ToArray();
     }
 
     static readonly Regex SpecializedModel = new(
-        @"(?:^|[-_.:/])(?:audio|speech|tts|stt|asr|transcribe|transcription|realtime|live|image|imagen\d*|video|veo\d*|sora\d*|whisper|search|research|embedding|embeddings|embed|rerank|reranker|moderation|guard|music|lyria|sonic|nano-banana|computer-use|diffusion|flux\d*|dall-e)(?:$|[-_.:/])",
+        @"(?:^|[-_.:/])(?:audio|speech|tts|stt|asr|transcribe|transcription|realtime|live|image|imagen\d*|video|veo\d*|sora\d*|whisper|search|research|embedding|embeddings|embed|rerank|reranker|moderation|guard|healthcare|music|lyria|sonic|nano-banana|computer-use|diffusion|flux\d*|dall-e)(?:$|[-_.:/])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex ModelDatePattern = new(@"(?<!\d)(20\d{2}-\d{2}-\d{2}|20\d{6})(?!\d)");
+
+    static bool HasModelAlias(string name, HashSet<string> offered)
+    {
+        var match = ModelDatePattern.Match(name);
+        return match.Success && match.Index > 0 && name[match.Index - 1] == '-' &&
+            match.Index + match.Length == name.Length &&
+            DateTimeOffset.TryParseExact(match.Value, ["yyyy-MM-dd", "yyyyMMdd"],
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _) &&
+            offered.Contains(name[..(match.Index - 1)]);
+    }
 
     static bool IsConversationModel(string name) => name.Length > 0 && !SpecializedModel.IsMatch(name);
 

@@ -855,7 +855,7 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
@@ -1526,6 +1526,47 @@ public static class PluginFixture {
             TestTooltipHandoff
             Capture 'tooltip-switch.png' -Screen
             Write-Output 'NATIVE_SMOKE_PASS: delayed first tooltip, immediate switch, and single-line input press captures'
+            return
+        }
+        if ($env:KRONO_SMOKE_SCOPE -eq 'models-focus-scroll-ui') {
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'Anthropic'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            Find 'gpt-fixture-only-2023-10-01' -ByName | Out-Null
+            foreach ($id in @('gpt-5-mini-2023-11-14', 'gpt-5-mini-healthcare')) {
+                $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$id)
+                if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)) { throw "Unexpected model: $id" }
+            }
+            if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate fixture' }
+            (Find 'ProviderKey').SetFocus()
+            $heading = WaitForBounds 'ModelsHeading'
+            [KronoWindowCapture]::SetCursorPos([int]($heading.Left + 120), [int]($heading.Top + 8)) | Out-Null
+            if (![KronoWindowCapture]::ClickMouse(2,4,0)) { throw 'Could not click the background' }
+            Start-Sleep -Milliseconds 200
+            $focused = [Windows.Automation.AutomationElement]::FocusedElement
+            if ((Find 'Provider').Current.HasKeyboardFocus -or (Find 'ProviderKey').Current.HasKeyboardFocus -or ($focused -and $focused.Current.AutomationId -in @('Provider','ProviderKey'))) { throw 'Background click left a field focused' }
+            $provider = WaitForBounds 'Provider'
+            $bar = Find 'KronoPageScrollBar'
+            $bounds = $bar.Current.BoundingRectangle
+            $range = $bar.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+            if ($range.Current.Maximum -le 0) { throw 'Settings fixture did not overflow' }
+            if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) { throw 'Krono lost focus before the scroll test' }
+            [KronoWindowCapture]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + 12)) | Out-Null
+            [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            try {
+                Start-Sleep -Milliseconds 80
+                [KronoWindowCapture]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + 36)) | Out-Null
+                [KronoWindowCapture]::mouse_event(1, 0, 1, 0, [UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 150
+            } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+            if ($range.Current.Value -le 0) { Capture 'scrollbar-drag-failed.png'; throw "Dragging the scroll bar did not scroll. Bounds: $bounds" }
+            $after = WaitForBounds 'Provider'
+            if ([Math]::Abs($provider.Left - $after.Left) -gt 1 -or $after.Top -ge $provider.Top) { throw 'Scroll did not keep the content aligned' }
+            Write-Output 'NATIVE_SMOKE_PASS: neutral focus, model aliases and healthcare filtering, overlay scrollbar drag'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'title-navigation-ui') {

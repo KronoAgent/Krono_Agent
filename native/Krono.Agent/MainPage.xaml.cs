@@ -53,7 +53,7 @@ public sealed partial class MainPage : Page
         revealedAuthPassword = KronoInputMotion.StylePasswordReveal(AuthPasswordField, PasswordInput, PasswordVisibility, PasswordEye);
         AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(ReleaseInputFocusOnOutsidePress), true);
         AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(ReleaseInputFocusOnOutsideRelease), true);
-        GettingFocus += SuppressEditorFocusOnOutsideClick;
+        GettingFocus += SuppressFocusOnOutsideClick;
         PointerCanceled += (_, _) => outsideInputPointer = null;
         DismissedInputFocus.LostFocus += (_, _) => DismissedInputFocus.IsTabStop = false;
         BrowserNavigation.Icon = BrowserWorkspace.BrowserTabIcon();
@@ -154,39 +154,42 @@ public sealed partial class MainPage : Page
     void ReleaseInputFocusOnOutsidePress(object sender, PointerRoutedEventArgs args)
     {
         if (!args.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        outsideInputPointer = IsEditorTarget(args) ? null : args.Pointer.PointerId;
+        outsideInputPointer = IsInteractiveTarget(args) ? null : args.Pointer.PointerId;
         if (outsideInputPointer is null) return;
-        ParkInputFocus();
+        ClearPageFocus();
     }
 
     void ReleaseInputFocusOnOutsideRelease(object sender, PointerRoutedEventArgs args)
     {
         if (outsideInputPointer != args.Pointer.PointerId) return;
-        if (IsEditorTarget(args)) { outsideInputPointer = null; return; }
+        if (IsInteractiveTarget(args)) { outsideInputPointer = null; return; }
         DispatcherQueue.TryEnqueue(() => {
+            ClearPageFocus();
             outsideInputPointer = null;
-            ParkInputFocus();
         });
     }
 
-    void SuppressEditorFocusOnOutsideClick(UIElement sender, GettingFocusEventArgs args)
+    void SuppressFocusOnOutsideClick(UIElement sender, GettingFocusEventArgs args)
     {
         if (outsideInputPointer is null || args.InputDevice == FocusInputDeviceKind.Keyboard ||
-            args.NewFocusedElement is not (TextBox or PasswordBox or RichEditBox)) return;
+            args.NewFocusedElement is null || ReferenceEquals(args.NewFocusedElement, DismissedInputFocus)) return;
         DismissedInputFocus.IsTabStop = true;
         if (!args.TrySetNewFocusedElement(DismissedInputFocus)) DismissedInputFocus.IsTabStop = false;
     }
 
-    static bool IsEditorTarget(PointerRoutedEventArgs args)
+    static bool IsInteractiveTarget(PointerRoutedEventArgs args)
     {
         for (var source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
-            if (source is TextBox or PasswordBox or RichEditBox or ComboBox or NumberBox or ButtonBase) return true;
+            if (source is TextBox or PasswordBox or RichEditBox or ComboBox or NumberBox or ButtonBase or
+                SelectorItem or NavigationViewItem or ScrollBar or Thumb or Slider or ToggleSwitch) return true;
         return false;
     }
 
-    void ParkInputFocus()
+    void ClearPageFocus()
     {
-        if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or RichEditBox) {
+        // WinUI retains a focused element. Park it on an invisible, non-interactive target.
+        if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is UIElement current &&
+            !ReferenceEquals(current, DismissedInputFocus)) {
             DismissedInputFocus.IsTabStop = true;
             if (!DismissedInputFocus.Focus(FocusState.Programmatic))
                 DismissedInputFocus.IsTabStop = false;

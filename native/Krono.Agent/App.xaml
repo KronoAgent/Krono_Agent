@@ -18,6 +18,7 @@
                 <ResourceDictionary Source="Styles/CheckBoxes.xaml" />
                 <ResourceDictionary Source="Styles/NavigationItems.xaml" />
                 <ResourceDictionary Source="Styles/Dialogs.xaml" />
+                <ResourceDictionary Source="Styles/ScrollBars.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <ResourceDictionary.ThemeDictionaries>
                 <ColorPaletteResources x:Key="Default" Accent="#51BB82">

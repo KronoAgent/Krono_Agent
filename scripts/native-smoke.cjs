@@ -209,7 +209,21 @@ const server = http.createServer((request, response) => {
   }
   else if (request.url === '/v1/models') {
     response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ object: 'list', data: [['gpt-5-mini', 1700000000], ['gpt-image-1', 1900000000], ['gpt-4o-search-preview', 1850000000], ['gpt-native-fixture-model', 1800000000]].map(([id, created]) => ({ id, created, object: 'model' })) }))
+    const models = [
+      ['gpt-5-mini', 1700000000],
+      ['gpt-image-1', 1900000000],
+      ['gpt-4o-search-preview', 1850000000],
+      ['gpt-native-fixture-model', 1800000000],
+    ]
+    if (process.env.KRONO_SMOKE_SCOPE === 'models-focus-scroll-ui') {
+      models.push(
+        ['gpt-5-mini-2023-11-14', 1700000000],
+        ['gpt-5-mini-healthcare', 1750000000],
+        ['gpt-fixture-only-2023-10-01', 1696118400],
+        ...Array.from({ length: 25 }, (_, index) => ['gpt-fixture-extra-' + index, 1600000000 - index]),
+      )
+    }
+    response.end(JSON.stringify({ object: 'list', data: models.map(([id, created]) => ({ id, created, object: 'model' })) }))
   }
   else if (request.url === '/seed-chat-history' && request.method === 'POST') {
     fixtureDb(db => {
