@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Input;
@@ -270,29 +271,46 @@ public sealed partial class MainPage
         if (source.Project) RefreshProjectRows();
     }
 
-    async Task ChooseChatProject(string? target)
+    Flyout? chatProjectFlyout;
+
+    void ShowChatProjectPicker(FrameworkElement anchor, string? target)
     {
-        if (runId is not null || target is not null && scheduledRun?.Chat == target) return;
+        if (!anchor.IsLoaded || runId is not null || target is not null && scheduledRun?.Chat == target) return;
+        if (chatProjectFlyout is { IsOpen: true } open) { open.Hide(); return; }
         var generation = sessionGeneration;
         var currentProject = target is null ? draftProject :
             workspace.Query("SELECT project_id FROM chats WHERE id=$p0", target).FirstOrDefault()?["project_id"]?.ToString();
         var projects = OrderedProjects();
         var selector = new KronoComboBox {
+            Header = "Project",
             ItemsSource = new[] { "No project" }.Concat(projects.Select(project => project.Name)).ToArray(),
             SelectedIndex = projects.FindIndex(project => project.Id == currentProject) + 1,
         };
         AutomationProperties.SetAutomationId(selector, "ChatProjectSelector");
-        var dialog = new KronoDialog { XamlRoot = XamlRoot, Title = target is null ? "Choose project for new chat" : "Move chat to project",
-            Content = selector, PrimaryButtonText = target is null ? "Choose" : "Move", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || generation != sessionGeneration ||
-            runId is not null || (target is null ? chatId is not null : scheduledRun?.Chat == target)) return;
-        var project = selector.SelectedIndex > 0 ? projects[selector.SelectedIndex - 1].Id : null;
-        if (project == currentProject || project is not null && !OrderedProjects().Any(item => item.Id == project)) return;
-        if (target is null) { draftProject = project; loadedContext = null; if (project is not null) RememberActiveProject(project); }
-        else workspace.Execute("UPDATE chats SET project_id=$p0,updated_at=$p1 WHERE id=$p2 AND account_id=$p3 AND deleted_at IS NULL",
-            project, Workspace.Now, target, workspace.AccountId);
-        ReloadChats();
-        if (target == chatId && ReferenceEquals(Body.Content, chatView)) LoadChat();
+        var flyout = new Flyout {
+            Content = selector, Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["KronoPopoverPresenter"]
+        };
+        chatProjectFlyout = flyout;
+        flyout.Closed += (_, _) => {
+            if (ReferenceEquals(chatProjectFlyout, flyout)) chatProjectFlyout = null;
+        };
+        selector.SelectionChanged += (_, _) => {
+            if (!ReferenceEquals(chatProjectFlyout, flyout) || generation != sessionGeneration ||
+                selector.SelectedIndex < 0 || runId is not null || (target is null ? chatId is not null : scheduledRun?.Chat == target)) return;
+            var project = selector.SelectedIndex > 0 ? projects[selector.SelectedIndex - 1].Id : null;
+            if (project == currentProject || project is not null && !OrderedProjects().Any(item => item.Id == project)) return;
+            chatProjectFlyout = null;
+            flyout.Hide();
+            try {
+                if (target is null) { draftProject = project; loadedContext = null; if (project is not null) RememberActiveProject(project); }
+                else workspace.Execute("UPDATE chats SET project_id=$p0,updated_at=$p1 WHERE id=$p2 AND account_id=$p3 AND deleted_at IS NULL",
+                    project, Workspace.Now, target, workspace.AccountId);
+                ReloadChats();
+                if (target == chatId && ReferenceEquals(Body.Content, chatView)) LoadChat();
+            } catch (Exception error) { Error(error); }
+        };
+        flyout.ShowAt(anchor);
     }
 
     void NewRailProjectChat(object sender, RoutedEventArgs args)

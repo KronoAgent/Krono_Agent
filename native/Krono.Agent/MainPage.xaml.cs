@@ -507,7 +507,9 @@ public sealed partial class MainPage : Page
                 RememberChatChoices();
             };
             KronoToolTips.Set(permissionSelector, "Ask: approve changes/commands. Project: bounded file tools; no shell or desktop execution. Full: supplied tools run with your Windows account.");
-            chatProjectButton = Button("Project…", () => ChooseChatProject(chatId));
+            chatProjectButton = Button("Project…", () => {
+                if (chatProjectButton is { } anchor) ShowChatProjectPicker(anchor, chatId);
+            });
             AutomationProperties.SetAutomationId(chatProjectButton, "ChatProjectButton");
             toolbar.Children.Add(chatProjectButton);
             var transcriptArea = new Grid();

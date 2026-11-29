@@ -75,11 +75,11 @@ public sealed partial class MainPage
             row.IsTabStop = entry.Kind == RailKind.Chat || entry.Project;
             row.IsHitTestVisible = entry.Kind != RailKind.Heading;
             AutomationProperties.SetName(row, entry.Name);
-            row.ContextFlyout = entry.Kind == RailKind.Chat ? ChatActions(entry) : null;
+            row.ContextFlyout = entry.Kind == RailKind.Chat ? ChatActions(entry, row) : null;
         };
     }
 
-    MenuFlyout ChatActions(RailEntry chat)
+    MenuFlyout ChatActions(RailEntry chat, FrameworkElement anchor)
     {
         var menu = KronoDesign.CreateMenu();
         var pin = new MenuFlyoutItem { Text = chat.PinLabel, Visibility = chat.PinVisibility, Icon = new SymbolIcon(Symbol.Pin) };
@@ -89,8 +89,11 @@ public sealed partial class MainPage
         KronoDesign.MarkDestructive(delete);
         pin.Click += (_, _) => ToggleChatPin(chat);
         archive.Click += async (_, _) => await ToggleChatArchive(chat);
-        move.Click += async (_, _) => {
-            try { await ChooseChatProject(chat.Id); } catch (Exception error) { Error(error); }
+        move.Click += (_, _) => {
+            menu.Hide();
+            DispatcherQueue.TryEnqueue(() => {
+                try { ShowChatProjectPicker(anchor, chat.Id); } catch (Exception error) { Error(error); }
+            });
         };
         delete.Click += async (_, _) => {
             try { await DeleteChat(chat.Id); } catch (Exception error) { Error(error); }
@@ -105,7 +108,7 @@ public sealed partial class MainPage
     void ChatActionsClicked(object sender, RoutedEventArgs args)
     {
         if (sender is Button { DataContext: RailEntry chat } anchor)
-            ChatActions(chat).ShowAt(anchor);
+            ChatActions(chat, anchor).ShowAt(anchor);
     }
 
     void LoadChatRailButton(object sender, RoutedEventArgs args)

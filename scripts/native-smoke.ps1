@@ -131,7 +131,7 @@ function SelectSettingsCategory([string]$Name) {
     if (!$item) { throw "Settings category not found: $Name" }
     ($item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
 }
-function SelectChoice([string]$Id, [string]$Name) {
+function SelectChoice([string]$Id, [string]$Name, [switch]$ClosesOwner) {
     $box = Find $Id
     $popup = $box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
     $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -142,6 +142,7 @@ function SelectChoice([string]$Id, [string]$Name) {
             $selection = $null
             if (!$item.Current.IsOffscreen -and $item.Current.ClassName -like '*ComboBoxItem' -and $item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
                 $selection.Select()
+                if ($ClosesOwner) { return }
                 $selected = $box.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
                 if ($selected.Count -eq 1 -and $selected[0].Current.Name -eq $Name) {
                     if ($popup.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) { $popup.Collapse() }
@@ -385,22 +386,18 @@ function TestLiveMarkdown {
 function SelectConfiguredModel([string]$Name) {
     SelectNav 'Chats'
     if ((Find 'ComposerModelButton').Current.Name -eq $Name) { return }
-    OpenAdvancedModel
-    SelectChoice 'ChatModelPicker' $Name
-    Invoke 'Apply' -ByName
+    OpenChatModelPicker
+    SelectChoice 'QuickChatModelPicker' $Name -ClosesOwner
     $deadline = (Get-Date).AddSeconds(5)
-    while ((FindOptional 'ChatModelPicker') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-    Find $Name -ByName | Out-Null
+    while ((Find 'ComposerModelButton').Current.Name -ne $Name -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    if ((Find 'ComposerModelButton').Current.Name -ne $Name) { throw "The chat did not select $Name" }
 }
-function OpenAdvancedModel {
-    $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Advanced…')
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) { break }
-        Invoke 'ComposerModelButton'
-        Start-Sleep -Milliseconds 450
-    }
-    Invoke 'Advanced…' -ByName
-    Find 'ChatModelPicker' | Out-Null
+function OpenChatModelPicker {
+    if (!(FindOptional 'QuickChatModelPicker')) { Invoke 'ComposerModelButton' }
+    $picker = Find 'QuickChatModelPicker'
+    $deadline = (Get-Date).AddSeconds(15)
+    while (!$picker.Current.IsEnabled -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    if (!$picker.Current.IsEnabled) { throw 'The chat model list did not load' }
 }
 function WaitForBounds([string]$Id) {
     $deadline = (Get-Date).AddSeconds(5)
@@ -1061,8 +1058,7 @@ public static class PluginFixture {
             Invoke 'Chat actions' -ByName
             Invoke ('Move to project' + [char]0x2026) -ByName
             Find 'ChatProjectSelector' | Out-Null
-            SelectChoice 'ChatProjectSelector' 'Zulu project'
-            Invoke 'Move' -ByName
+            SelectChoice 'ChatProjectSelector' 'Zulu project' -ClosesOwner
             $deadline = (Get-Date).AddSeconds(5)
             do {
                 $selectedProject = (Find 'ChatProjectButton').Current.Name
@@ -1266,7 +1262,7 @@ public static class PluginFixture {
             UseFixtureModel
             SelectNav 'Chats'
             Invoke 'ComposerModelButton'
-            Find 'Advanced…' -ByName | Out-Null
+            Find 'QuickChatModelPicker' | Out-Null
             Find 'Composer' | Out-Null
             Invoke 'ComposerModelButton'
             SelectNav 'Settings'
@@ -1475,8 +1471,7 @@ public static class PluginFixture {
             Invoke 'Save instructions' -ByName
             SelectNav 'Chats'
             Invoke 'ChatProjectButton'
-            SelectChoice 'ChatProjectSelector' 'Plugin fixture project'
-            Invoke 'Choose' -ByName
+            SelectChoice 'ChatProjectSelector' 'Plugin fixture project' -ClosesOwner
             SelectChoice 'Mode' 'agent'
             SelectChoice 'Permissions' 'project'
             SetValue 'Composer' 'NATIVE_PLUGIN_PROOF'
@@ -1575,11 +1570,9 @@ public static class PluginFixture {
             Find 'gpt-native-fixture-model' -ByName | Out-Null
             SelectNav 'Chats'
             if ((Find 'ComposerModelButton').Current.Name -ne 'local-fixture-model') { throw 'Saving the OpenAI key changed the active chat model' }
-            Invoke 'ComposerModelButton'
+            OpenChatModelPicker
+            SelectChoice 'Conversationcontext' 'Recent messages'
             $picker = Find 'QuickChatModelPicker'
-            $deadline = (Get-Date).AddSeconds(15)
-            while (!$picker.Current.IsEnabled -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-            if (!$picker.Current.IsEnabled) { throw 'The chat model list did not load' }
             $popup = $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             $popup.Expand()
             $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'gpt-native-fixture-model')
@@ -1590,7 +1583,24 @@ public static class PluginFixture {
             $deadline = (Get-Date).AddSeconds(5)
             while ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
             if ((Find 'ComposerModelButton').Current.Name -ne 'gpt-native-fixture-model') { throw 'The chat did not switch to OpenAI' }
-            Write-Output 'NATIVE_SMOKE_PASS: configured OpenAI models appear in a chat with Ollama selected and can be selected'
+            $deadline = (Get-Date).AddSeconds(3)
+            while ((FindOptional 'QuickChatModelPicker') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            OpenChatModelPicker
+            $context = (Find 'Conversationcontext').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+            if ($context.Count -ne 1 -or $context[0].Current.Name -ne 'Recent messages') { throw 'Conversation context did not persist' }
+            Invoke 'ComposerModelButton'
+            Invoke 'Projects' -ByName
+            Invoke 'New project' -ByName
+            SetValue 'ProjectName' 'Popover fixture project'
+            Invoke 'Save project' -ByName
+            Find 'Edit project' -ByName | Out-Null
+            Invoke 'Back to chat' -ByName
+            Invoke 'ChatProjectButton'
+            SelectChoice 'ChatProjectSelector' 'Popover fixture project' -ClosesOwner
+            $deadline = (Get-Date).AddSeconds(5)
+            while ((Find 'ChatProjectButton').Current.Name -ne 'Popover fixture project' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if ((Find 'ChatProjectButton').Current.Name -ne 'Popover fixture project') { throw 'The project picker did not select the project' }
+            Write-Output 'NATIVE_SMOKE_PASS: single model and context popover, and direct project selection'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'models-focus-scroll-ui') {
@@ -1669,7 +1679,7 @@ public static class PluginFixture {
             }
             Capture 'compact-chat.png'
             Invoke 'ComposerModelButton'
-            Find 'Advanced…' -ByName | Out-Null
+            Find 'QuickChatModelPicker' | Out-Null
             Capture 'compact-model.png'
             Invoke 'ComposerModelButton'
             SelectNav 'Chats'
@@ -1785,7 +1795,7 @@ public static class PluginFixture {
             UseFixtureModel
             SelectNav 'Chats'
             Invoke 'ComposerModelButton'
-            Find 'Advanced…' -ByName | Out-Null
+            Find 'QuickChatModelPicker' | Out-Null
             Capture 'native-model-dialog.png'
             if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw "Could not activate the popup for pointer input" }
             $bounds = $script:window.Current.BoundingRectangle
@@ -1793,8 +1803,7 @@ public static class PluginFixture {
             [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
             [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 350
-            $dialogTitle = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Advanced…')
-            if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $dialogTitle)) { throw 'Clicking outside did not close the inline reasoning panel' }
+            if (FindOptional 'QuickChatModelPicker') { throw 'Clicking outside did not close the inline reasoning panel' }
             Find 'Composer' | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: clicking outside the inline reasoning panel returns to the composer'
             return
@@ -1948,11 +1957,10 @@ public static class PluginFixture {
     }
     UseFixtureModel
     SelectNav 'Chats'
-    OpenAdvancedModel
+    OpenChatModelPicker
     if ($env:KRONO_SMOKE_SCOPE -eq 'account-ui') { Capture 'native-model-dialog.png' }
-    SelectChoice 'ChatModelPicker' 'gpt-native-fixture-model'
     SelectChoice 'Conversationcontext' 'Recent messages'
-    Invoke 'Apply' -ByName
+    Invoke 'ComposerModelButton'
     Find 'gpt-native-fixture-model' -ByName | Out-Null
     SelectChoice 'Mode' 'chat'
     SetValue 'Composer' 'Native test message'
@@ -1968,8 +1976,7 @@ public static class PluginFixture {
     Find 'Delete this chat?' -ByName | Out-Null
     Invoke 'Cancel' -ByName
     Invoke 'ChatProjectButton'
-    SelectChoice 'ChatProjectSelector' 'Original fixture project'
-    Invoke 'Move' -ByName
+    SelectChoice 'ChatProjectSelector' 'Original fixture project' -ClosesOwner
     function WaitForChatProject([string]$expected) {
         $deadline = (Get-Date).AddSeconds(10)
         do {
@@ -1981,8 +1988,7 @@ public static class PluginFixture {
     WaitForChatProject 'Original fixture project'
     Invoke 'ChatProjectButton'
     Capture 'native-move-current-project.png'
-    SelectChoice 'ChatProjectSelector' 'Native fixture project'
-    Invoke 'Move' -ByName
+    SelectChoice 'ChatProjectSelector' 'Native fixture project' -ClosesOwner
     WaitForChatProject 'Native fixture project'
     if ($env:KRONO_SMOKE_SCOPE -eq 'account-ui') {
         SelectConfiguredModel 'gpt-5-mini'

@@ -241,7 +241,7 @@ public sealed partial class MainPage
     async Task ChooseChatModel()
     {
         if (runId is not null || worker is null || choosingModel) return;
-        if (reasoningFlyout is not null) { reasoningFlyout.Hide(); return; }
+        if (reasoningFlyout is { IsOpen: true }) { reasoningFlyout.Hide(); return; }
         choosingModel = true;
         try {
             var generation = sessionGeneration;
@@ -275,10 +275,6 @@ public sealed partial class MainPage
             }).ToArray();
             var saved = reasoningEffort;
             var initial = Array.FindIndex(efforts, name => name.Equals(saved, StringComparison.OrdinalIgnoreCase));
-            var advanced = Button("Advanced…", async () => {
-                reasoningFlyout?.Hide();
-                await ChooseAdvancedModel(id, generation);
-            });
             if (supportsEffort) panel.Children.Add(KronoDesign.DiscreteSlider("Reasoning effort", labels, Math.Max(0, initial),
                 index => { reasoningEffort = efforts[index]; RememberChatChoices(); }));
             else panel.Children.Add(new TextBlock { Text = "This model manages its reasoning effort.", TextWrapping = TextWrapping.Wrap });
@@ -288,7 +284,6 @@ public sealed partial class MainPage
                 fast.Toggled += (_, _) => workspace.SetSetting(ChatFastModeKey, fast.IsOn ? "true" : "false");
                 panel.Children.Add(fast);
             }
-            panel.Children.Add(advanced);
             ShowChatModelFlyout(panel);
         } finally { choosingModel = false; }
     }
@@ -297,11 +292,20 @@ public sealed partial class MainPage
     {
         var picker = new KronoComboBox { Header = "Model", IsEnabled = false, PlaceholderText = "Loading models…" };
         AutomationProperties.SetAutomationId(picker, "QuickChatModelPicker");
-        panel.Children.Insert(0, picker);
-        ShowReasoningFlyout(panel, empty);
-        var flyout = reasoningFlyout;
         var generation = sessionGeneration;
         var origin = loadedContext;
+        Flyout? flyout = null;
+        var contextOptions = new[] { "Full conversation", "Recent messages" };
+        var contextChoice = workspace.Setting("native.chatContext") == contextOptions[1] ? contextOptions[1] : contextOptions[0];
+        var context = Choices("Conversation context", contextOptions, contextChoice, value => {
+            if (flyout is null || !Current()) return;
+            workspace.SetSetting("native.chatContext", value);
+            RememberChatChoices();
+        });
+        panel.Children.Insert(0, context);
+        panel.Children.Insert(0, picker);
+        ShowReasoningFlyout(panel, empty);
+        flyout = reasoningFlyout;
         _ = Populate();
 
         bool Current() => generation == sessionGeneration && origin == loadedContext &&
@@ -319,6 +323,8 @@ public sealed partial class MainPage
                 picker.SelectionChanged += (_, _) => {
                     if (!Current() || picker.SelectedIndex < 0) return;
                     var selected = entries[picker.SelectedIndex];
+                    reasoningFlyout = null;
+                    emptyReasoningFlyout = false;
                     flyout?.Hide();
                     provider = selected.Provider;
                     SelectChatModel(selected.Name);
@@ -368,31 +374,4 @@ public sealed partial class MainPage
     static string[] ChatModelLabels(ChatModelEntry[] entries) => entries.Select(entry =>
         entries.Count(other => other.Name == entry.Name) > 1
             ? entry.Name + " · " + ProviderCatalog.Name(entry.Provider) : entry.Name).ToArray();
-
-    async Task ChooseAdvancedModel(string id, int generation)
-    {
-        if (generation != sessionGeneration || id != provider) return;
-        var origin = loadedContext;
-        var entries = await ChatModelEntries();
-        if (generation != sessionGeneration || origin != loadedContext || !ReferenceEquals(Body.Content, chatView)) return;
-        var labels = ChatModelLabels(entries);
-        var options = new StackPanel { Width = 330, Spacing = 12 };
-        var picker = new KronoComboBox { Header = "Model", ItemsSource = labels, SelectedIndex = Array.FindIndex(entries, entry => entry.Provider == id && entry.Name == model),
-            PlaceholderText = "Choose an available model" };
-        AutomationProperties.SetAutomationId(picker, "ChatModelPicker");
-        options.Children.Add(picker);
-        var contextOptions = new[] { "Full conversation", "Recent messages" };
-        var contextChoice = workspace.Setting("native.chatContext") == contextOptions[1] ? contextOptions[1] : contextOptions[0];
-        var scope = Choices("Conversation context", contextOptions, contextChoice, value => contextChoice = value);
-        options.Children.Add(scope);
-        var settings = new KronoDialog { XamlRoot = XamlRoot, Title = "Advanced model options", Content = options,
-            PrimaryButtonText = "Apply", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = picker.SelectedItem is string };
-        picker.SelectionChanged += (_, _) => settings.IsPrimaryButtonEnabled = picker.SelectedItem is string;
-        if (await settings.ShowAsync() != ContentDialogResult.Primary || generation != sessionGeneration || origin != loadedContext || picker.SelectedIndex < 0) return;
-        var selected = entries[picker.SelectedIndex];
-        provider = selected.Provider;
-        workspace.SetSetting("native.chatContext", contextChoice);
-        SelectChatModel(selected.Name);
-    }
 }
