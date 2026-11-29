@@ -209,7 +209,7 @@ const server = http.createServer((request, response) => {
   }
   else if (request.url === '/v1/models') {
     response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ object: 'list', data: ['gpt-native-fixture-model', 'gpt-5-mini'].map(id => ({ id, object: 'model' })) }))
+    response.end(JSON.stringify({ object: 'list', data: [['gpt-5-mini', 1700000000], ['gpt-image-1', 1900000000], ['gpt-4o-search-preview', 1850000000], ['gpt-native-fixture-model', 1800000000]].map(([id, created]) => ({ id, created, object: 'model' })) }))
   }
   else if (request.url === '/seed-chat-history' && request.method === 'POST') {
     fixtureDb(db => {

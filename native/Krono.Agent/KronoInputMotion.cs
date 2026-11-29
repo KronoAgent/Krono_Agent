@@ -652,7 +652,7 @@ internal static class KronoInputMotion
     static void SetFieldActionHint(ButtonBase button, string label)
     {
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
-        if (ToolTipService.GetToolTip(button) is ToolTip existing) {
+        if ((KronoToolTips.Get(button) ?? ToolTipService.GetToolTip(button) as ToolTip) is ToolTip existing) {
             existing.Content = label;
             KronoToolTips.Set(button, existing);
             return;
@@ -675,6 +675,7 @@ internal static class KronoInputMotion
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Close tab");
             void SuppressHint()
             {
+                if (KronoToolTips.Get(button) is not null) KronoToolTips.Set(button, null);
                 if (ToolTipService.GetToolTip(button) is ToolTip tooltip) tooltip.IsEnabled = false;
                 else if (ToolTipService.GetToolTip(button) is not null) ToolTipService.SetToolTip(button, null);
             }

@@ -40,7 +40,7 @@ export class CompatibleProvider implements ProviderAdapter {
 
   async listModels(): Promise<Model[]> {
     if (!this.client) throw new Error('Provider not configured')
-    try { const result = await this.client.models.list({ timeout: 15_000 }); return result.data.map(model => ({ id: model.id, name: model.id, providerId: this.id, capabilities: this.getModelCapabilities(model.id) })) }
+    try { const result = await this.client.models.list({ timeout: 15_000 }); return result.data.map(model => ({ id: model.id, name: model.id, providerId: this.id, createdAt: model.created > 0 ? model.created * 1000 : undefined, capabilities: this.getModelCapabilities(model.id) })) }
     catch { throw new Error('Could not discover models. Check the server and credentials, or enter a model ID manually.') }
   }
 

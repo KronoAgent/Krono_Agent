@@ -3,6 +3,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using System.Text.Json.Nodes;
 using System.Text.Json;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace Krono_Agent;
 
@@ -141,8 +144,30 @@ public sealed partial class MainPage
                 hidden.UnionWith(HiddenModels(alias).Select(name => ModelIdentity(alias, name)));
         var names = available.Select(entry => entry?["id"]?.ToString() ?? "")
             .Where(name => !honorHidden || name == selected || !hidden.Contains(ModelIdentity(id, name)));
-        return names.Append(selected).Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        return names.Append(selected).Where(IsConversationModel).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(name => ModelDate(available, name))
+            .ThenByDescending(name => name, Comparer<string>.Create(StrCmpLogicalW)).ToArray();
     }
+
+    static readonly Regex SpecializedModel = new(
+        @"(?:^|[-_.:/])(?:audio|speech|tts|stt|asr|transcribe|transcription|realtime|live|image|imagen\d*|video|veo\d*|sora\d*|whisper|search|research|embedding|embeddings|embed|rerank|reranker|moderation|guard|music|lyria|sonic|nano-banana|computer-use|diffusion|flux\d*|dall-e)(?:$|[-_.:/])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex ModelDatePattern = new(@"(?<!\d)(20\d{2}-\d{2}-\d{2}|20\d{6})(?!\d)");
+
+    static bool IsConversationModel(string name) => name.Length > 0 && !SpecializedModel.IsMatch(name);
+
+    static long ModelDate(JsonArray available, string name)
+    {
+        var match = ModelDatePattern.Match(name);
+        if (match.Success && DateTimeOffset.TryParseExact(match.Value, ["yyyy-MM-dd", "yyyyMMdd"],
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
+            return date.ToUnixTimeMilliseconds();
+        var entry = available.FirstOrDefault(candidate => candidate?["id"]?.ToString() == name);
+        return entry?["createdAt"] is JsonValue value && value.TryGetValue<long>(out var timestamp) ? timestamp : 0;
+    }
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int StrCmpLogicalW(string left, string right);
 
     async Task SelectInitialModel()
     {
@@ -277,7 +302,7 @@ public sealed partial class MainPage
         var optionsByProvider = await Task.WhenAll(ChatProviders().Select(async candidate => {
             try {
                 var catalog = candidate == id ? available : await DiscoverModels(candidate);
-                return ModelChoices(candidate, catalog, "").Select(name => (Provider: candidate, Name: name)).ToArray();
+                return ModelChoices(candidate, catalog, "").Select(name => (Provider: candidate, Name: name, Date: ModelDate(catalog, name))).ToArray();
             } catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { return []; }
         }));
         if (generation != sessionGeneration || origin != loadedContext || !ReferenceEquals(Body.Content, chatView)) return;
@@ -285,11 +310,13 @@ public sealed partial class MainPage
             .GroupBy(entry => ModelIdentity(entry.Provider, entry.Name))
             .Select(group => group.FirstOrDefault(entry => entry.Provider == id && entry.Name == model) is { Provider: not null } active
                 ? active : group.OrderBy(entry => entry.Provider == "local").First())
+            .OrderByDescending(entry => entry.Date)
+            .ThenByDescending(entry => entry.Name, Comparer<string>.Create(StrCmpLogicalW))
             .ToArray();
         var labels = entries.Select(entry => entries.Count(other => other.Name == entry.Name) > 1
             ? entry.Name + " · " + ProviderCatalog.Name(entry.Provider) : entry.Name).ToArray();
         var options = new StackPanel { Width = 330, Spacing = 12 };
-        var picker = new KronoComboBox { Header = "Model", ItemsSource = labels, SelectedIndex = Array.IndexOf(entries, (id, model)),
+        var picker = new KronoComboBox { Header = "Model", ItemsSource = labels, SelectedIndex = Array.FindIndex(entries, entry => entry.Provider == id && entry.Name == model),
             PlaceholderText = "Choose an available model" };
         AutomationProperties.SetAutomationId(picker, "ChatModelPicker");
         options.Children.Add(picker);

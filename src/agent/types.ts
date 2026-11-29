@@ -33,6 +33,7 @@ export interface Model {
   id: string
   providerId: string
   name: string
+  createdAt?: number
   capabilities: ModelCapabilities
 }
 

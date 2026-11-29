@@ -151,7 +151,13 @@ function UseFixtureModel {
     SelectChoice 'Provider' 'OpenAI'
     SetValue 'ProviderKey' 'fixture-provider-key'
     Invoke 'Save key' -ByName
-    Find 'gpt-native-fixture-model' -ByName | Out-Null
+    $newer = Find 'gpt-native-fixture-model' -ByName
+    $older = Find 'gpt-5-mini' -ByName
+    if ($newer.Current.BoundingRectangle.Top -ge $older.Current.BoundingRectangle.Top) { throw 'The model catalog is not newest-first' }
+    foreach ($id in @('gpt-image-1', 'gpt-4o-search-preview')) {
+        $query = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $id)
+        if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $query)) { throw "Specialized model $id appeared in the catalog" }
+    }
     SelectConfiguredModel 'gpt-native-fixture-model'
 }
 function TestLiveMarkdown {
@@ -543,6 +549,42 @@ function ClickNavigationButton([string]$Id, [switch]$CaptureHover) {
     if ($CaptureHover) { CaptureNavigationHover $Id "native-$Id-hover.png" }
     if (![KronoWindowCapture]::ClickMouse(2, 4, 0)) { throw "Windows did not send a click to $Id" }
 }
+function TestToolTip([string]$Label, [int]$Timeout) {
+    $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ToolTip)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        foreach ($tip in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $type)) {
+            if ($tip.Current.Name -eq $Label -or $tip.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label))) { return $true }
+        }
+        Start-Sleep -Milliseconds 10
+    } while ($clock.ElapsedMilliseconds -lt $Timeout)
+    return $false
+}
+function TestTooltipHandoff {
+    function MoveTestPointer($element) {
+        if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) { throw 'Krono lost foreground before the tooltip test' }
+        $rect = $element.Current.BoundingRectangle
+        if (![KronoWindowCapture]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))) {
+            throw 'Could not move the mouse to the tooltip target'
+        }
+        [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
+    }
+    MoveTestPointer (Find 'BrowserAddress')
+    Start-Sleep -Milliseconds 650
+    $back = Find 'Back' -ByName
+    $forward = Find 'Forward' -ByName
+    MoveTestPointer $back
+    if (TestToolTip 'Back' 140) { throw 'The first tooltip omitted its initial delay' }
+    if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }
+    MoveTestPointer $forward
+    if (!(TestToolTip 'Forward' 300)) { Capture 'tooltip-failure.png' -Screen; throw 'The second tooltip did not open immediately' }
+    MoveTestPointer (Find 'BrowserAddress')
+    Start-Sleep -Milliseconds 650
+    MoveTestPointer $back
+    if (TestToolTip 'Back' 140) { throw 'The tooltip delay did not recover after leaving the controls' }
+    MoveTestPointer (Find 'BrowserAddress')
+}
 function TestWorkspaceInputs {
     $shell = New-Object -ComObject WScript.Shell
     if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the terminal window' }
@@ -586,6 +628,7 @@ function TestWorkspaceInputs {
         $browserAddress = Find 'BrowserAddress'
     } while (!$browserAddress.Current.IsEnabled -and (Get-Date) -lt $deadline)
     if (!$browserAddress.Current.IsEnabled) { throw 'Browser initialization did not finish' }
+    TestTooltipHandoff
     SetValue 'BrowserAddress' ($Fixture + '/probe')
     PressEnterOn 'BrowserAddress'
     Find 'Native browser fixture' -ByName | Out-Null
@@ -1479,25 +1522,7 @@ public static class PluginFixture {
             CaptureInputPress (Find 'Repeat every (minutes)' -ByName) 'schedule-number'
             SelectNav 'Browser'
             Find 'Search Google or enter an address' -ByName | Out-Null
-            function TestToolTip([string]$Label, [int]$Timeout) {
-                $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ToolTip)
-                $clock = [Diagnostics.Stopwatch]::StartNew()
-                do {
-                    foreach ($tip in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $type)) {
-                        if ($tip.Current.Name -eq $Label -or $tip.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label))) { return $true }
-                    }
-                    Start-Sleep -Milliseconds 10
-                } while ($clock.ElapsedMilliseconds -lt $Timeout)
-                return $false
-            }
-            $back = Find 'Back' -ByName
-            $forward = Find 'Forward' -ByName
-            HoverAt $back
-            if (TestToolTip 'Back' 150) { throw 'The first tooltip omitted its initial delay' }
-            if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }
-            HoverAt $forward
-            if (!(TestToolTip 'Forward' 200)) { Capture 'tooltip-failure.png' -Screen; throw 'The second tooltip did not open immediately' }
+            TestTooltipHandoff
             Capture 'tooltip-switch.png' -Screen
             Write-Output 'NATIVE_SMOKE_PASS: delayed first tooltip, immediate switch, and single-line input press captures'
             return

@@ -20,7 +20,7 @@ export class AnthropicProvider implements ProviderAdapter {
       if (info.lifecycle === 'retired') continue
       const capabilities: ModelCapabilities = { supportsTools: true, supportsImages: info.capabilities?.image_input.supported ?? false, supportsReasoningEffort: false, supportsStructuredOutput: info.capabilities?.structured_outputs.supported ?? false, contextWindow: info.max_input_tokens ?? 0, maxOutputTokens: info.max_tokens ?? 4096, streamingSupported: true }
       this.capabilities.set(info.id, capabilities)
-      models.push({ id: info.id, name: info.display_name, providerId: this.id, capabilities })
+      models.push({ id: info.id, name: info.display_name, providerId: this.id, createdAt: Date.parse(info.created_at) || undefined, capabilities })
     }
     return models
   }

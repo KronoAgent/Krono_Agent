@@ -958,7 +958,10 @@ public sealed partial class MainPage : Page
                 status.Text = ids.Length == 0 ? "No models available" : "Show in the chat model picker";
                 var hidden = HiddenModels(id);
                 foreach (var name in ids) {
-                    var check = new CheckBox { Content = name, IsChecked = !hidden.Contains(name) };
+                    var check = new CheckBox {
+                        Content = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center },
+                        VerticalContentAlignment = VerticalAlignment.Center, IsChecked = !hidden.Contains(name)
+                    };
                     AutomationProperties.SetName(check, name);
                     void SaveVisibility()
                     {

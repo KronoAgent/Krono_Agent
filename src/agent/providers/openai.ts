@@ -52,6 +52,7 @@ export class OpenAIProvider implements ProviderAdapter {
           id: m.id,
           providerId: this.id,
           name: m.id,
+          createdAt: m.created > 0 ? m.created * 1000 : undefined,
           capabilities: this.getCapabilitiesForModel(m.id),
         }))
     } catch (error) {

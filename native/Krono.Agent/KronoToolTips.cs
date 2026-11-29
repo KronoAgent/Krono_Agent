@@ -7,9 +7,9 @@ namespace Krono_Agent;
 
 public static class KronoToolTips
 {
-    const int SwitchGraceMilliseconds = 250;
+    const int SwitchGraceMilliseconds = 500;
     static readonly ConditionalWeakTable<XamlRoot, HoverState> States = new();
-    static readonly ConditionalWeakTable<ToolTip, object> Registered = new();
+    static readonly ConditionalWeakTable<FrameworkElement, HintRegistration> Hints = new();
 
     sealed class HoverState
     {
@@ -42,46 +42,88 @@ public static class KronoToolTips
         }
     }
 
-    internal static void Set(FrameworkElement owner, object? content)
+    internal static ToolTip? Get(FrameworkElement owner) =>
+        Hints.TryGetValue(owner, out var registration) ? registration.Hint : null;
+
+    internal static void Set(FrameworkElement owner, object? content) =>
+        Hints.GetValue(owner, static element => new HintRegistration(element)).Set(content);
+
+    // Own the mouse delay and the popup together so native tooltip timers cannot
+    // cancel an immediate handoff between two Krono controls.
+    sealed class HintRegistration
     {
-        if (content is null or "") {
-            if (ToolTipService.GetToolTip(owner) is ToolTip previous) previous.IsOpen = false;
-            ToolTipService.SetToolTip(owner, null);
-            return;
-        }
-        var previousHint = ToolTipService.GetToolTip(owner);
-        var hint = content as ToolTip ?? previousHint as ToolTip ?? new ToolTip();
-        if (content is not ToolTip) hint.Content = content;
-        if (!ReferenceEquals(previousHint, hint)) ToolTipService.SetToolTip(owner, hint);
-        if (!Registered.TryAdd(hint, new object())) return;
+        readonly FrameworkElement owner;
+        readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(400) };
+        XamlRoot? openRoot;
+        bool hovering;
 
-        XamlRoot? openedRoot = null;
-        hint.Opened += (_, _) => {
-            openedRoot = owner.XamlRoot;
-            Opened(owner);
-        };
-        hint.Closed += (_, _) => {
-            Closed(owner, openedRoot);
-            openedRoot = null;
-        };
-        bool openedOnSwitch = false;
-        owner.PointerEntered += (_, args) => {
-            if (args.Pointer.PointerDeviceType != PointerDeviceType.Mouse ||
-                !ReferenceEquals(ToolTipService.GetToolTip(owner), hint) ||
-                !hint.IsEnabled || !CanSwitchTo(owner)) return;
-            hint.XamlRoot = owner.XamlRoot;
-            openedOnSwitch = true;
-            hint.IsOpen = true;
-        };
-        owner.PointerExited += (_, _) => CloseAfterSwitch();
-        owner.PointerPressed += (_, _) => CloseAfterSwitch();
-        owner.Unloaded += (_, _) => CloseAfterSwitch();
+        internal ToolTip? Hint { get; private set; }
 
-        void CloseAfterSwitch()
+        internal HintRegistration(FrameworkElement owner)
         {
-            if (!openedOnSwitch) return;
-            openedOnSwitch = false;
-            hint.IsOpen = false;
+            this.owner = owner;
+            delay.Tick += (_, _) => {
+                delay.Stop();
+                Open();
+            };
+            var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
+                if (hovering || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse || Hint is not { IsEnabled: true }) return;
+                hovering = true;
+                if (CanSwitchTo(owner)) Open();
+                else delay.Start();
+            });
+            owner.AddHandler(UIElement.PointerEnteredEvent, hover, true);
+            owner.AddHandler(UIElement.PointerMovedEvent, hover, true);
+            owner.PointerExited += (_, _) => Reset();
+            owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
+            owner.PointerCanceled += (_, _) => Reset();
+            owner.Unloaded += (_, _) => Reset();
+            owner.GotFocus += (_, _) => {
+                if (!hovering && owner is Control { FocusState: FocusState.Keyboard } && Hint is { IsEnabled: true }) delay.Start();
+            };
+            owner.LostFocus += (_, _) => { if (!hovering) Reset(); };
+        }
+
+        internal void Set(object? content)
+        {
+            if (content is null or "") {
+                Reset();
+                Hint = null;
+            } else if (content is ToolTip hint) {
+                if (ReferenceEquals(Hint, hint)) return;
+                Reset();
+                Hint = hint;
+            } else {
+                Hint ??= new ToolTip();
+                Hint.Content = content;
+            }
+        }
+
+        void Open()
+        {
+            if (Hint is not { IsEnabled: true, IsOpen: false } hint || owner.XamlRoot is not { } root ||
+                !owner.IsLoaded || owner.Visibility != Visibility.Visible) return;
+            hint.XamlRoot = root;
+            hint.PlacementTarget = owner;
+            hint.IsHitTestVisible = false;
+            hint.IsOpen = true;
+            openRoot = root;
+            Opened(owner);
+        }
+
+        void Close()
+        {
+            if (openRoot is null) return;
+            if (Hint is { } hint) hint.IsOpen = false;
+            Closed(owner, openRoot);
+            openRoot = null;
+        }
+
+        void Reset()
+        {
+            hovering = false;
+            delay.Stop();
+            Close();
         }
     }
 }
