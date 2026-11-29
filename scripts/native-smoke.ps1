@@ -108,11 +108,21 @@ function PressEnterOn([string]$Id) {
 }
 function SetValue([string]$Id, [string]$Value) { $element = Find $Id; $pattern = $element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); $pattern.SetValue($Value) }
 function SelectNav([string]$Name) {
-    $element = Find $Name -ByName
-    $pattern = $element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($pattern.Current.IsSelected) { return }
-    $pattern.Select()
-    Start-Sleep -Milliseconds 400
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        foreach ($element in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+            $pattern = $null
+            if (!$element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { continue }
+            if (!$pattern.Current.IsSelected) {
+                $pattern.Select()
+                Start-Sleep -Milliseconds 400
+            }
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    throw "Navigation item '$Name' not found"
 }
 function SelectSettingsCategory([string]$Name) {
     $rail = Find 'SettingsCategories'
