@@ -652,19 +652,7 @@ internal static class KronoInputMotion
     static void SetFieldActionHint(ButtonBase button, string label)
     {
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
-        if ((KronoToolTips.Get(button) ?? ToolTipService.GetToolTip(button) as ToolTip) is ToolTip existing) {
-            existing.Content = label;
-            KronoToolTips.Set(button, existing);
-            return;
-        }
-        var hint = new ToolTip { Content = label, CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 5, 9, 5) };
-        hint.Opened += (_, _) => {
-            hint.Background = KronoDesign.ThemeBrush("KronoSurface", button.ActualTheme);
-            hint.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", button.ActualTheme);
-            hint.BorderThickness = new Thickness(1);
-            hint.FontFamily = KronoDesign.TextFont;
-        };
-        KronoToolTips.Set(button, hint);
+        KronoToolTips.Set(button, label);
     }
 
     internal static void StyleButton(ButtonBase button)

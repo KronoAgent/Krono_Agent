@@ -550,13 +550,12 @@ function ClickNavigationButton([string]$Id, [switch]$CaptureHover) {
     if (![KronoWindowCapture]::ClickMouse(2, 4, 0)) { throw "Windows did not send a click to $Id" }
 }
 function TestToolTip([string]$Label, [int]$Timeout) {
-    $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ToolTip)
+    $id = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'KronoHoverHint')
+    $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label)
+    $condition = [Windows.Automation.AndCondition]::new($id, $name)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
-        foreach ($tip in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $type)) {
-            if ($tip.Current.Name -eq $Label -or $tip.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label))) { return $true }
-        }
+        if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) { return $true }
         Start-Sleep -Milliseconds 10
     } while ($clock.ElapsedMilliseconds -lt $Timeout)
     return $false
@@ -622,13 +621,16 @@ function TestWorkspaceInputs {
     1..3 | ForEach-Object { Invoke 'Reload' -ByName }
     Find 'Search Google or enter an address' -ByName | Out-Null
     Capture 'native-browser-new-tab.png'
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 200
+        $browserAddress = Find 'BrowserAddress'
+    } while (!$browserAddress.Current.IsEnabled -and (Get-Date) -lt $deadline)
+    if (!$browserAddress.Current.IsEnabled) { throw 'Browser initialization did not finish' }
     TestTooltipHandoff
-    $homeSearch = Find 'Search Google or enter an address' -ByName
-    $homeSearch.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Fixture + '/probe')
-    $homeSearch.SetFocus()
-    (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')
+    SetValue 'BrowserAddress' ($Fixture + '/probe')
+    PressEnterOn 'BrowserAddress'
     Find 'Native browser fixture' -ByName | Out-Null
-    if (!(Find 'BrowserAddress').Current.IsEnabled) { throw 'Browser initialization did not finish' }
     $deadline = (Get-Date).AddSeconds(5)
     do { Start-Sleep -Milliseconds 100; $assertions = Invoke-RestMethod ($Fixture + '/assertions') } while (!$assertions.browserIsolated -and (Get-Date) -lt $deadline)
     if (!$assertions.browserIsolated) { throw 'Browser fixture did not prove host API / Node isolation' }

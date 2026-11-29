@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Automation;
 
 namespace Krono_Agent;
 
@@ -42,11 +44,11 @@ public static class KronoToolTips
         }
     }
 
-    internal static ToolTip? Get(FrameworkElement owner) =>
-        Hints.TryGetValue(owner, out var registration) ? registration.Hint : null;
+    internal static string? Get(FrameworkElement owner) =>
+        Hints.TryGetValue(owner, out var registration) ? registration.Label : null;
 
     internal static void Set(FrameworkElement owner, object? content) =>
-        Hints.GetValue(owner, static element => new HintRegistration(element)).Set(content);
+        Hints.GetValue(owner, static element => new HintRegistration(element)).Set(content?.ToString());
 
     // Own the mouse delay and the popup together so native tooltip timers cannot
     // cancel an immediate handoff between two Krono controls.
@@ -54,10 +56,12 @@ public static class KronoToolTips
     {
         readonly FrameworkElement owner;
         readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(400) };
+        Popup? popup;
+        TextBlock? text;
         XamlRoot? openRoot;
         bool hovering;
 
-        internal ToolTip? Hint { get; private set; }
+        internal string? Label { get; private set; }
 
         internal HintRegistration(FrameworkElement owner)
         {
@@ -67,7 +71,7 @@ public static class KronoToolTips
                 Open();
             };
             var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
-                if (hovering || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse || Hint is not { IsEnabled: true }) return;
+                if (hovering || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse || string.IsNullOrEmpty(Label)) return;
                 hovering = true;
                 if (CanSwitchTo(owner)) Open();
                 else delay.Start();
@@ -79,42 +83,53 @@ public static class KronoToolTips
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
             owner.GotFocus += (_, _) => {
-                if (!hovering && owner is Control { FocusState: FocusState.Keyboard } && Hint is { IsEnabled: true }) delay.Start();
+                if (!hovering && owner is Control { FocusState: FocusState.Keyboard } && !string.IsNullOrEmpty(Label)) delay.Start();
             };
             owner.LostFocus += (_, _) => { if (!hovering) Reset(); };
         }
 
-        internal void Set(object? content)
+        internal void Set(string? label)
         {
-            if (content is null or "") {
-                Reset();
-                Hint = null;
-            } else if (content is ToolTip hint) {
-                if (ReferenceEquals(Hint, hint)) return;
-                Reset();
-                Hint = hint;
-            } else {
-                Hint ??= new ToolTip();
-                Hint.Content = content;
-            }
+            if (string.IsNullOrEmpty(label)) Reset();
+            Label = label;
+            if (text is not null) text.Text = label ?? "";
         }
 
         void Open()
         {
-            if (Hint is not { IsEnabled: true, IsOpen: false } hint || owner.XamlRoot is not { } root ||
+            if (string.IsNullOrEmpty(Label) || popup is not null || owner.XamlRoot is not { Content: UIElement rootElement } root ||
                 !owner.IsLoaded || owner.Visibility != Visibility.Visible) return;
-            hint.XamlRoot = root;
-            hint.PlacementTarget = owner;
-            hint.IsHitTestVisible = false;
-            hint.IsOpen = true;
+            var origin = owner.TransformToVisual(rootElement).TransformPoint(new(0, 0));
+            text = new TextBlock { Text = Label, FontFamily = KronoDesign.TextFont,
+                FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(text, "KronoHoverHint");
+            var surface = new Border {
+                Child = text, MaxWidth = Math.Max(1, Math.Min(420, root.Size.Width)),
+                Background = KronoDesign.ThemeBrush("KronoSurface", owner.ActualTheme),
+                BorderBrush = KronoDesign.ThemeBrush("KronoBorder", owner.ActualTheme),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 5, 9, 5), IsHitTestVisible = false
+            };
+            surface.Measure(root.Size);
+            var preferredTop = origin.Y + owner.ActualHeight + 4;
+            popup = new Popup {
+                XamlRoot = root, Child = surface, IsHitTestVisible = false,
+                HorizontalOffset = Math.Clamp(origin.X, 0, Math.Max(0, root.Size.Width - surface.DesiredSize.Width)),
+                VerticalOffset = preferredTop + surface.DesiredSize.Height <= root.Size.Height ? preferredTop :
+                    Math.Max(0, origin.Y - surface.DesiredSize.Height - 4)
+            };
+            popup.IsOpen = true;
             openRoot = root;
             Opened(owner);
         }
 
         void Close()
         {
-            if (openRoot is null) return;
-            if (Hint is { } hint) hint.IsOpen = false;
+            if (popup is null) return;
+            popup.IsOpen = false;
+            popup.Child = null;
+            popup = null;
+            text = null;
             Closed(owner, openRoot);
             openRoot = null;
         }
