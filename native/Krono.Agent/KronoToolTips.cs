@@ -1,9 +1,11 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 
 namespace Krono_Agent;
 
@@ -52,10 +54,18 @@ public static class KronoToolTips
 
     // Own the mouse delay and the popup together so native tooltip timers cannot
     // cancel an immediate handoff between two Krono controls.
+    [StructLayout(LayoutKind.Sequential)]
+    struct ScreenPoint { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out ScreenPoint point);
+
     sealed class HintRegistration
     {
         readonly FrameworkElement owner;
         readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(400) };
+        readonly DispatcherTimer hoverMonitor = new() { Interval = TimeSpan.FromMilliseconds(60) };
+        AutomationPeer? peer;
         Popup? popup;
         TextBlock? text;
         XamlRoot? openRoot;
@@ -70,6 +80,10 @@ public static class KronoToolTips
                 delay.Stop();
                 Open();
             };
+            hoverMonitor.Tick += (_, _) => {
+                if (peer?.GetBoundingRectangle() is { IsEmpty: false } bounds && GetCursorPos(out var cursor) &&
+                    !bounds.Contains(new Windows.Foundation.Point(cursor.X, cursor.Y))) Reset();
+            };
             var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
                 if (hovering || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse || string.IsNullOrEmpty(Label)) return;
                 hovering = true;
@@ -78,7 +92,8 @@ public static class KronoToolTips
             });
             owner.AddHandler(UIElement.PointerEnteredEvent, hover, true);
             owner.AddHandler(UIElement.PointerMovedEvent, hover, true);
-            owner.PointerExited += (_, _) => Reset();
+            owner.AddHandler(UIElement.PointerExitedEvent,
+                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Reset()), true);
             owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
@@ -120,12 +135,17 @@ public static class KronoToolTips
             };
             popup.IsOpen = true;
             openRoot = root;
-            Opened(owner);
+            if (hovering) {
+                Opened(owner);
+                peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
+                hoverMonitor.Start();
+            }
         }
 
         void Close()
         {
             if (popup is null) return;
+            hoverMonitor.Stop();
             popup.IsOpen = false;
             popup.Child = null;
             popup = null;
