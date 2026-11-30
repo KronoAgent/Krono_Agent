@@ -1,4 +1,4 @@
-param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
+﻿param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
