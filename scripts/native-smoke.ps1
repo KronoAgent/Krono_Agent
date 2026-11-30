@@ -1852,6 +1852,7 @@ public static class PluginFixture {
         Invoke 'Attach path' -ByName
         Find 'Remove data.txt' -ByName | Out-Null
         Find 'Plain text' -ByName | Out-Null
+        if (FindOptional 'AttachmentScrollBar') { throw 'An attachment that fits displayed a scrollbar' }
         if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
             throw 'Attaching a file moved the welcome title'
         }
@@ -1928,7 +1929,39 @@ public static class PluginFixture {
             Invoke 'Allow once' -ByName
             Find 'Native screenshot saved and received.' -ByName | Out-Null
         }
-        Write-Output 'NATIVE_SMOKE_PASS: image preview, typed file card, stable welcome heading, and new-project defaults'
+        $overflowFiles = @(1..16 | ForEach-Object {
+            $file = Join-Path $ReportDirectory ("overflow-attachment-{0:D2}.txt" -f $_)
+            [IO.File]::WriteAllText($file, 'Attachment overflow fixture')
+            $file
+        })
+        Invoke 'Attach files…' -ByName
+        SetValue 'AttachmentPath' ($overflowFiles -join [Environment]::NewLine)
+        Invoke 'Attach path' -ByName
+        $viewport = Find 'AttachmentScrollViewport'
+        $bar = Find 'AttachmentScrollBar'
+        $barBounds = WaitForBounds 'AttachmentScrollBar'
+        $viewportBounds = $viewport.Current.BoundingRectangle
+        if ($barBounds.Height -gt 14 -or $barBounds.Top -lt $viewportBounds.Bottom - 1) {
+            throw "Attachment scrollbar covers the cards or exceeds its slim gutter ($barBounds vs $viewportBounds)"
+        }
+        $scrollPattern = $viewport.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        $range = $bar.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+        $range.SetValue($range.Current.Maximum)
+        $deadline = (Get-Date).AddSeconds(5)
+        while ($scrollPattern.Current.HorizontalScrollPercent -lt 99 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        if ($scrollPattern.Current.HorizontalScrollPercent -lt 99) { throw 'Attachment scrollbar could not reach the last file' }
+        $gripBounds = WaitForBounds 'AttachmentScrollGrip'
+        [KronoWindowCapture]::SetCursorPos([int]($gripBounds.Left + $gripBounds.Width / 2), [int]($gripBounds.Top + $gripBounds.Height / 2)) | Out-Null
+        [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        try {
+            Start-Sleep -Milliseconds 100
+            [KronoWindowCapture]::SetCursorPos([int]($barBounds.Left + 3), [int]($barBounds.Top + $barBounds.Height / 2)) | Out-Null
+            Start-Sleep -Milliseconds 100
+        } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+        $deadline = (Get-Date).AddSeconds(5)
+        while ($scrollPattern.Current.HorizontalScrollPercent -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        if ($scrollPattern.Current.HorizontalScrollPercent -gt 1) { throw 'Dragging the attachment scrollbar did not scroll back to the first file' }
+        Write-Output 'NATIVE_SMOKE_PASS: image preview, typed file card, slim attachment scrollbar, and new-project defaults'
         return
     }
     Capture 'native-login.png'

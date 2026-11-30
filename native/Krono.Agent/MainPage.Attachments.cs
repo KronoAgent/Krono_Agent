@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
@@ -31,6 +32,77 @@ public sealed partial class MainPage
     };
     string? attachmentChat;
     bool pickingAttachment;
+
+    FrameworkElement CreateAttachmentStrip()
+    {
+        var scroll = new ScrollViewer {
+            Content = attachmentTray, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled
+        };
+        AutomationProperties.SetAutomationId(scroll, "AttachmentScrollViewport");
+        var bar = new ScrollBar {
+            Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, IsTabStop = false,
+            AllowFocusOnInteraction = false, Style = (Style)Application.Current.Resources["KronoAttachmentScrollBar"]
+        };
+        AutomationProperties.SetName(bar, "Scroll attachments");
+        AutomationProperties.SetAutomationId(bar, "AttachmentScrollBar");
+        var strip = new StackPanel { Children = { scroll, bar } };
+        Thumb? grip = null;
+        var syncing = false;
+        double dragOffset = 0;
+        void UpdateBar()
+        {
+            var overflow = scroll.ScrollableWidth;
+            bar.Visibility = overflow > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+            syncing = true;
+            bar.Maximum = overflow;
+            bar.ViewportSize = scroll.ViewportWidth;
+            bar.SmallChange = 40;
+            bar.LargeChange = scroll.ViewportWidth;
+            bar.Value = scroll.HorizontalOffset;
+            syncing = false;
+            if (grip is null || overflow <= 0.5 || bar.ActualWidth <= 0 || scroll.ExtentWidth <= 0) return;
+            grip.Width = Math.Min(bar.ActualWidth, Math.Max(24, bar.ActualWidth * scroll.ViewportWidth / scroll.ExtentWidth));
+            grip.Margin = new Thickness((bar.ActualWidth - grip.Width) * scroll.HorizontalOffset / overflow, 0, 0, 0);
+        }
+        bar.Loaded += (_, _) => {
+            bar.ApplyTemplate();
+            var templateGrip = KronoInputMotion.Descendants(bar).OfType<Thumb>().FirstOrDefault();
+            if (templateGrip is null || ReferenceEquals(grip, templateGrip)) return;
+            grip = templateGrip;
+            templateGrip.DragStarted += (_, _) => dragOffset = scroll.HorizontalOffset;
+            templateGrip.DragDelta += (_, args) => {
+                var travel = bar.ActualWidth - templateGrip.ActualWidth;
+                if (travel <= 0) return;
+                dragOffset = Math.Clamp(dragOffset + args.HorizontalChange * scroll.ScrollableWidth / travel, 0, scroll.ScrollableWidth);
+                bar.Value = dragOffset;
+            };
+            UpdateBar();
+        };
+        bar.PointerPressed += (_, args) => {
+            var point = args.GetCurrentPoint(bar);
+            if (grip is null || !point.Properties.IsLeftButtonPressed) return;
+            if (point.Position.X < grip.Margin.Left) bar.Value -= bar.LargeChange;
+            else if (point.Position.X > grip.Margin.Left + grip.ActualWidth) bar.Value += bar.LargeChange;
+        };
+        bar.ValueChanged += (_, args) => {
+            if (!syncing) scroll.ChangeView(args.NewValue, null, null, disableAnimation: true);
+        };
+        scroll.PointerWheelChanged += (_, args) => {
+            var wheel = args.GetCurrentPoint(scroll).Properties;
+            if (wheel.IsHorizontalMouseWheel || scroll.ScrollableWidth <= 0.5) return;
+            var target = Math.Clamp(scroll.HorizontalOffset - wheel.MouseWheelDelta, 0, scroll.ScrollableWidth);
+            if (target != scroll.HorizontalOffset) args.Handled = scroll.ChangeView(target, null, null, disableAnimation: true);
+        };
+        scroll.ViewChanged += (_, _) => UpdateBar();
+        scroll.SizeChanged += (_, _) => UpdateBar();
+        attachmentTray.SizeChanged += (_, _) => UpdateBar();
+        bar.SizeChanged += (_, _) => UpdateBar();
+        strip.Loaded += (_, _) => UpdateBar();
+        return strip;
+    }
+
     void PasteComposerImage(object sender, TextControlPasteEventArgs args)
     {
         if (TryPasteComposerImage()) args.Handled = true;

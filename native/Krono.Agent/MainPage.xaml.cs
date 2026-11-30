@@ -529,9 +529,7 @@ public sealed partial class MainPage : Page
             var live = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { progressPulse, progress } };
             Grid.SetRow(live, 2); conversation.Children.Add(live);
             var input = new StackPanel { Spacing = 4 };
-            input.Children.Add(new ScrollViewer { Content = attachmentTray,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled });
+            input.Children.Add(CreateAttachmentStrip());
             input.Children.Add(NativeMarkdown.Editor(composer, workspace, TryPasteComposerImage));
             send.Click += async (_, _) => {
                 if (!ComposerCanStop) await SendMessage();

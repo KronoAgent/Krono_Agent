@@ -1,5 +1,39 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style x:Key="KronoAttachmentScrollBar" TargetType="ScrollBar">
+        <Setter Property="Height" Value="10" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Thumb HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                               AutomationProperties.AutomationId="AttachmentScrollGrip"
+                               IsTabStop="False" AllowFocusOnInteraction="False">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <VisualStateManager.VisualStateGroups>
+                                            <VisualStateGroup x:Name="CommonStates">
+                                                <VisualState x:Name="Normal" />
+                                                <VisualState x:Name="PointerOver">
+                                                    <VisualState.Setters><Setter Target="Grip.Opacity" Value="1" /></VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="Pressed">
+                                                    <VisualState.Setters><Setter Target="Grip.Opacity" Value="1" /></VisualState.Setters>
+                                                </VisualState>
+                                            </VisualStateGroup>
+                                        </VisualStateManager.VisualStateGroups>
+                                        <Border x:Name="Grip" Height="3" VerticalAlignment="Center" CornerRadius="1.5"
+                                                Opacity=".65" Background="{ThemeResource KronoMuted}" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="KronoOverlayScrollBar" TargetType="ScrollBar">
         <Setter Property="Width" Value="12" />
         <Setter Property="Template">
