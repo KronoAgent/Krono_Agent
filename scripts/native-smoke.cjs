@@ -252,6 +252,20 @@ const server = http.createServer((request, response) => {
       const lastUser = Array.isArray(lastUserContent)
         ? lastUserContent.filter(part => part.type === 'input_text').map(part => part.text).join('\n')
         : lastUserContent
+      if (lastUser === 'NATIVE_ACTIVITY_PROOF') {
+        const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-activity-write')
+        if (result) {
+          setTimeout(() => complete(response, '\n\n**Activity fixture completed.**'), 1600)
+        } else {
+          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '## Streaming activity heading\n\n' }) + '\n\n')
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: {
+            type: 'function_call', call_id: 'native-activity-write', name: 'write_file',
+            arguments: JSON.stringify({ path: path.join(home, 'activity-proof.txt'), content: 'first line\nsecond line\n' })
+          } }) + '\n\n')
+          complete(response, '')
+        }
+        return
+      }
       if (lastUser?.startsWith('Use the selected fixture file')) {
         attachmentAccepted = !input.tools && lastUser.includes('fixture-attachment.txt') && lastUser.includes('ATTACHMENT_PROOF_TEXT \u05e9\u05dc\u05d5\u05dd') && !lastUser.includes(home)
         complete(response, 'Native attachment fixture result.'); return

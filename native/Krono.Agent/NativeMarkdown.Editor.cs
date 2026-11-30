@@ -26,6 +26,12 @@ public static partial class NativeMarkdown
         else input.Focus(FocusState.Programmatic);
     }
 
+    internal static void Clear(TextBox input)
+    {
+        if (liveEditors.TryGetValue(input, out var editor)) editor.Clear();
+        else input.Text = "";
+    }
+
     internal static void ShowSaved(TextBox input)
     {
         if (liveEditors.TryGetValue(input, out var editor)) editor.ShowSaved();
@@ -204,6 +210,15 @@ public static partial class NativeMarkdown
             RefreshMode();
         }
 
+        public void Clear()
+        {
+            syncing = true;
+            try { source.Text = ""; }
+            finally { syncing = false; }
+            history.Clear();
+            if (Rich.Visibility == Visibility.Visible) SetDocument(0, 0);
+        }
+
         public void RefreshMode()
         {
             var live = Workspace.Setting(LiveEditorSetting) == "true";
@@ -299,7 +314,7 @@ public static partial class NativeMarkdown
             document.BatchDisplayUpdates();
             try {
                 if (directedText != text) {
-                    ApplyParagraphDirections(Rich, text);
+                    ApplyParagraphDirections(Rich, text, directedText);
                     directedText = text;
                 }
                 var baseline = document.GetDefaultCharacterFormat();
@@ -347,7 +362,7 @@ public static partial class NativeMarkdown
             } finally {
                 document.ApplyDisplayUpdates();
                 if (selection.StartPosition != start || selection.EndPosition != end) selection.SetRange(start, end);
-                if (start != end && selection.Options != selectionOptions) selection.Options = selectionOptions;
+                if (selection.Options != selectionOptions) selection.Options = selectionOptions;
                 if (start == end && selection.CharacterFormat.Hidden == FormatEffect.On) selection.CharacterFormat.Hidden = FormatEffect.Off;
                 syncing = false;
             }
@@ -390,20 +405,33 @@ public static partial class NativeMarkdown
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetStringTypeW(uint type, string text, int length, [Out] ushort[] classes);
 
-    static void ApplyParagraphDirections(RichEditBox editor, string text)
+    static void ApplyParagraphDirections(RichEditBox editor, string text, string? previous)
     {
         var document = editor.Document;
         const uint bidiClass = 2;
         const ushort leftToRight = 1, rightToLeft = 2;
-        var classes = new ushort[text.Length];
-        if (text.Length > 0 && !GetStringTypeW(bidiClass, text, text.Length, classes)) return;
-        for (var start = 0; start <= text.Length;) {
+        var first = 0;
+        var last = text.Length;
+        if (previous is not null) {
+            var limit = Math.Min(previous.Length, text.Length);
+            while (first < limit && text[first] == previous[first]) first++;
+            var previousEnd = previous.Length;
+            while (last > first && previousEnd > first && text[last - 1] == previous[previousEnd - 1]) { last--; previousEnd--; }
+            first = first == 0 ? 0 : text.LastIndexOf('\n', first - 1) + 1;
+            var paragraphEnd = text.IndexOf('\n', last);
+            last = paragraphEnd < 0 ? text.Length : paragraphEnd;
+        }
+        var workingText = text[first..last];
+        var classes = new ushort[workingText.Length];
+        if (workingText.Length > 0 && !GetStringTypeW(bidiClass, workingText, workingText.Length, classes)) return;
+        for (var start = first; start <= last;) {
             var end = text.IndexOf('\n', start);
             if (end < 0) end = text.Length;
             var rtl = false;
             for (var index = start; index < end; index++) {
-                if (classes[index] != leftToRight && classes[index] != rightToLeft) continue;
-                rtl = classes[index] == rightToLeft;
+                var directionClass = classes[index - first];
+                if (directionClass != leftToRight && directionClass != rightToLeft) continue;
+                rtl = directionClass == rightToLeft;
                 break;
             }
             var format = document.GetRange(start, end).ParagraphFormat;

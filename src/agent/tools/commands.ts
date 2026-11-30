@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ExecutionContext, ToolDefinition, ToolResult } from '../types'
+import { trackProjectChanges } from './project-changes'
 
 export const sensitiveVariable = /(?:^|_)(?:TOKENS?|SECRETS?|PASSWORD|PASSWD|APIKEY|KEY|CREDENTIALS?|PAT)(?:_|$)/i
 const Input = z.object({ command: z.string().min(1).max(16000).refine(value => !value.includes('\0')), cwd: z.string().optional(), timeout_ms: z.number().int().min(100).max(300000).default(120000) })
@@ -64,7 +65,9 @@ export const runCommandTool: ToolDefinition = {
       const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !sensitiveVariable.test(name)))
       const secrets = [...new Set((context.redactValues || []).filter(value => value.length > 0))]
       const stdout = new Capture(secrets), stderr = new Capture(secrets)
-      return await new Promise<ToolResult>(resolveResult => {
+      const reportChanges = await trackProjectChanges(context).catch(() => undefined)
+      if (context.signal?.aborted) return { success: false, error: 'Command cancelled' }
+      const result = await new Promise<ToolResult>(resolveResult => {
         const windows = process.platform === 'win32'
         const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
         const child = spawn(windows ? join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe') : '/bin/sh', windows ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(windowsWrapper, 'utf16le').toString('base64')] : ['-s'], { cwd, env, windowsHide: true, detached: !windows, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -89,6 +92,8 @@ export const runCommandTool: ToolDefinition = {
         context.signal?.addEventListener('abort', abort, { once: true }); if (context.signal?.aborted) abort()
         child.stdin.end(config.command + '\n')
       })
+      await reportChanges?.().catch(() => {})
+      return result
     } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Command failed' } }
   },
 }

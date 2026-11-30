@@ -125,7 +125,8 @@ export interface ExecutionContext {
   redactValues?: readonly string[]
   requestApproval(action: ApprovalRequest): Promise<ApprovalResult>
   emitProgress(progress: Progress): void
-  emitFileChange?(change: { path: string; before: string; after: string }): void
+  emitFileChange?(change: { path: string; before: string; after: string; partial?: boolean }): void
+  emitFileTrackingPartial?(): void
 }
 
 export interface ApprovalRequest {

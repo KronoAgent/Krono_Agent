@@ -92,6 +92,24 @@ function Find([string]$Value, [switch]$ByName) {
     throw "Native control not found: $Value. See failed-controls.txt."
 }
 function Invoke([string]$Value, [switch]$ByName) { $element = Find $Value -ByName:$ByName; $pattern = $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern); $pattern.Invoke() }
+function WaitForRenderedReply([string]$Text) {
+    $id = [Windows.Automation.AutomationElement]::AutomationIdProperty
+    $condition = [Windows.Automation.OrCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($id, 'CompletedResponseBody'),
+        [Windows.Automation.PropertyCondition]::new($id, 'StreamingMarkdownBlock'))
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        foreach ($element in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+            $pattern = $null
+            try {
+                if ($element.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern) -and
+                    $pattern.DocumentRange.GetText(-1).Contains($Text)) { return }
+            } catch [Windows.Automation.ElementNotAvailableException] { }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    throw "Expected response text was not rendered: $Text"
+}
 function InvokeAttachmentPath {
     $button = Find 'Attach path' -ByName
     $deadline = (Get-Date).AddSeconds(5)
@@ -901,11 +919,87 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'chat-activity-ui') {
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            SelectConfiguredModel 'gpt-native-fixture-model'
+            SelectNav 'Chats'
+            SelectChoice 'Mode' 'agent'
+            SetValue 'Composer' 'NATIVE_ACTIVITY_PROOF'
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Appearance'
+            $preview = (Find 'LiveMarkdownEditing').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if ($preview.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) { $preview.Toggle() }
+            SelectNav 'Chats'
+            Invoke 'Send' -ByName
+            Find 'Allow once' -ByName | Out-Null
+            $editor = Find 'Composer'
+            if ($editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Trim().Length -ne 0) {
+                throw 'Sending did not clear the live Markdown composer'
+            }
+            $liveWork = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($liveWork.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+                throw 'Live work did not start expanded'
+            }
+            $streamed = (Find 'StreamingMarkdownBlock').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($streamed -notmatch 'Streaming activity heading' -or $streamed -match '##') { throw 'The live response did not render Markdown' }
+            $elapsed = Find 'LiveWorkTime'
+            $initial = $elapsed.Current.Name
+            $deadline = (Get-Date).AddSeconds(3)
+            while ($elapsed.Current.Name -eq $initial -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if ($elapsed.Current.Name -eq $initial) { throw 'The live work clock did not advance' }
+            Invoke 'Allow once' -ByName
+            $deadline = (Get-Date).AddSeconds(3)
+            do {
+                $changes = FindOptional 'LiveFileChanges'
+                if ($changes.Current.Name -match '1\s+\+2') { break }
+                Start-Sleep -Milliseconds 50
+            } while ((Get-Date) -lt $deadline)
+            if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
+            $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
+            Find 'Changed files · 1   +2 −0' -ByName | Out-Null
+            $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
+            $work.Expand()
+            $group = (Find 'write file' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($group.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool group opened by default' }
+            $group.Expand()
+            $call = (Find 'Call 1' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($call.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool call opened by default' }
+            $call.Expand()
+            Find (Join-Path $ReportDirectory 'activity-proof.txt') -ByName | Out-Null
+            $work.Collapse()
+            $marks = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::AutomationIdProperty, 'ConversationMapMarker')
+            if ($script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $marks).Count -ne 1) { throw 'Conversation map included a response' }
+            $windowPattern.SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
+            if (![KronoWindowCapture]::SetWindowPos($script:process.MainWindowHandle, [IntPtr]::Zero, 35, 35, 960, 700, 0x14)) {
+                throw 'Could not set the fixture window to a narrow layout'
+            }
+            Start-Sleep -Milliseconds 250
+            $composerBounds = WaitForBounds 'Composer'
+            foreach ($id in @('Mode', 'Permissions', 'ChatProjectButton', 'ComposerModelButton', 'OpenSideChatButton')) {
+                $controlBounds = WaitForBounds $id
+                if ($controlBounds.Left -lt $composerBounds.Left - 2 -or $controlBounds.Right -gt $composerBounds.Right + 2) {
+                    throw "$id overflowed the narrow composer"
+                }
+            }
+            Invoke 'Tools workspace' -ByName
+            Invoke 'Files' -ByName
+            Find 'activity-proof.txt' -ByName | Out-Null
+            Write-Output 'NATIVE_SMOKE_PASS: clear/send, live Markdown, timed inline work, nested tools, changed files, user map and manual workspace'
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -in @('project-list-ui','project-draft-ui')) {
             SelectNav 'Chats'
             Invoke 'Projects' -ByName
@@ -1071,7 +1165,7 @@ public static class PluginFixture {
             SelectChoice 'Mode' 'chat'
             SetValue 'Composer' 'Project draft fixture'
             Invoke 'Send' -ByName
-            Find 'Native fixture response.' -ByName | Out-Null
+            WaitForRenderedReply 'Native fixture response.'
             Invoke 'Chat actions' -ByName
             Invoke ('Move to project' + [char]0x2026) -ByName
             Find 'ChatProjectSelector' | Out-Null
@@ -1250,7 +1344,7 @@ public static class PluginFixture {
             SetValue 'Composer' 'NATIVE_COMMAND_PROOF'
             Invoke 'Send' -ByName
             Invoke 'Allow once' -ByName
-            Find 'Native command fixture response.' -ByName | Out-Null
+            WaitForRenderedReply 'Native command fixture response.'
             $agentTerminal = Find 'TerminalOutput'
             $agentOutput = $agentTerminal.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
             if ($agentTerminal.Current.Name -ne 'Agent terminal' -or $agentOutput -notmatch 'native-command-proof' -or $agentOutput -notmatch '\b42\b') { throw 'The agent terminal did not show the real command and its output' }
@@ -1307,7 +1401,7 @@ public static class PluginFixture {
             SelectNav 'Chats'
             SetValue 'Composer' 'NATIVE_AUTOMATIC_LOCAL_MODEL'
             Invoke 'Send' -ByName
-            Find 'Automatically discovered local model replied.' -ByName | Out-Null
+            WaitForRenderedReply 'Automatically discovered local model replied.'
             Write-Output 'NATIVE_SMOKE_PASS: first detected local model, manual selection, and routed completion'
             return
         }
@@ -1569,6 +1663,15 @@ public static class PluginFixture {
             Find 'Search Google or enter an address' -ByName | Out-Null
             TestTooltipHandoff
             Capture 'tooltip-switch.png' -Screen
+            $windowPattern.SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
+            if (![KronoWindowCapture]::SetWindowPos($script:process.MainWindowHandle, [IntPtr]::Zero, 35, 35, 960, 700, 0x14)) {
+                throw 'Could not position the window for the restored tooltip check'
+            }
+            Start-Sleep -Milliseconds 700
+            MoveToNavigationButton 'BrowserToolbarBack'
+            if (!(TestToolTip 'Back' 3000)) { throw 'The tooltip did not open in the restored window' }
+            Start-Sleep -Milliseconds 750
+            if (!(TestToolTip 'Back' 150)) { throw 'The restored-window tooltip did not stay visible' }
             Write-Output 'NATIVE_SMOKE_PASS: delayed first tooltip, immediate switch, and single-line input press captures'
             return
         }
@@ -1988,7 +2091,7 @@ public static class PluginFixture {
             SetValue 'Composer' 'NATIVE_SCREENSHOT_PROOF'
             Invoke 'Send' -ByName
             Invoke 'Allow once' -ByName
-            Find 'Native screenshot saved and received.' -ByName | Out-Null
+            WaitForRenderedReply 'Native screenshot saved and received.'
         }
         $overflowFiles = @(1..16 | ForEach-Object {
             $file = Join-Path $ReportDirectory ("overflow-attachment-{0:D2}.txt" -f $_)
@@ -2364,10 +2467,10 @@ public static class PluginFixture {
     Invoke 'Keep as independent chat' -ByName
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
     if (!$proof.kept -or $proof.sideCount -ne 0) { throw 'Keep did not preserve the independent chat or remove its expiry' }
-    Invoke 'Side chat from this message' -ByName
+    Invoke 'Side chat' -ByName
     Find 'SideComposer' | Out-Null
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
-    if ($proof.sideMessageCount -ne 1) { throw 'Message branch included later conversation messages' }
+    if ($proof.sideMessageCount -lt 2) { throw 'A new side chat did not inherit the parent conversation' }
     SetValue 'SideComposer' 'NATIVE_SIDE_WAIT'
     Invoke 'SideSend'
     $deadline = (Get-Date).AddSeconds(10)

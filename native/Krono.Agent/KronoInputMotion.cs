@@ -156,6 +156,9 @@ public sealed class KronoComboBox : ComboBox
     UIElement? outsideRoot;
     Flyout? emptyMenu;
     Border? emptySurface;
+    internal bool KeepOptionsWide { get; set; }
+    double naturalWidth;
+    double PopupWidth => KeepOptionsWide ? Math.Max(ActualWidth, naturalWidth) : ActualWidth;
     TextBlock? emptyMessage;
     string emptyText = "No options available.";
     internal string EmptyText
@@ -207,14 +210,14 @@ public sealed class KronoComboBox : ComboBox
             while (scope is not null && scope is not ContentDialog) scope = VisualTreeHelper.GetParent(scope);
             outsideRoot = scope as UIElement ?? XamlRoot?.Content;
             outsideRoot?.AddHandler(UIElement.PointerPressedEvent, outsidePress, true);
-            if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = ActualWidth;
+            if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = PopupWidth;
         };
         Items.VectorChanged += (_, _) => {
             InvalidateMeasure();
             if (Items.Count != 0) emptyMenu?.Hide();
         };
         SizeChanged += (_, _) => {
-            if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = ActualWidth;
+            if (GetTemplateChild("PopupBorder") is FrameworkElement surface) surface.Width = PopupWidth;
             if (emptySurface is not null) emptySurface.Width = ActualWidth;
         };
         DropDownClosed += (_, _) => {
@@ -267,8 +270,8 @@ public sealed class KronoComboBox : ComboBox
         }
 
         const double arrowWidth = 32;
-        var width = Math.Min(availableSize.Width, Math.Ceiling(widest + Padding.Left + Padding.Right +
-            BorderThickness.Left + BorderThickness.Right + arrowWidth));
+        naturalWidth = Math.Ceiling(widest + Padding.Left + Padding.Right + BorderThickness.Left + BorderThickness.Right + arrowWidth);
+        var width = Math.Min(availableSize.Width, naturalWidth);
         var desired = base.MeasureOverride(new Windows.Foundation.Size(width, availableSize.Height));
         return new Windows.Foundation.Size(width, desired.Height);
     }

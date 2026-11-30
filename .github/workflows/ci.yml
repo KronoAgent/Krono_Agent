@@ -10,7 +10,7 @@ on:
       desktop_suite:
         description: Optional Windows UI suite
         type: choice
-        options: [none, tooltip-input-ui, full]
+        options: [none, chat-activity-ui, tooltip-input-ui, full]
         default: none
 
 permissions:

@@ -17,6 +17,11 @@ public static partial class NativeMarkdown
         """(?<comment>//[^\n]*|#[^\n]*)|(?<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?<keyword>\b(?:const|let|var|function|class|return|if|else|for|while|import|from|export|public|private|async|await|def|true|false|null|None|new|using|void|int|string)\b)|(?<number>\b\d+(?:\.\d+)?\b)""",
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
     public static RichTextBlock Render(string source, string textFont, double textSize, string codeFont, double codeSize, string palette = "classic")
+        => RenderBlocks(Parse(source), textFont, textSize, codeFont, codeSize, palette);
+
+    internal static MarkdownDocument Parse(string source) => Markdig.Markdown.Parse(source, Pipeline);
+
+    internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize, string palette)
     {
         var resolvedCodeFont = KronoDesign.ResolveFont(codeFont);
         SolidColorBrush? comment = null, literal = null, number = null, keyword = null;
@@ -28,9 +33,9 @@ public static partial class NativeMarkdown
             return run;
         }
         var output = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, FontFamily = KronoDesign.ResolveFont(textFont), FontSize = textSize, LineHeight = textSize * 1.7 };
-        void AddBlocks(ContainerBlock blocks, int depth = 0)
+        void AddBlocks(IEnumerable<Markdig.Syntax.Block> children, int depth = 0)
         {
-            foreach (var block in blocks) {
+            foreach (var block in children) {
                 if (block is CodeBlock code) {
                     var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 8, 0, 12) };
                     var content = code.Lines.ToString();
@@ -93,6 +98,6 @@ public static partial class NativeMarkdown
                 }
             }
         }
-        AddBlocks(Markdig.Markdown.Parse(source, Pipeline)); return output;
+        AddBlocks(blocks); return output;
     }
 }

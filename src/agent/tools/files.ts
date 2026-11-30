@@ -115,7 +115,8 @@ export const writeFileTool: ToolDefinition = {
       const privateFile = /(^\.env($|\.)|^\.npmrc$|credential|secret|\.(pem|key|pfx)$)/i.test(basename(absolutePath))
       const before = context.emitFileChange && !privateFile ? await filePreview(absolutePath) : ''
       await writeFile(absolutePath, content, 'utf-8')
-      context.emitFileChange?.({ path: absolutePath, before, after: privateFile ? '' : content.slice(0, previewLimit) })
+      context.emitFileChange?.({ path: absolutePath, before, after: privateFile ? '' : content.slice(0, previewLimit),
+        partial: privateFile || before.length >= previewLimit || content.length > previewLimit })
 
       return {
         success: true,

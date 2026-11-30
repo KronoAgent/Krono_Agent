@@ -38,7 +38,7 @@ internal sealed class KronoSection : Grid
         }
     }
 
-    internal KronoSection(string title, FrameworkElement content)
+    internal KronoSection(string title, FrameworkElement content, FrameworkElement? headerDetail = null)
     {
         this.content = content;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -49,7 +49,12 @@ internal sealed class KronoSection : Grid
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
-        SetColumn(chevron, 1);
+        if (headerDetail is not null) {
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            SetColumn(headerDetail, 1);
+            header.Children.Add(headerDetail);
+        }
+        SetColumn(chevron, header.ColumnDefinitions.Count - 1);
         header.Children.Add(chevron);
         headerButton = new ToggleButton {
             Content = header, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,

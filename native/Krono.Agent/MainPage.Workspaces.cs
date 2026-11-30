@@ -5,49 +5,112 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using System.Diagnostics;
 
 namespace Krono_Agent;
 
 public sealed partial class MainPage
 {
-    sealed record RunFileChange(string Path, string Before, string After);
-    sealed record RunSummary(string[] Actions, RunFileChange[] Changes);
+    sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
+    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded);
+    sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
-    readonly List<string> runActions = [];
+    readonly Dictionary<string, RunCall> runCalls = new();
+    readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly StackPanel conversationMap = new() { Spacing = 3, Margin = new Thickness(4, 0, 1, 0) };
-    readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt);
+    readonly List<ChatEntry> renderedEntries = [];
+    string? renderedChatId;
+    (string Text, double TextSize, string Code, double CodeSize, string Palette) renderedTypography;
+    readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     readonly System.Text.StringBuilder responseBuffer = new();
     string? splitWorkspace;
     StackPanel? fileChanges;
     TextBlock? fileText;
+    RunFileChange[]? reviewedChanges;
     bool streamDirty;
+    bool filesDirty;
+    bool partialTracking;
+
+    void ResetRenderedChat()
+    {
+        renderedChatId = null;
+        renderedEntries.Clear();
+        messages.Children.Clear();
+        conversationMap.Children.Clear();
+    }
+
+    void RenderChatTranscript(string id)
+    {
+        var typography = (KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source,
+            KronoDesign.CodeSize, workspace.Setting("native.codePalette"));
+        if (renderedChatId != id || renderedTypography != typography) {
+            ResetRenderedChat();
+            renderedChatId = id;
+            renderedTypography = typography;
+        }
+        var entries = workspace.Query("SELECT id,role,content,created_at FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", id)
+            .Select(row => new ChatEntry(row["id"]!.ToString(), row["role"]!.ToString(), row["content"]?.ToString() ?? "",
+                row["created_at"]!.GetValue<long>())).ToArray();
+        var matching = 0;
+        var userMarks = 0;
+        while (matching < entries.Length && matching < renderedEntries.Count && entries[matching] == renderedEntries[matching]) {
+            if (entries[matching].Role == "user") userMarks++;
+            matching++;
+        }
+        while (messages.Children.Count > matching) messages.Children.RemoveAt(messages.Children.Count - 1);
+        while (conversationMap.Children.Count > userMarks) conversationMap.Children.RemoveAt(conversationMap.Children.Count - 1);
+        renderedEntries.RemoveRange(matching, renderedEntries.Count - matching);
+        foreach (var entry in entries.Skip(matching)) {
+            AddBubble(entry.Role, entry.Text, entry.Id, entry.CreatedAt);
+            renderedEntries.Add(entry);
+        }
+    }
 
     void InitializeChatWorkspace()
     {
         streamTimer.Tick += (_, _) => FlushStream();
+        workClock.Tick += (_, _) => {
+            if (liveDuration is { } duration) duration.Text = WorkTime(WorkSeconds);
+        };
         AutomationProperties.SetName(conversationMap, "Conversation map");
     }
 
     void FlushStream()
     {
-        if (!streamDirty || streaming is null) return;
+        if (filesDirty) RefreshRunFiles();
+        if (!streamDirty || streaming is not { CanUpdate: true } preview) return;
         streamDirty = false;
-        var nearEnd = transcript.ScrollableHeight - transcript.VerticalOffset < 90;
-        streaming.Text = responseBuffer.ToString();
-        if (nearEnd) transcript.ChangeView(null, transcript.ScrollableHeight, null, true);
+        var scrollOffset = transcript.VerticalOffset;
+        var nearEnd = transcript.ScrollableHeight - scrollOffset < 90;
+        preview.Update(responseBuffer.ToString(), () => {
+            if (nearEnd && ReferenceEquals(streaming, preview) && transcript.VerticalOffset >= scrollOffset - 4)
+                transcript.ChangeView(null, transcript.ScrollableHeight, null, true);
+        });
     }
 
     void BeginRunSummary()
     {
-        runActions.Clear();
+        runCalls.Clear();
         runChanges.Clear();
+        lineChanges.Clear();
+        reviewedChanges = null;
+        workStarted = Stopwatch.GetTimestamp();
+        filesDirty = false;
+        partialTracking = false;
         RefreshRunFiles();
     }
 
     void SaveRunSummary(string messageId)
     {
-        if (runActions.Count == 0 && runChanges.Count == 0) return;
-        workspace.SetSetting("native.runSummary." + messageId, JsonSerializer.Serialize(new RunSummary(runActions.ToArray(), runChanges.Values.ToArray())));
+        workspace.SetSetting("native.runSummary." + messageId,
+            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runCalls.Values.ToArray(), WorkSeconds, CurrentRunCounts())));
+    }
+
+    LineChanges CurrentRunCounts()
+    {
+        var total = TotalLineChanges(lineChanges.Values);
+        return partialTracking ? total with { Partial = true } : total;
     }
 
     void ConfigureWorkspaceWorker(AgentWorker instance)
@@ -71,18 +134,38 @@ public sealed partial class MainPage
             OpenWorkspace("Terminal");
             terminal?.SelectAgentRun(id);
         }
-        if (type == "chunk" && data?["type"]?.ToString() == "tool_call" && data["toolCall"]?["name"]?.ToString() is { } name) {
-            if (runActions.Count < 100) runActions.Add(name.Replace('_', ' '));
+        if (id != runId && id != scheduledRun?.Id) return;
+        if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
+        if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
+            if (runCalls.TryGetValue(callId, out var call))
+                RecordRunCall(call with { Succeeded = data["succeeded"]?.GetValue<bool>() });
+            else if (runCalls.Count < 100 && data["name"]?.ToString() is { Length: > 0 } name)
+                RecordRunCall(new(callId, name, data["target"]?.ToString(), null));
+            return;
         }
         if (type != "file-change" || data?["path"]?.ToString() is not { Length: > 0 } path) return;
-        if (!runChanges.TryGetValue(path, out var prior) && runChanges.Count >= 16) return;
-        runChanges[path] = new(path, prior?.Before ?? data["before"]?.ToString() ?? "", data["after"]?.ToString() ?? "");
-        RefreshRunFiles();
+        if (!runChanges.TryGetValue(path, out var prior) && runChanges.Count >= 100) {
+            partialTracking = true;
+            RefreshLiveChanges();
+            return;
+        }
+        runChanges[path] = new(path, prior?.Before ?? data["before"]?.ToString() ?? "", data["after"]?.ToString() ?? "",
+            prior?.Partial == true || data["partial"]?.GetValue<bool>() == true);
+        lineChanges[path] = CountLineChanges(runChanges[path]);
+        RefreshLiveChanges();
+        if (splitWorkspace == "Files") {
+            if (runId is null) RefreshRunFiles();
+            else filesDirty = true;
+        }
     }
 
-    void OpenWorkspace(string kind)
+    void OpenWorkspace(string kind, RunFileChange[]? review = null)
     {
-        if (kind == splitWorkspace && SideSurface.Visibility == Visibility.Visible) return;
+        reviewedChanges = review;
+        if (kind == splitWorkspace && SideSurface.Visibility == Visibility.Visible) {
+            if (kind == "Files") RefreshRunFiles();
+            return;
+        }
         splitWorkspace = kind;
         FrameworkElement content;
         switch (kind) {
@@ -97,6 +180,7 @@ public sealed partial class MainPage
                 if ((runId ?? scheduledRun?.Id) is { } active) terminal.SelectAgentRun(active);
                 content = terminal;
                 break;
+            case "Tools": content = BuildWorkspacePicker(); break;
             default: content = BuildFileWorkspace(); break;
         }
 
@@ -110,7 +194,12 @@ public sealed partial class MainPage
         var toolbar = new Grid { ColumnSpacing = 5 };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.Children.Add(new TextBlock { Text = kind, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var switcher = Button("Tools", () => { });
+        switcher.Flyout = WorkspaceMenu();
+        Grid.SetColumn(switcher, 1);
+        toolbar.Children.Add(switcher);
         var close = Button("Close", () => {
             splitWorkspace = null;
             host.Children.Remove(content);
@@ -118,7 +207,7 @@ public sealed partial class MainPage
             if (sideChat is not null && sideChat.ParentChatId == chatId) KronoDesign.Present(SideBody, sideChat);
             SetSideChatVisible(SideBody.Content is not null);
         });
-        Grid.SetColumn(close, 1);
+        Grid.SetColumn(close, 2);
         toolbar.Children.Add(close);
         host.Children.Add(toolbar);
         if (content.Parent is Panel parent) parent.Children.Remove(content);
@@ -198,9 +287,10 @@ public sealed partial class MainPage
 
     void RefreshRunFiles()
     {
+        filesDirty = false;
         if (fileChanges is not { } changes) return;
         changes.Children.Clear();
-        foreach (var change in runChanges.Values) {
+        foreach (var change in reviewedChanges?.AsEnumerable() ?? runChanges.Values) {
             var entry = Button(Path.GetFileName(change.Path), () => ShowChange(change));
             entry.HorizontalAlignment = HorizontalAlignment.Stretch;
             KronoToolTips.Set(entry, change.Path);
@@ -223,37 +313,7 @@ public sealed partial class MainPage
         fileText.Text = change.Path + "\n\n" + (start == before.Length && start == after.Length ? "No text difference available." : string.Join('\n', context.Concat(removed).Concat(added)));
     }
 
-    void AddCompletedWork(StackPanel box, string messageId)
-    {
-        if (workspace.Setting("native.runSummary." + messageId) is { Length: > 0 } saved &&
-            JsonSerializer.Deserialize<RunSummary>(saved) is { } summary) {
-            var work = new StackPanel { Spacing = 8 };
-            if (summary.Actions.Length > 0)
-                work.Children.Add(new TextBlock { Text = string.Join("\n", summary.Actions.Select(name => "• " + name)), TextWrapping = TextWrapping.Wrap });
-            if (summary.Changes.Length > 0) {
-                var details = new StackPanel { Spacing = 5 };
-                details.Children.Add(new TextBlock { Text = string.Join("\n", summary.Changes.Select(change => Path.GetFileName(change.Path))), TextWrapping = TextWrapping.Wrap });
-                details.Children.Add(Button("Review changes", () => {
-                    if (runId is null && scheduledRun is null) {
-                        runChanges.Clear();
-                        foreach (var change in summary.Changes) runChanges[change.Path] = change;
-                    }
-                    OpenWorkspace("Files");
-                    RefreshRunFiles();
-                    ShowChange(summary.Changes[0]);
-                }));
-                work.Children.Add(KronoDesign.Section($"Changed files · {summary.Changes.Length}", details));
-            }
-            if (work.Children.Count > 0) {
-                var completed = KronoDesign.Section("Work details", work);
-                completed.IsExpanded = false;
-                AutomationProperties.SetAutomationId(completed, "CompletedWork-" + messageId);
-                box.Children.Add(completed);
-            }
-        }
-    }
-
-    void AddResponseActions(StackPanel box, string text, string messageId)
+    void AddResponseActions(StackPanel box, string text, long createdAt)
     {
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         actions.Children.Add(HistoryAction("Copy response", new SymbolIcon(Symbol.Copy), () => {
@@ -261,25 +321,33 @@ public sealed partial class MainPage
             clipboard.SetText(text);
             Clipboard.SetContent(clipboard);
         }));
-        actions.Children.Add(HistoryAction("Branch conversation", KronoDesign.OutlineIcon(KronoDesign.OutlineGlyph.Folder), () => OpenSideChatFrom(messageId)));
+        actions.Children.Add(MessageTimestamp(createdAt));
         box.Children.Add(actions);
         box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
     }
 
-    void AddMapMark(FrameworkElement bubble, string text, bool user)
+    internal static TextBlock MessageTimestamp(long createdAt)
+    {
+        var local = DateTimeOffset.FromUnixTimeMilliseconds(createdAt).ToLocalTime();
+        return new TextBlock { Text = local.Date == DateTime.Today ? local.ToString("t") : local.ToString("D") + " · " + local.ToString("t"),
+            FontSize = 11, Opacity = .66, VerticalAlignment = VerticalAlignment.Center };
+    }
+
+    void AddMapMark(FrameworkElement bubble, string text)
     {
         var preview = text.ReplaceLineEndings(" ").Trim();
         if (preview.Length > 110) preview = preview[..109] + "…";
         var mark = new Button { Width = 20, Height = 16, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
             CornerRadius = new CornerRadius(5),
-            Content = new Border { Width = user ? 13 : 8, Height = 3, CornerRadius = new CornerRadius(2),
-                Background = KronoDesign.ThemeBrush(user ? "KronoAccentForeground" : "KronoMuted", ActualTheme) } };
+            Content = new Border { Width = 13, Height = 3, CornerRadius = new CornerRadius(2),
+                Background = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme) } };
         void PaintMark() => ((Border)mark.Content).Background =
-            KronoDesign.ThemeBrush(user ? "KronoAccentForeground" : "KronoMuted", mark.ActualTheme);
+            KronoDesign.ThemeBrush("KronoAccentForeground", mark.ActualTheme);
         mark.ActualThemeChanged += (_, _) => PaintMark();
         KronoInputMotion.RegisterPaletteRefresh(mark, PaintMark);
         KronoInputMotion.AttachFlatHover(mark);
         AutomationProperties.SetName(mark, preview.Length > 0 ? preview : "Message");
+        AutomationProperties.SetAutomationId(mark, "ConversationMapMarker");
         KronoToolTips.Set(mark, preview);
         mark.Click += (_, _) => bubble.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0 });
         conversationMap.Children.Add(mark);

@@ -31,8 +31,7 @@ public sealed partial class MainPage : Page
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     readonly KronoTextBox composer = new() { PlaceholderText = "Message Krono…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxHeight = 180, PressMotionEnabled = false };
     readonly ScrollViewer transcript;
-    readonly TextBlock progress = new() { Text = "", TextWrapping = TextWrapping.Wrap, Opacity = .7 };
-    readonly ProgressRing progressPulse = new() { Width = 15, Height = 15, IsActive = false, Visibility = Visibility.Collapsed };
+    readonly TextBlock offlineStatus = new() { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Opacity = .7 };
     readonly Button modelChoice = new() { Content = "Choose model" };
     Button? sideChatButton;
     readonly Button send = new() { Content = "Send" };
@@ -40,7 +39,7 @@ public sealed partial class MainPage : Page
     ComboBox? permissionSelector, modeSelector;
     int sessionGeneration;
     string? loadedContext;
-    TextBlock? streaming;
+    StreamingMarkdown? streaming;
     BrowserWorkspace? browser;
     TerminalWorkspace? terminal;
     GamesWorkspace? games;
@@ -302,7 +301,8 @@ public sealed partial class MainPage : Page
         }
         PluginCatalog.RestoreInstallations(workspace);
         workspace.FlushSideTransfers(); draftProject = ResolveNewChatProject(); ShowChats();
-        if (workspace.IsOfflineSession) progress.Text = "Offline · local workspace restored; account validation will retry.";
+        if (workspace.IsOfflineSession) offlineStatus.Text = "Offline · local workspace restored; account validation will retry.";
+        offlineStatus.Visibility = workspace.IsOfflineSession ? Visibility.Visible : Visibility.Collapsed;
         sessionTimer.Start();
         modelDiscoveryTimer.Tick -= RetryChatModel;
         modelDiscoveryTimer.Tick += RetryChatModel;
@@ -388,10 +388,10 @@ public sealed partial class MainPage : Page
             expandedChatProjects.Clear();
             chatArchiveOpen = false;
             if (chatSearchInput is not null) chatSearchInput.Text = "";
-            messages.Children.Clear(); conversationMap.Children.Clear(); composer.Text = progress.Text = "";
-            streamTimer.Stop(); responseBuffer.Clear(); streaming = null; model = ""; RefreshChatModelLabel();
+            ResetRenderedChat(); composer.Text = ""; offlineStatus.Visibility = Visibility.Collapsed;
+            streamTimer.Stop(); EndLiveWork(); responseBuffer.Clear(); streaming = null; model = ""; RefreshChatModelLabel();
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
-            runActions.Clear(); runChanges.Clear(); fileChanges = null; fileText = null;
+            runCalls.Clear(); runChanges.Clear(); lineChanges.Clear(); fileChanges = null; fileText = null;
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
             activityChatId = null; RunActivity.IsOpen = false; Approval.IsOpen = false;
@@ -477,15 +477,28 @@ public sealed partial class MainPage : Page
             header.Children.Add(backToChats);
             chatHistory = history;
             var conversation = new Grid { RowSpacing = 12 }; chatView.Children.Add(conversation);
-            foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
-            var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
+            conversation.Children.Add(offlineStatus);
+            var toolbar = new Grid { ColumnSpacing = 5 };
+            void AddComposerOption(Control control, double weight, double maxWidth) {
+                Grid.SetColumn(control, toolbar.ColumnDefinitions.Count);
+                toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(weight, GridUnitType.Star), MaxWidth = maxWidth });
+                control.MinWidth = 0;
+                control.HorizontalAlignment = HorizontalAlignment.Stretch;
+                if (control is Button) control.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                if (control is KronoComboBox picker) {
+                    picker.KeepOptionsWide = true;
+                    if (picker.Header is string label) picker.Header = ComposerLabel(label);
+                }
+                toolbar.Children.Add(control);
+            }
             modeSelector = Choices("Mode", ["chat", "plan", "agent", "goal"], mode, value => {
                 if (mode == value) return;
                 mode = value;
                 if (ComposerProject is not null) RememberChatChoices();
-            }); toolbar.Children.Add(modeSelector);
+            }); AddComposerOption(modeSelector, .8, 105);
             permissionSelector = Choices("Permissions", ["ask", "project", "full"], permissions, _ => { });
-            toolbar.Children.Add(permissionSelector);
+            AddComposerOption(permissionSelector, 1, 125);
             var permissionBox = permissionSelector;
             permissionBox.SelectionChanged += async (_, _) => {
                 if (permissionBox.SelectedItem is not string value) return;
@@ -515,19 +528,21 @@ public sealed partial class MainPage : Page
                 if (chatProjectButton is { } anchor) ShowChatProjectPicker(anchor, chatId);
             });
             AutomationProperties.SetAutomationId(chatProjectButton, "ChatProjectButton");
-            toolbar.Children.Add(chatProjectButton);
+            AddComposerOption(chatProjectButton, 1.25, 200);
             var transcriptArea = new Grid();
-            transcriptArea.ColumnDefinitions.Add(new ColumnDefinition());
-            transcriptArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript));
             var map = new ScrollViewer { Content = conversationMap, HorizontalScrollMode = ScrollMode.Disabled,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
-            Grid.SetColumn(map, 1);
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 17, 0) };
+            AutomationProperties.SetAutomationId(map, "ConversationMapViewport");
             transcriptArea.Children.Add(map);
-            transcriptArea.SizeChanged += (_, args) => map.Visibility = args.NewSize.Width >= 430 ? Visibility.Visible : Visibility.Collapsed;
+            transcriptArea.SizeChanged += (_, args) => {
+                var visible = args.NewSize.Width >= 430;
+                map.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                transcript.Margin = new Thickness(0, 0, visible ? 42 : 15, 0);
+                map.MaxHeight = Math.Max(0, args.NewSize.Height - 16);
+            };
             Grid.SetRow(transcriptArea, 1); conversation.Children.Add(transcriptArea);
-            var live = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { progressPulse, progress } };
-            Grid.SetRow(live, 2); conversation.Children.Add(live);
             var input = new StackPanel { Spacing = 4 };
             input.Children.Add(CreateAttachmentStrip());
             input.Children.Add(NativeMarkdown.Editor(composer, workspace, TryPasteComposerImage));
@@ -550,31 +565,33 @@ public sealed partial class MainPage : Page
             RefreshComposerAction();
             modelChoice.MaxWidth = 240;
             AutomationProperties.SetAutomationId(modelChoice, "ComposerModelButton");
-            toolbar.Children.Add(modelChoice);
+            AddComposerOption(modelChoice, 1.6, 240);
             sideChatButton = Button("Side chat", OpenSideChat);
+            sideChatButton.Content = ComposerLabel("Side chat");
             AutomationProperties.SetAutomationId(sideChatButton, "OpenSideChatButton");
-            toolbar.Children.Add(sideChatButton);
+            AddComposerOption(sideChatButton, .9, 105);
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var tools = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ShowWorkspacePicker);
             foreach (var control in toolbar.Children.OfType<Control>()) control.VerticalAlignment = VerticalAlignment.Bottom;
-            var actions = new Grid { ColumnSpacing = 12 };
+            var actions = new Grid { ColumnSpacing = 6 };
             actions.ColumnDefinitions.Add(new ColumnDefinition());
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            actions.Children.Add(new ScrollViewer { Content = toolbar, HorizontalScrollMode = ScrollMode.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Center });
-            var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
+            actions.Children.Add(toolbar);
+            var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
             void KeepClearOfPumpkin() =>
                 primaryActions.Margin = new Thickness(0, 0, HalloweenPumpkin.Visibility == Visibility.Visible ? 16 : 0, 0);
             HalloweenPumpkin.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfPumpkin());
             KeepClearOfPumpkin();
+            primaryActions.Children.Add(tools);
             primaryActions.Children.Add(attach);
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
             actions.Children.Add(primaryActions);
             input.Children.Add(actions);
-            Grid.SetRow(input, 3);
+            Grid.SetRow(input, 2);
             conversation.Children.Add(input);
             Grid.SetRow(welcomeChat, 1);
-            Grid.SetRowSpan(welcomeChat, 3);
+            Grid.SetRowSpan(welcomeChat, 2);
             conversation.Children.Add(welcomeChat);
         }
         reasoningFlyout?.Hide();
@@ -596,8 +613,6 @@ public sealed partial class MainPage : Page
         AutomationProperties.SetName(send, label);
         KronoToolTips.Set(send, label);
         send.IsEnabled = canStop || (runId is null && scheduledRun is null);
-        progressPulse.IsActive = runId is not null;
-        progressPulse.Visibility = progressPulse.IsActive ? Visibility.Visible : Visibility.Collapsed;
     }
     async Task DeleteChat(string id)
     {
@@ -626,15 +641,16 @@ public sealed partial class MainPage : Page
         var project = ComposerProject;
         if (ReferenceEquals(Body.Content, chatView)) RememberNavigation(new("chats", chatId, Project: chatId is null ? project : null));
         if (chatId is not null && project is not null) RememberActiveProject(project);
-        if (chatProjectButton is not null)
-            chatProjectButton.Content = (project is null ? null : workspace.Query(
+        if (chatProjectButton is not null) {
+            var label = (project is null ? null : workspace.Query(
                 "SELECT name FROM projects WHERE id=$p0 AND deleted_at IS NULL", project).FirstOrDefault()?["name"]?.ToString()) ?? "Project…";
+            chatProjectButton.Content = ComposerLabel(label);
+            KronoToolTips.Set(chatProjectButton, label);
+        }
         if (sideChatButton is not null)
             sideChatButton.Visibility = chatId is null ? Visibility.Collapsed : Visibility.Visible;
         if (sideChat is not null && sideChat.ParentChatId != chatId) CloseSideChat();
         if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
-        messages.Children.Clear();
-        conversationMap.Children.Clear();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
         var contextKey = (chatId ?? "draft") + ":" + project;
         if (loadedContext != contextKey) {
@@ -659,6 +675,7 @@ public sealed partial class MainPage : Page
             _ = SelectInitialModel();
         }
         if (chatId is null) {
+            ResetRenderedChat();
             if (welcomeChat.Children.Count > 0) return;
             var welcome = welcomeChat;
             welcome.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -669,24 +686,27 @@ public sealed partial class MainPage : Page
             welcome.Children.Add(welcomeTitle);
             return;
         }
-        foreach (var message in workspace.Query("SELECT id,role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", chatId)) AddBubble(message["role"]!.ToString(), message["content"]?.ToString() ?? "", message["id"]!.ToString());
+        RenderChatTranscript(chatId);
     }
-    void AddBubble(string role, string text, string messageId)
+    static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+
+    void AddBubble(string role, string text, string messageId, long createdAt)
     {
         var box = new StackPanel { Spacing = 8 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         header.Children.Add(new TextBlock { Text = role == "user" ? "You" : "Krono", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .6, VerticalAlignment = VerticalAlignment.Center });
-        if (role == "user") {
-            var branch = Button("Branch", () => OpenSideChatFrom(messageId)); branch.Padding = new Thickness(8, 3, 8, 3); branch.FontSize = 11; branch.Tag = "caption";
-            AutomationProperties.SetName(branch, "Side chat from this message"); header.Children.Add(branch);
-        }
         box.Children.Add(header);
-        if (role != "user") AddCompletedWork(box, messageId);
-        box.Children.Add(Markdown(text));
-        if (role != "user") AddResponseActions(box, text, messageId);
+        var summary = role == "user" ? null : ReadRunSummary(messageId);
+        if (summary is not null) AddCompletedWork(box, messageId, summary);
+        var body = Markdown(text);
+        if (role != "user") AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
+        box.Children.Add(body);
+        if (summary is not null) AddChangeSummary(box, summary);
+        if (role != "user") AddResponseActions(box, text, createdAt);
+        else box.Children.Add(MessageTimestamp(createdAt));
         FrameworkElement bubble = role == "user" ? new Border { Child = box, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(16), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(24, 143, 215, 199)), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 143, 215, 199)), BorderThickness = new Thickness(1) } : box;
         messages.Children.Add(bubble);
-        AddMapMark(bubble, text, role == "user");
+        if (role == "user") AddMapMark(bubble, text);
     }
     RichTextBlock Markdown(string text) => NativeMarkdown.Render(text,
         KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize,
@@ -695,6 +715,7 @@ public sealed partial class MainPage : Page
     {
         if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0)) return;
         var generation = sessionGeneration;
+        var assistantSaved = false;
         try {
             var apiKey = ConnectionKey();
             var files = attachments.ToArray();
@@ -713,13 +734,17 @@ public sealed partial class MainPage : Page
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0", chatId).First()["project_id"]?.ToString();
             workspace.SetSetting(ComposerDefaultsKey(project), JsonSerializer.Serialize(CurrentChatOptions()));
             var messageId = workspace.AddMessage(chatId, "user", text);
-            composer.Text = ""; ClearAttachments();
+            NativeMarkdown.Clear(composer); ClearAttachments();
             if (workspace.Query("SELECT id FROM messages WHERE chat_id=$p0", chatId).Count == 1) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", title[..Math.Min(42, title.Length)], chatId);
-            LoadChat(); ReloadChats(); streaming = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = (FontFamily)Application.Current.Resources["KronoTextFont"], FontSize = (double)Application.Current.Resources["KronoTextSize"], LineHeight = 24 }; messages.Children.Add(streaming);
-            responseBuffer.Clear(); streamDirty = false; streamTimer.Start(); BeginRunSummary();
+            LoadChat();
+            responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
+            AddLiveWork();
+            streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
+            messages.Children.Add(streaming);
+            streamTimer.Start();
             var dirs = project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project).Select(p => p["path"]!.ToString()).ToArray();
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(p => p["content"]!.ToString()).ToArray();
-            runId = Guid.NewGuid().ToString(); RefreshComposerAction(); chatList.IsEnabled = false; progress.Text = "Preparing response…";
+            runId = Guid.NewGuid().ToString(); RefreshComposerAction(); chatList.IsEnabled = false;
             activityChatId = chatId; RunActivity.Title = "Agent running"; RunActivity.Message = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString(); RunActivity.IsClosable = false; UpdateActivityVisibility();
             ReloadChats();
             var history = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY id=$p1,created_at,rowid", chatId, messageId).Select(p => new { role = p["role"]!.ToString(), content = p["content"]!.ToString() }).ToArray();
@@ -732,17 +757,31 @@ public sealed partial class MainPage : Page
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
             await worker!.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
-            SaveRunSummary(workspace.AddMessage(chatId, "assistant", responseBuffer.ToString())); progress.Text = "";
+            var answerId = workspace.AddMessage(chatId, "assistant", responseBuffer.ToString());
+            assistantSaved = true;
+            SaveRunSummary(answerId);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView)) activityChatId = null; UpdateActivityVisibility();
-        } catch (Exception error) { if (generation == sessionGeneration) { Error(error); progress.Text = "Stopped"; RunActivity.Title = "Agent stopped"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView)) activityChatId = null; UpdateActivityVisibility(); } }
-        finally { if (generation == sessionGeneration) { streamTimer.Stop(); streaming = null; runId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.IsOpen = false; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
+        } catch (Exception error) {
+            if (generation == sessionGeneration) {
+                Error(error);
+                if (!assistantSaved && runId is not null && chatId is not null && (responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
+                    var partialAnswer = responseBuffer.Length > 0 ? responseBuffer + "\n\n_Run stopped._" : "_Run stopped._";
+                    SaveRunSummary(workspace.AddMessage(chatId, "assistant", partialAnswer));
+                }
+                RunActivity.Title = "Agent stopped";
+                RunActivity.IsClosable = true;
+                if (ReferenceEquals(Body.Content, chatView)) activityChatId = null;
+                UpdateActivityVisibility();
+            }
+        }
+        finally { if (generation == sessionGeneration) { streamTimer.Stop(); if (filesDirty) RefreshRunFiles(); EndLiveWork(); streaming = null; runId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.IsOpen = false; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
     }
     void WorkerEvent(string id, string type, JsonNode? data) {
         ReceiveAgentWorkspace(id, type, data);
         if (id != runId) return;
         if (type == "approval" && data is not null) DisplayApproval(data);
         if (type == "chunk" && data?["type"]?.ToString() == "text") { responseBuffer.Append(data["content"]?.ToString()); streamDirty = true; }
-        if (type == "chunk" && data?["type"]?.ToString() == "tool_call") { progress.Text = "Using " + data["toolCall"]?["name"]; RunActivity.Title = progress.Text; }
+        if (type == "chunk" && data?["type"]?.ToString() == "tool_call") RunActivity.Title = "Using " + data["toolCall"]?["name"];
     }
     void DisplayApproval(JsonNode data) { approvalId = data["id"]!.ToString(); approvalDetails = data["details"]?.DeepClone(); var target = data["target"]?.ToString() ?? ""; Approval.Message = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target); Approval.IsOpen = true; RunActivity.Title = "Approval needed"; }
     void UpdateActivityVisibility() => RunActivity.IsOpen = activityChatId is not null && (!ReferenceEquals(Body.Content, chatView) || activityChatId != chatId);

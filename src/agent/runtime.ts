@@ -31,6 +31,8 @@ interface AgentConfig {
   requestApproval?: ExecutionContext['requestApproval']
   emitProgress?: ExecutionContext['emitProgress']
   emitFileChange?: ExecutionContext['emitFileChange']
+  emitFileTrackingPartial?: ExecutionContext['emitFileTrackingPartial']
+  emitToolActivity?: (activity: { id: string; name: string; target?: string; succeeded?: boolean }) => void
 }
 
 export class AgentRuntime {
@@ -141,7 +143,9 @@ export class AgentRuntime {
           redactValues,
           requestApproval: config.requestApproval ?? (async () => ({ approved: false })),
           emitProgress: progress => config.emitProgress?.({ ...progress, message: redact(progress.message)! }),
-          emitFileChange: change => config.emitFileChange?.({ path: redact(change.path)!, before: redact(change.before)!, after: redact(change.after)! }),
+          emitFileChange: config.emitFileChange ? change => config.emitFileChange?.({ ...change,
+            path: redact(change.path)!, before: redact(change.before)!, after: redact(change.after)! }) : undefined,
+          emitFileTrackingPartial: config.emitFileTrackingPartial,
         }
         const permission = tool.capabilities.requiresPermission
         if (permission !== 'none' && permission !== 'read' && config.permissions === 'ask') {
@@ -152,7 +156,14 @@ export class AgentRuntime {
           context.requestApproval = async () => ({ approved: true })
         }
         yield { type: 'tool_call', toolCall: call }
+        const target = call.name === 'run_command' ? call.arguments.command : call.arguments.path
+        const displayTarget = typeof target === 'string'
+          ? (/(?:password|secret|api[_-]?key|token|authorization)\s*[:=]/i.test(target)
+              ? '[redacted]' : redact(target)?.slice(0, 4000))
+          : undefined
+        config.emitToolActivity?.({ id: call.id, name: call.name, target: displayTarget })
         const { imagePng, ...raw } = await tool.execute(parsed, context)
+        config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: raw.success })
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
         const step = call.name + JSON.stringify(call.arguments, Object.keys(call.arguments).sort())
         if (!result.success) {

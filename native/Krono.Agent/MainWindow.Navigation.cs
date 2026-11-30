@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Input;
 using Windows.System;
@@ -107,8 +106,6 @@ public sealed partial class MainWindow
     {
         var window = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
-        var back = FrameworkElementAutomationPeer.CreatePeerForElement(AppBack);
-        var forward = FrameworkElementAutomationPeer.CreatePeerForElement(AppForward);
         FrameworkElement? hovered = null, shownFor = null;
         long enteredAt = 0;
 
@@ -120,9 +117,8 @@ public sealed partial class MainWindow
 
             // Use screen coordinates because Windows can deliver caption-area pointer
             // movement through the non-client path even beside interactive controls.
-            var point = new Windows.Foundation.Point(cursor.X, cursor.Y);
-            var target = back?.GetBoundingRectangle().Contains(point) == true ? AppBack :
-                forward?.GetBoundingRectangle().Contains(point) == true ? AppForward : null;
+            var target = KronoToolTips.ContainsScreenPoint(AppBack, cursor.X, cursor.Y) ? AppBack :
+                KronoToolTips.ContainsScreenPoint(AppForward, cursor.X, cursor.Y) ? AppForward : null;
             var now = Environment.TickCount64;
             if (target is null) { HideHint(); return; }
             KronoInputMotion.SetFlatButtonHover(AppBack, target == AppBack);

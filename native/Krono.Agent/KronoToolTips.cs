@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 
 namespace Krono_Agent;
 
@@ -78,9 +77,8 @@ public static class KronoToolTips
             HintRegistration? next = null;
             if (host.Visibility == Visibility.Visible && MainWindow.Instance is { } window &&
                 GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(window) && GetCursorPos(out var cursor)) {
-                var point = new Windows.Foundation.Point(cursor.X, cursor.Y);
                 foreach (var hint in registrations) {
-                    if (!hint.Contains(point)) continue;
+                    if (!hint.Contains(cursor)) continue;
                     next = hint;
                     break;
                 }
@@ -106,12 +104,27 @@ public static class KronoToolTips
     [DllImport("user32.dll")]
     static extern nint GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    static extern bool ScreenToClient(nint hwnd, ref ScreenPoint point);
+
+    internal static bool ContainsScreenPoint(FrameworkElement owner, int x, int y)
+    {
+        if (!owner.IsLoaded || owner.Visibility != Visibility.Visible ||
+            owner.XamlRoot is not { Content: UIElement rootElement } root || MainWindow.Instance is not { } window) return false;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        var cursor = new ScreenPoint { X = x, Y = y };
+        if (GetForegroundWindow() != hwnd || !ScreenToClient(hwnd, ref cursor)) return false;
+        var scale = root.RasterizationScale;
+        var bounds = owner.TransformToVisual(rootElement).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, owner.ActualWidth, owner.ActualHeight));
+        return bounds.Contains(new Windows.Foundation.Point(cursor.X / scale, cursor.Y / scale));
+    }
+
     sealed class HintRegistration
     {
         readonly FrameworkElement owner;
         readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(400) };
         readonly DispatcherTimer hoverMonitor = new() { Interval = TimeSpan.FromMilliseconds(60) };
-        AutomationPeer? peer;
         Popup? popup;
         TextBlock? text;
         XamlRoot? openRoot;
@@ -129,8 +142,7 @@ public static class KronoToolTips
                 Open();
             };
             hoverMonitor.Tick += (_, _) => {
-                if (peer?.GetBoundingRectangle() is { IsEmpty: false } bounds && GetCursorPos(out var cursor) &&
-                    !bounds.Contains(new Windows.Foundation.Point(cursor.X, cursor.Y))) Reset();
+                if (!PointerInsideOwner()) Reset();
             };
             var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
                 if (!TrackScreenPointer && args.Pointer.PointerDeviceType == PointerDeviceType.Mouse) BeginHover();
@@ -138,7 +150,10 @@ public static class KronoToolTips
             owner.AddHandler(UIElement.PointerEnteredEvent, hover, true);
             owner.AddHandler(UIElement.PointerMovedEvent, hover, true);
             owner.AddHandler(UIElement.PointerExitedEvent,
-                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => { if (!TrackScreenPointer) Reset(); }), true);
+                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => {
+                    // Showing a popup can synthesize an exit without moving the cursor.
+                    if (!TrackScreenPointer && !PointerInsideOwner()) Reset();
+                }), true);
             owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
@@ -148,12 +163,10 @@ public static class KronoToolTips
             owner.LostFocus += (_, _) => { if (!hovering) Reset(); };
         }
 
-        internal bool Contains(Windows.Foundation.Point point)
-        {
-            if (!owner.IsLoaded || owner.Visibility != Visibility.Visible) return false;
-            peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-            return peer?.GetBoundingRectangle().Contains(point) == true;
-        }
+        bool PointerInsideOwner()
+            => GetCursorPos(out var cursor) && Contains(cursor);
+
+        internal bool Contains(ScreenPoint cursor) => ContainsScreenPoint(owner, cursor.X, cursor.Y);
 
         internal void BeginHover()
         {
@@ -202,7 +215,6 @@ public static class KronoToolTips
             openRoot = root;
             if (hovering) {
                 Opened(owner);
-                peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
                 if (!TrackScreenPointer) hoverMonitor.Start();
             }
         }

@@ -155,6 +155,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         const runMessages = messages.map(message => message === latest && direct.length > 0
           ? { ...message, attachments: direct } : message)
         for await (const chunk of runtime.execute(runMessages, { ...config, scratchDir, toolsEnabled, providerId: provider, signal: controller.signal,
+          emitToolActivity: activity => { flushText(); send({ id, event: 'tool-activity', data: activity }) },
+          emitFileTrackingPartial: () => send({ id, event: 'file-tracking-partial' }),
           emitFileChange: change => { flushText(); send({ id, event: 'file-change', data: change }) },
           emitProgress: progress => {
             if (!progress.terminalPhase) return
