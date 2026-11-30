@@ -199,40 +199,40 @@ public sealed partial class MainPage
         for (var index = 0; index < attachments.Count; index++) {
             var file = attachments[index];
             var remove = AttachmentRemoveButton("Remove " + file.Name, () => { attachments.Remove(file); RenderAttachments(); });
+            FrameworkElement leading;
             if (file.Preview is not null) {
-                var preview = new Image { Source = file.Preview, Width = 112, Height = 72, Stretch = Stretch.Uniform };
+                var preview = new Image { Source = file.Preview, Width = 88, Height = 56, Stretch = Stretch.Uniform };
                 AutomationProperties.SetAutomationId(preview, index == 0 || attachments.Take(index).All(item => item.Preview is null)
                     ? "AttachmentImagePreview" : "AttachmentImagePreview" + index);
                 AutomationProperties.SetName(preview, file.Name);
                 KronoToolTips.Set(preview, file.Name);
-                var details = AttachmentLabels(file.Name, 112, wrap: false);
-                attachmentTray.Children.Add(AttachmentCard(new StackPanel {
-                    Spacing = 4, Children = { preview, details }
-                }, remove));
-                continue;
-            }
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
-            content.Children.Add(new SymbolIcon(Symbol.Document) { VerticalAlignment = VerticalAlignment.Center });
-            content.Children.Add(AttachmentLabels(file.Name, 230, wrap: true));
-            attachmentTray.Children.Add(AttachmentCard(content, remove));
+                leading = preview;
+            } else leading = new SymbolIcon(Symbol.Document);
+            attachmentTray.Children.Add(AttachmentCard(leading, AttachmentLabels(file.Name), remove));
         }
     }
 
-    static StackPanel AttachmentLabels(string name, double width, bool wrap)
+    static StackPanel AttachmentLabels(string name)
     {
-        var labels = new StackPanel { Spacing = 2, MaxWidth = width, VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock { Text = name, TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
-            MaxLines = wrap ? 2 : 1, TextTrimming = TextTrimming.CharacterEllipsis };
+        var labels = new StackPanel { Spacing = 2, MaxWidth = 230, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
         KronoToolTips.Set(title, name);
         labels.Children.Add(title);
         labels.Children.Add(new TextBlock { Text = FileAttachmentType(name), FontSize = 12, Opacity = .72 });
         return labels;
     }
 
-    Border AttachmentCard(FrameworkElement content, Button remove)
+    Border AttachmentCard(FrameworkElement leading, StackPanel labels, Button remove)
     {
-        var row = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
-        row.Children.Add(content);
+        var row = new Grid { ColumnSpacing = 8, MinHeight = 56 };
+        for (var column = 0; column < 3; column++)
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leading.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(labels, 1);
+        Grid.SetColumn(remove, 2);
+        row.Children.Add(leading);
+        row.Children.Add(labels);
         row.Children.Add(remove);
         var card = new Border {
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
@@ -250,7 +250,8 @@ public sealed partial class MainPage
 
     static Button AttachmentRemoveButton(string label, Action remove)
     {
-        var button = new Button { Width = 24, Height = 24, Content = new SymbolIcon(Symbol.Cancel) };
+        var button = new Button { Width = 24, Height = 24, Content = new SymbolIcon(Symbol.Cancel),
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(button, label);
         KronoToolTips.Set(button, label);
         KronoInputMotion.StyleButton(button);

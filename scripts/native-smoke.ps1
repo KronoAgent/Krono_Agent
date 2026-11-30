@@ -1845,38 +1845,59 @@ public static class PluginFixture {
         SelectConfiguredModel 'gpt-native-fixture-model'
         $heading = Find 'What would you like to work on?' -ByName
         $before = $heading.Current.BoundingRectangle.Top
-        $attachment = Join-Path $ReportDirectory 'fixture-attachment.txt'
+        $attachment = Join-Path $ReportDirectory 'data.txt'
         [IO.File]::WriteAllText($attachment, ('Attachment regression fixture' * 4000))
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' $attachment
         Invoke 'Attach path' -ByName
-        Find 'Remove fixture-attachment.txt' -ByName | Out-Null
+        Find 'Remove data.txt' -ByName | Out-Null
         Find 'Plain text' -ByName | Out-Null
         if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
             throw 'Attaching a file moved the welcome title'
         }
-        $imagePath = Join-Path $ReportDirectory 'attachment-preview.png'
+        $imagePath = Join-Path $ReportDirectory 'a.png'
         $image = [Drawing.Bitmap]::new(30,20)
         $image.SetPixel(8,8,[Drawing.Color]::Red)
         try { $image.Save($imagePath,[Drawing.Imaging.ImageFormat]::Png) } finally { $image.Dispose() }
-        $secondImage = Join-Path $ReportDirectory 'attachment-preview-2.png'
+        $secondImage = Join-Path $ReportDirectory 'b.png'
         Copy-Item -LiteralPath $imagePath -Destination $secondImage
-        $pdf = Join-Path $ReportDirectory 'fixture-document.pdf'
+        $pdf = Join-Path $ReportDirectory 'doc.pdf'
         [IO.File]::WriteAllText($pdf, '%PDF-1.7')
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' (@($imagePath, $secondImage, $pdf) -join [Environment]::NewLine)
         Invoke 'Attach path' -ByName
-        Find 'AttachmentImagePreview' | Out-Null
-        Find 'AttachmentImagePreview2' | Out-Null
-        Find 'PDF document' -ByName | Out-Null
+        $previews = @((Find 'AttachmentImagePreview'), (Find 'AttachmentImagePreview2'))
+        $imageRemovers = @((Find 'Remove a.png' -ByName), (Find 'Remove b.png' -ByName))
+        $centerY = {
+            param($element)
+            $bounds = $element.Current.BoundingRectangle
+            $bounds.Top + $bounds.Height / 2
+        }
+        $rowCenter = & $centerY $previews[0]
+        for ($index = 0; $index -lt $previews.Count; $index++) {
+            $previewCenter = & $centerY $previews[$index]
+            $removeCenter = & $centerY $imageRemovers[$index]
+            if ([Math]::Abs($previewCenter - $removeCenter) -gt 1 -or [Math]::Abs($rowCenter - $removeCenter) -gt 1) {
+                throw 'An image remove button is off the preview centerline'
+            }
+        }
+        foreach ($file in @(@('data.txt', 'Plain text'), @('doc.pdf', 'PDF document'))) {
+            $nameBounds = (Find $file[0] -ByName).Current.BoundingRectangle
+            $typeBounds = (Find $file[1] -ByName).Current.BoundingRectangle
+            $removeCenter = & $centerY (Find "Remove $($file[0])" -ByName)
+            if ([Math]::Abs(($nameBounds.Top + $typeBounds.Bottom) / 2 - $removeCenter) -gt 1 -or
+                [Math]::Abs($rowCenter - $removeCenter) -gt 1) {
+                throw "Remove button center mismatch for $($file[0])"
+            }
+        }
         if ([Math]::Abs((Find 'What would you like to work on?' -ByName).Current.BoundingRectangle.Top - $before) -gt 1) {
             throw 'Attaching an image moved the welcome title'
         }
         Capture 'native-attachment-preview.png'
-        Invoke 'Remove attachment-preview.png' -ByName
-        Invoke 'Remove attachment-preview-2.png' -ByName
-        Invoke 'Remove fixture-document.pdf' -ByName
-        Invoke 'Remove fixture-attachment.txt' -ByName
+        Invoke 'Remove a.png' -ByName
+        Invoke 'Remove b.png' -ByName
+        Invoke 'Remove doc.pdf' -ByName
+        Invoke 'Remove data.txt' -ByName
         SelectNav 'Settings'
         SelectSettingsCategory 'Conversations'
         SelectChoice 'Newprojectmode' 'plan'
