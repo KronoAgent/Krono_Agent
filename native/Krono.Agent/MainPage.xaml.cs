@@ -32,6 +32,7 @@ public sealed partial class MainPage : Page
     readonly KronoTextBox composer = new() { PlaceholderText = "Message Krono…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxHeight = 180, PressMotionEnabled = false };
     readonly ScrollViewer transcript;
     readonly TextBlock offlineStatus = new() { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Opacity = .7 };
+    Button? toolsLauncher;
     readonly Button modelChoice = new() { Content = "Choose model" };
     Button? sideChatButton;
     readonly Button send = new() { Content = "Send" };
@@ -389,6 +390,7 @@ public sealed partial class MainPage : Page
             chatArchiveOpen = false;
             if (chatSearchInput is not null) chatSearchInput.Text = "";
             ResetRenderedChat(); composer.Text = ""; offlineStatus.Visibility = Visibility.Collapsed;
+            UpdateToolsLauncher(false);
             streamTimer.Stop(); EndLiveWork(); responseBuffer.Clear(); streaming = null; model = ""; RefreshChatModelLabel();
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear(); fileChanges = null; fileText = null;
@@ -478,7 +480,17 @@ public sealed partial class MainPage : Page
             chatHistory = history;
             var conversation = new Grid { RowSpacing = 12 }; chatView.Children.Add(conversation);
             foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
-            conversation.Children.Add(offlineStatus);
+            var chatHeader = new Grid { ColumnSpacing = 8 };
+            chatHeader.ColumnDefinitions.Add(new ColumnDefinition());
+            chatHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            chatHeader.Children.Add(offlineStatus);
+            toolsLauncher = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ShowWorkspacePicker);
+            AutomationProperties.SetAutomationId(toolsLauncher, "ToolsWorkspaceLauncher");
+            toolsLauncher.Visibility = Visibility.Collapsed;
+            toolsLauncher.HorizontalAlignment = HorizontalAlignment.Right;
+            Grid.SetColumn(toolsLauncher, 1);
+            chatHeader.Children.Add(toolsLauncher);
+            conversation.Children.Add(chatHeader);
             var toolbar = new Grid { ColumnSpacing = 5 };
             void AddComposerOption(Control control, double weight, double maxWidth) {
                 Grid.SetColumn(control, toolbar.ColumnDefinitions.Count);
@@ -571,7 +583,6 @@ public sealed partial class MainPage : Page
             AutomationProperties.SetAutomationId(sideChatButton, "OpenSideChatButton");
             AddComposerOption(sideChatButton, .9, 105);
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var tools = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ShowWorkspacePicker);
             foreach (var control in toolbar.Children.OfType<Control>()) control.VerticalAlignment = VerticalAlignment.Bottom;
             var actions = new Grid { ColumnSpacing = 6 };
             actions.ColumnDefinitions.Add(new ColumnDefinition());
@@ -582,7 +593,6 @@ public sealed partial class MainPage : Page
                 primaryActions.Margin = new Thickness(0, 0, HalloweenPumpkin.Visibility == Visibility.Visible ? 16 : 0, 0);
             HalloweenPumpkin.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfPumpkin());
             KeepClearOfPumpkin();
-            primaryActions.Children.Add(tools);
             primaryActions.Children.Add(attach);
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
@@ -636,7 +646,16 @@ public sealed partial class MainPage : Page
         return button;
     }
 
-    void LoadChat()
+    void UpdateToolsLauncher(bool show, bool animate = false)
+    {
+        if (toolsLauncher is not { } launcher) return;
+        var changed = launcher.Visibility != Visibility.Visible;
+        launcher.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show && changed && animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+            KronoDesign.SlideItemIn(launcher);
+    }
+
+    void LoadChat(bool animateTools = false)
     {
         var project = ComposerProject;
         if (ReferenceEquals(Body.Content, chatView)) RememberNavigation(new("chats", chatId, Project: chatId is null ? project : null));
@@ -675,6 +694,7 @@ public sealed partial class MainPage : Page
             _ = SelectInitialModel();
         }
         if (chatId is null) {
+            UpdateToolsLauncher(false);
             ResetRenderedChat();
             if (welcomeChat.Children.Count > 0) return;
             var welcome = welcomeChat;
@@ -687,6 +707,7 @@ public sealed partial class MainPage : Page
             return;
         }
         RenderChatTranscript(chatId);
+        UpdateToolsLauncher(renderedEntries.Count > 0, animateTools);
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 
@@ -735,8 +756,9 @@ public sealed partial class MainPage : Page
             workspace.SetSetting(ComposerDefaultsKey(project), JsonSerializer.Serialize(CurrentChatOptions()));
             var messageId = workspace.AddMessage(chatId, "user", text);
             NativeMarkdown.Clear(composer); ClearAttachments();
-            if (workspace.Query("SELECT id FROM messages WHERE chat_id=$p0", chatId).Count == 1) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", title[..Math.Min(42, title.Length)], chatId);
-            LoadChat();
+            var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
+            if (firstMessage) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", title[..Math.Min(42, title.Length)], chatId);
+            LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
             streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));

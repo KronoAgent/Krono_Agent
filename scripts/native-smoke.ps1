@@ -934,6 +934,7 @@ public static class PluginFixture {
             SelectConfiguredModel 'gpt-native-fixture-model'
             SelectNav 'Chats'
             SelectChoice 'Mode' 'agent'
+            if (FindOptional 'ToolsWorkspaceLauncher') { throw 'Tools launcher appeared before the first message' }
             SetValue 'Composer' 'NATIVE_ACTIVITY_PROOF'
             SelectNav 'Settings'
             SelectSettingsCategory 'Appearance'
@@ -988,6 +989,12 @@ public static class PluginFixture {
             }
             Start-Sleep -Milliseconds 250
             $composerBounds = WaitForBounds 'Composer'
+            $launcherBounds = WaitForBounds 'ToolsWorkspaceLauncher'
+            $windowBounds = $script:window.Current.BoundingRectangle
+            if ([Math]::Abs($launcherBounds.Right - $composerBounds.Right) -gt 3 -or
+                $launcherBounds.Top -gt $windowBounds.Top + $windowBounds.Height / 3) {
+                throw 'Tools launcher is not in the upper-right corner of the chat'
+            }
             foreach ($id in @('Mode', 'Permissions', 'ChatProjectButton', 'ComposerModelButton', 'OpenSideChatButton')) {
                 $controlBounds = WaitForBounds $id
                 if ($controlBounds.Left -lt $composerBounds.Left - 2 -or $controlBounds.Right -gt $composerBounds.Right + 2) {
@@ -997,6 +1004,9 @@ public static class PluginFixture {
             Invoke 'Tools workspace' -ByName
             Invoke 'Files' -ByName
             Find 'activity-proof.txt' -ByName | Out-Null
+            Invoke '+ New chat' -ByName
+            Find 'What would you like to work on?' -ByName | Out-Null
+            if (FindOptional 'ToolsWorkspaceLauncher') { throw 'Tools launcher stayed visible in a new draft' }
             Write-Output 'NATIVE_SMOKE_PASS: clear/send, live Markdown, timed inline work, nested tools, changed files, user map and manual workspace'
             return
         }
