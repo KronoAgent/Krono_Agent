@@ -60,17 +60,27 @@ public static class KronoToolTips
             var registration = Hints.GetValue(item, static element => new HintRegistration(element));
             registration.PlaceBeside = true;
             if (item.Content is string label) registration.Set(label);
-            return (Item: item, Hint: registration);
+            return registration;
         }).ToArray();
+        TrackScreenHover(nav, registrations);
+    }
+
+    internal static void TrackToolbar(Panel toolbar) =>
+        TrackScreenHover(toolbar, toolbar.Children.OfType<Button>()
+            .Select(button => Hints.GetValue(button, static element => new HintRegistration(element))).ToArray());
+
+    static void TrackScreenHover(FrameworkElement host, HintRegistration[] registrations)
+    {
+        foreach (var hint in registrations) hint.TrackScreenPointer = true;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         HintRegistration? current = null;
         timer.Tick += (_, _) => {
             HintRegistration? next = null;
-            if (nav.Visibility == Visibility.Visible && MainWindow.Instance is { } window &&
+            if (host.Visibility == Visibility.Visible && MainWindow.Instance is { } window &&
                 GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(window) && GetCursorPos(out var cursor)) {
                 var point = new Windows.Foundation.Point(cursor.X, cursor.Y);
-                foreach (var (item, hint) in registrations) {
-                    if (item.Visibility != Visibility.Visible || !hint.Contains(point)) continue;
+                foreach (var hint in registrations) {
+                    if (!hint.Contains(point)) continue;
                     next = hint;
                     break;
                 }
@@ -80,9 +90,9 @@ public static class KronoToolTips
             current = next;
             current?.BeginHover();
         };
-        nav.Loaded += (_, _) => timer.Start();
-        nav.Unloaded += (_, _) => { timer.Stop(); current?.EndHover(); current = null; };
-        if (nav.IsLoaded) timer.Start();
+        host.Loaded += (_, _) => timer.Start();
+        host.Unloaded += (_, _) => { timer.Stop(); current?.EndHover(); current = null; };
+        if (host.IsLoaded) timer.Start();
     }
 
     // Own the mouse delay and the popup together so native tooltip timers cannot
@@ -109,6 +119,7 @@ public static class KronoToolTips
 
         internal string? Label { get; private set; }
         internal bool PlaceBeside { get; set; }
+        internal bool TrackScreenPointer { get; set; }
 
         internal HintRegistration(FrameworkElement owner)
         {
@@ -122,12 +133,12 @@ public static class KronoToolTips
                     !bounds.Contains(new Windows.Foundation.Point(cursor.X, cursor.Y))) Reset();
             };
             var hover = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
-                if (!PlaceBeside && args.Pointer.PointerDeviceType == PointerDeviceType.Mouse) BeginHover();
+                if (!TrackScreenPointer && args.Pointer.PointerDeviceType == PointerDeviceType.Mouse) BeginHover();
             });
             owner.AddHandler(UIElement.PointerEnteredEvent, hover, true);
             owner.AddHandler(UIElement.PointerMovedEvent, hover, true);
             owner.AddHandler(UIElement.PointerExitedEvent,
-                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => { if (!PlaceBeside) Reset(); }), true);
+                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => { if (!TrackScreenPointer) Reset(); }), true);
             owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
@@ -139,7 +150,7 @@ public static class KronoToolTips
 
         internal bool Contains(Windows.Foundation.Point point)
         {
-            if (!owner.IsLoaded) return false;
+            if (!owner.IsLoaded || owner.Visibility != Visibility.Visible) return false;
             peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
             return peer?.GetBoundingRectangle().Contains(point) == true;
         }
@@ -192,7 +203,7 @@ public static class KronoToolTips
             if (hovering) {
                 Opened(owner);
                 peer ??= FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-                if (!PlaceBeside) hoverMonitor.Start();
+                if (!TrackScreenPointer) hoverMonitor.Start();
             }
         }
 

@@ -67,6 +67,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(more, "BrowserMoreOptions");
         more.Click += (_, _) => menu.ShowAt(more);
         bar.Children.Add(more);
+        KronoToolTips.TrackToolbar(bar);
         AddMenuAction("Private tab", Symbol.Permissions, () => _ = Open(DefaultHome, isPrivate: true, isHome: true));
         var showAgentTabs = KronoDesign.Toggle("Show agent tabs in the main browser", ShowAgentTabsInMain);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(showAgentTabs, "BrowserShowAgentTabs");

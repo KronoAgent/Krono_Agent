@@ -50,4 +50,13 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.desktop_suite != 'none'
         env:
           KRONO_SMOKE_SCOPE: ${{ inputs.desktop_suite }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: npm run test:native
+      - name: Collect failed tooltip screenshot
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.desktop_suite != 'none'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tooltip-diagnostics
+          path: ${{ runner.temp }}/krono-native-*/tooltip-failure.png
+          if-no-files-found: ignore
