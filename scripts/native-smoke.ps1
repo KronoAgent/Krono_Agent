@@ -1864,19 +1864,23 @@ public static class PluginFixture {
         $hebrew = -join (0x05E9, 0x05DC, 0x05D5, 0x05DD | ForEach-Object { [char]$_ })
         $rtlLine = "$hebrew Node.js"
         $ltrLine = "Open package.json $hebrew"
-        foreach ($fixture in @(@($rtlLine, 'Node.js', $hebrew), @($ltrLine, 'Open', 'package.json'))) {
-            SetValue 'Composer' $fixture[0]
+        $bidiCases = @(
+            @{ Text = $rtlLine; Left = 'Node.js'; Right = $hebrew }
+            @{ Text = $ltrLine; Left = 'Open'; Right = 'package.json' }
+        )
+        foreach ($bidiCase in $bidiCases) {
+            SetValue 'Composer' $bidiCase.Text
             $deadline = (Get-Date).AddSeconds(3)
             do {
                 $range = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
-                $leftMatch = $range.FindText($fixture[1], $false, $false)
-                $rightMatch = $range.FindText($fixture[2], $false, $false)
+                $leftMatch = $range.FindText($bidiCase.Left, $false, $false)
+                $rightMatch = $range.FindText($bidiCase.Right, $false, $false)
                 $left = @(if ($leftMatch) { $leftMatch.GetBoundingRectangles() })
                 $right = @(if ($rightMatch) { $rightMatch.GetBoundingRectangles() })
                 $ordered = $left.Count -gt 0 -and $right.Count -gt 0 -and $left[0].Left -lt $right[0].Left
                 if (!$ordered) { Start-Sleep -Milliseconds 50 }
             } until ($ordered -or (Get-Date) -ge $deadline)
-            if (!$ordered) { throw "Mixed paragraph order mismatch for '$($fixture[0])' (left: $left, right: $right)" }
+            if (!$ordered) { throw "Mixed paragraph order mismatch for '$($bidiCase.Text)' (left: $left, right: $right)" }
         }
         SetValue 'Composer' "$rtlLine`r`n$ltrLine"
         $mixedRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
