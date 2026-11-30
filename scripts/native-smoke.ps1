@@ -1941,8 +1941,8 @@ public static class PluginFixture {
         $bar = Find 'AttachmentScrollBar'
         $barBounds = WaitForBounds 'AttachmentScrollBar'
         $viewportBounds = $viewport.Current.BoundingRectangle
-        if ($barBounds.Height -gt 14 -or $barBounds.Top -lt $viewportBounds.Bottom - 1) {
-            throw "Attachment scrollbar covers the cards or exceeds its slim gutter ($barBounds vs $viewportBounds)"
+        if ($barBounds.Height -gt 14 -or [Math]::Abs($barBounds.Bottom - $viewportBounds.Bottom) -gt 1) {
+            throw "Attachment scrollbar exceeds the viewport height ($barBounds vs $viewportBounds)"
         }
         $scrollPattern = $viewport.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         $range = $bar.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)

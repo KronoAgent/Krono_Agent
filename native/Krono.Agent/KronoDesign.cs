@@ -310,7 +310,7 @@ public static class KronoDesign
             }
             Refresh();
             if (firstLoad && new UISettings().AnimationsEnabled)
-                AnimateTabOffset(tab, -12, 0, TimeSpan.FromMilliseconds(150));
+                SlideItemIn(tab);
             firstLoad = false;
         };
         tab.PointerEntered += (_, _) => { hovered = true; Refresh(); };
@@ -323,7 +323,12 @@ public static class KronoDesign
         tab.RegisterPropertyChangedCallback(TabViewItem.IsSelectedProperty, (_, _) => Refresh());
     }
 
-    internal static async Task FadeTabClose(TabViewItem tab)
+    internal static void SlideItemIn(FrameworkElement item) =>
+        AnimateItemOffset(item, -12, 0, TimeSpan.FromMilliseconds(150));
+
+    internal static Task FadeTabClose(TabViewItem tab) => FadeItemOut(tab);
+
+    internal static async Task FadeItemOut(FrameworkElement tab)
     {
         if (!tab.IsLoaded || !new UISettings().AnimationsEnabled) return;
         var visual = ElementCompositionPreview.GetElementVisual(tab);
@@ -332,11 +337,11 @@ public static class KronoDesign
         fade.InsertKeyFrame(1, 0);
         fade.Duration = TimeSpan.FromMilliseconds(115);
         visual.StartAnimation("Opacity", fade);
-        AnimateTabOffset(tab, null, -8, fade.Duration);
+        AnimateItemOffset(tab, null, -8, fade.Duration);
         await Task.Delay(fade.Duration);
     }
 
-    static void AnimateTabOffset(TabViewItem tab, float? from, float to, TimeSpan duration)
+    static void AnimateItemOffset(FrameworkElement tab, float? from, float to, TimeSpan duration)
     {
         ElementCompositionPreview.SetIsTranslationEnabled(tab, true);
         var visual = ElementCompositionPreview.GetElementVisual(tab);

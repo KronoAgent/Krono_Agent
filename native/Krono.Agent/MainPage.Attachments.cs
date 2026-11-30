@@ -15,6 +15,7 @@ namespace Krono_Agent;
 public sealed partial class MainPage
 {
     readonly List<DraftAttachment> attachments = [];
+    readonly Dictionary<DraftAttachment, Border> attachmentCards = new(ReferenceEqualityComparer.Instance);
     readonly StackPanel attachmentTray = new() { Orientation = Orientation.Horizontal, Spacing = 8,
         Visibility = Visibility.Collapsed };
     static readonly string[] ImageAttachmentExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
@@ -44,11 +45,12 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(scroll, "AttachmentScrollViewport");
         var bar = new ScrollBar {
             Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, IsTabStop = false,
+            VerticalAlignment = VerticalAlignment.Bottom,
             AllowFocusOnInteraction = false, Style = (Style)Application.Current.Resources["KronoAttachmentScrollBar"]
         };
         AutomationProperties.SetName(bar, "Scroll attachments");
         AutomationProperties.SetAutomationId(bar, "AttachmentScrollBar");
-        var strip = new StackPanel { Children = { scroll, bar } };
+        var strip = new Grid { Children = { scroll, bar } };
         Border? grip = null;
         var syncing = false;
         uint? dragPointer = null;
@@ -276,26 +278,61 @@ public sealed partial class MainPage
         attachments.AddRange(files);
     }
 
-    void ClearAttachments() { attachments.Clear(); attachmentChat = null; RenderAttachments(); }
+    void ClearAttachments()
+    {
+        attachments.Clear();
+        attachmentCards.Clear();
+        attachmentChat = null;
+        attachmentTray.Children.Clear();
+        attachmentTray.Visibility = Visibility.Collapsed;
+    }
 
     void RenderAttachments()
     {
-        attachmentTray.Children.Clear();
         attachmentTray.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         for (var index = 0; index < attachments.Count; index++) {
             var file = attachments[index];
-            var remove = AttachmentRemoveButton("Remove " + file.Name, () => { attachments.Remove(file); RenderAttachments(); });
+            if (attachmentCards.ContainsKey(file)) continue;
+            var remove = AttachmentRemoveButton("Remove " + file.Name);
             FrameworkElement leading;
             if (file.Preview is not null) {
                 var preview = new Image { Source = file.Preview, Width = 88, Height = 56, Stretch = Stretch.Uniform };
-                AutomationProperties.SetAutomationId(preview, index == 0 || attachments.Take(index).All(item => item.Preview is null)
-                    ? "AttachmentImagePreview" : "AttachmentImagePreview" + index);
                 AutomationProperties.SetName(preview, file.Name);
                 KronoToolTips.Set(preview, file.Name);
                 leading = preview;
             } else leading = new SymbolIcon(Symbol.Document);
-            attachmentTray.Children.Add(AttachmentCard(leading, AttachmentLabels(file.Name), remove));
+            var card = AttachmentCard(leading, AttachmentLabels(file.Name), remove);
+            card.Loaded += AnimateAttachmentIn;
+            remove.Click += async (_, _) => {
+                remove.IsEnabled = false;
+                attachments.RemoveAt(attachments.FindIndex(item => ReferenceEquals(item, file)));
+                attachmentCards.Remove(file);
+                RefreshAttachmentPreviewIds();
+                await KronoDesign.FadeItemOut(card);
+                attachmentTray.Children.Remove(card);
+                if (attachmentTray.Children.Count == 0) attachmentTray.Visibility = Visibility.Collapsed;
+            };
+            attachmentCards.Add(file, card);
+            attachmentTray.Children.Add(card);
         }
+        RefreshAttachmentPreviewIds();
+    }
+
+    void RefreshAttachmentPreviewIds()
+    {
+        var first = true;
+        for (var index = 0; index < attachments.Count; index++) {
+            if (attachmentCards[attachments[index]].Child is not Grid row || row.Children[0] is not Image preview) continue;
+            AutomationProperties.SetAutomationId(preview, first ? "AttachmentImagePreview" : "AttachmentImagePreview" + index);
+            first = false;
+        }
+    }
+
+    static void AnimateAttachmentIn(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement card) return;
+        card.Loaded -= AnimateAttachmentIn;
+        if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) KronoDesign.SlideItemIn(card);
     }
 
     static StackPanel AttachmentLabels(string name)
@@ -334,14 +371,13 @@ public sealed partial class MainPage
         return card;
     }
 
-    static Button AttachmentRemoveButton(string label, Action remove)
+    static Button AttachmentRemoveButton(string label)
     {
         var button = new Button { Width = 24, Height = 24, Content = new SymbolIcon(Symbol.Cancel),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(button, label);
         KronoToolTips.Set(button, label);
         KronoInputMotion.StyleButton(button);
-        button.Click += (_, _) => remove();
         return button;
     }
 
