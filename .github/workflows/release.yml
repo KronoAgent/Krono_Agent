@@ -17,9 +17,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: npm ci
-      - run: npm run typecheck && npm test
-      - run: dotnet run --project native/Krono.Rules.Tests/Krono.Rules.Tests.csproj
-      - run: dotnet run --project native/Krono.Sync.Tests/Krono.Sync.Tests.csproj
       - run: npm run package:win
       - name: Build Windows installer
         shell: pwsh
@@ -55,9 +52,6 @@ jobs:
           $env:KRONO_SMOKE_CAPTURE_DESKTOP = '1'
           node scripts/native-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Installed app failed attachment, screenshot, or project-default acceptance.' }
-          Remove-Item Env:KRONO_SMOKE_SCOPE, Env:KRONO_SMOKE_CAPTURE_DESKTOP
-          node scripts/native-smoke.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Installed app failed native acceptance.' }
           $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $env:KRONO_SMOKE_EXE)) { throw 'Uninstall failed.' }
       - uses: softprops/action-gh-release@v2

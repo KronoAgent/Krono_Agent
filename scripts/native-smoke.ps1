@@ -601,8 +601,8 @@ function TestTooltipHandoff {
     }
     MoveTestPointer (Find 'Search Google or enter an address' -ByName)
     Start-Sleep -Milliseconds 650
-    $back = Find 'Back' -ByName
-    $forward = Find 'Forward' -ByName
+    $back = Find 'BrowserToolbarBack'
+    $forward = Find 'BrowserToolbarForward'
     MoveTestPointer $back
     if ($env:KRONO_SMOKE_SCOPE -eq 'tooltip-input-ui' -and (TestToolTip 'Back' 140)) { throw 'The first tooltip omitted its initial delay' }
     if (!(TestToolTip 'Back' 3000)) { Capture 'tooltip-failure.png' -Screen; throw 'The first tooltip did not open' }

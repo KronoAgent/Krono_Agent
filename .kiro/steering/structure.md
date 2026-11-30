@@ -12,7 +12,7 @@
 - assets/logo: authoritative SVG mark; the required native ICO lives in the Windows assets.
 - supabase/migrations: cloud account schema and private attachment policies.
 - docs/index.html: public project page and email-confirmation landing state.
-- .kiro/specs: requirements, original design/tasks and honest takeover reviews.
+- .kiro/specs: product requirements and implementation checklist.
 
 Build outputs, model files, local credentials, databases and test artifacts are
 excluded from git. Keep setup guidance in README.md rather than duplicate guides.

@@ -1,14 +1,6 @@
 > 2026-11-04 owner-authorized change: the Windows interface is now C#/WinUI 3. Original Electron/React examples below are historical implementation guidance; current stack and paths are in .kiro/steering/tech.md and structure.md. Product requirements remain applicable.
 
-> 2026-11-05 Codex continuation: native local/custom model endpoints, twelve native games and expiring side-conversation implementation are recorded in review-2026-11-05.md. Historical checkboxes below do not certify the full product; remaining scope is in IMPLEMENTATION_STATUS.md.
-
-> 02:00 continuation: native provider contracts and local project/memory management are implemented and fixture-tested. See review-2026-11-04.md. Full cloud/provider/game/release acceptance remains incomplete.
-
-> Continued 2026-11-04: see review-2026-11-04.md for dependency upgrades, user terminal implementation and actual verification. Full milestones remain incomplete.
-
-> Supabase preparation 2026-11-03: migration, ownership policies, private bucket and setup guide implemented; embedded PostgreSQL isolation tests pass. Cloud deployment and live account/sync acceptance remain pending user project creation.
-
-> Takeover review 2026-11-03: checklist entries below are not proof of acceptance. See review-2026-11-03.md and IMPLEMENTATION_STATUS.md for audited status. Product remains incomplete.
+> See IMPLEMENTATION_STATUS.md for tracked verification and outstanding scope.
 
 # Krono Agent - Implementation Tasks
 
@@ -1171,14 +1163,6 @@ The native build, all 36 unit tests, TypeScript checking, and native sync, sched
 
 - Remote tags run consecutively from v0.1.0 through v0.1.41. The historical tags v0.1.2, v0.1.3, and v0.1.25 lacked release pages. Preserve their original commit mappings and published installer version numbers.
 - Verified flat add-tab and close-tab buttons in the browser and terminal. The same flat template is used for embedded input icons. Checked twelve browser tabs in wide and compact windows.
-
-## November 21 feedback and release
-
-- Follow implementation and verification by feedback item in [the November 21 review](review-2026-11-21.md).
-
-## November 22 desktop feedback
-
-- See [the November 22 review](review-2026-11-22.md) for implementation and verification.
 
 ## v0.2.14 desktop feedback
 

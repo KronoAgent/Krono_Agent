@@ -38,6 +38,12 @@ Automation against an isolated local account/provider fixture, real SQLite,
 DPAPI, PowerShell PTY and WebView2. This does not establish live Supabase or
 provider acceptance. macOS/Linux desktop interfaces are not implemented.
 
+GitHub CI builds and tests on Windows. Run the CI workflow manually with
+`desktop_suite=full` to run the full UI suite, or `tooltip-input-ui` for the
+focused pointer and input checks. Tag releases after CI passes. The release
+workflow checks installation, repair, attachments, screen capture, project
+defaults, and uninstallation on the packaged app.
+
 Existing local account databases and account-service.json remain under
 `%APPDATA%/krono-agent`. The native app uses its own Windows DPAPI-protected
 session and provider-key files; sign in and configure provider keys once in the
