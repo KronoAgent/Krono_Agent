@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using Microsoft.UI.Text;
@@ -42,6 +43,7 @@ public static partial class NativeMarkdown
         MarkdownDecoration[] decorations = [];
         string parsedSource = "";
         string? formattedText;
+        string? directedText;
         HashSet<MarkdownDecoration> shownMarkers = [];
         bool hadDecorations;
         int? pendingSpaceCaret;
@@ -240,6 +242,7 @@ public static partial class NativeMarkdown
                 // RichEdit positions count one character per paragraph break, like the parser’s LF source.
                 Rich.Document.SetText(TextSetOptions.Unhide | TextSetOptions.Unlink, text.Replace('\n', '\r'));
                 formattedText = null;
+                directedText = null;
                 pendingSpaceCaret = null;
                 selection.SetRange(start, end);
             } finally { syncing = false; }
@@ -290,11 +293,15 @@ public static partial class NativeMarkdown
                     : span.Start < end && span.End > start).ToHashSet()
                 : [];
             var updateStyles = text != formattedText || formattedFont != font || formattedSize != size;
-            if (!updateStyles && shownMarkers.SetEquals(revealed)) return;
+            if (!updateStyles && directedText == text && shownMarkers.SetEquals(revealed)) return;
 
             syncing = true;
             document.BatchDisplayUpdates();
             try {
+                if (directedText != text) {
+                    ApplyParagraphDirections(Rich, text);
+                    directedText = text;
+                }
                 var baseline = document.GetDefaultCharacterFormat();
                 if (formattedFont != font || formattedSize != size) {
                     // RichEdit uses font family names. Bundled XAML font URIs include a family after '#'.
@@ -376,6 +383,35 @@ public static partial class NativeMarkdown
             }
             shownMarkers = mappedVisible;
             return true;
+        }
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetStringTypeW(uint type, string text, int length, [Out] ushort[] classes);
+
+    static void ApplyParagraphDirections(RichEditBox editor, string text)
+    {
+        var document = editor.Document;
+        const uint bidiClass = 2;
+        const ushort leftToRight = 1, rightToLeft = 2;
+        var classes = new ushort[text.Length];
+        if (text.Length > 0 && !GetStringTypeW(bidiClass, text, text.Length, classes)) return;
+        for (var start = 0; start <= text.Length;) {
+            var end = text.IndexOf('\n', start);
+            if (end < 0) end = text.Length;
+            var rtl = false;
+            for (var index = start; index < end; index++) {
+                if (classes[index] != leftToRight && classes[index] != rightToLeft) continue;
+                rtl = classes[index] == rightToLeft;
+                break;
+            }
+            var format = document.GetRange(start, end).ParagraphFormat;
+            var direction = rtl ? FormatEffect.On : FormatEffect.Off;
+            var alignment = rtl ? ParagraphAlignment.Right : ParagraphAlignment.Left;
+            if (format.RightToLeft != direction) format.RightToLeft = direction;
+            if (format.Alignment != alignment) format.Alignment = alignment;
+            start = end + 1;
         }
     }
 

@@ -1,4 +1,4 @@
-﻿param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
+param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -1863,14 +1863,24 @@ public static class PluginFixture {
         $before = $heading.Current.BoundingRectangle.Top
         $hebrew = -join (0x05E9, 0x05DC, 0x05D5, 0x05DD | ForEach-Object { [char]$_ })
         SetValue 'Composer' "$hebrew Node.js `r`nOpen package.json $hebrew"
-        $composerRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
-        $rtl = $composerRange.FindText($hebrew, $false, $false).GetBoundingRectangles()
-        $node = $composerRange.FindText('Node.js', $false, $false).GetBoundingRectangles()
-        $ltr = $composerRange.FindText('Open', $false, $false).GetBoundingRectangles()
-        $package = $composerRange.FindText('package.json', $false, $false).GetBoundingRectangles()
-        if ($rtl.Count -eq 0 -or $node.Count -eq 0 -or $ltr.Count -eq 0 -or $package.Count -eq 0 -or
-            $rtl[0].Left -le $node[0].Left -or $ltr[0].Left -ge $package[0].Left) {
-            throw 'Mixed Hebrew and English text did not follow each paragraph direction'
+        $findBounds = {
+            param($range, $text)
+            $match = $range.FindText($text, $false, $false)
+            if ($match) { $match.GetBoundingRectangles() }
+        }
+        $deadline = (Get-Date).AddSeconds(3)
+        do {
+            $composerRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+            $rtl = @(& $findBounds $composerRange $hebrew)
+            $node = @(& $findBounds $composerRange 'Node.js')
+            $ltr = @(& $findBounds $composerRange 'Open')
+            $package = @(& $findBounds $composerRange 'package.json')
+            $ordered = $rtl.Count -gt 0 -and $node.Count -gt 0 -and $ltr.Count -gt 0 -and $package.Count -gt 0 -and
+                $rtl[0].Left -gt $node[0].Left -and $ltr[0].Left -lt $package[0].Left
+            if (!$ordered) { Start-Sleep -Milliseconds 50 }
+        } until ($ordered -or (Get-Date) -ge $deadline)
+        if (!$ordered) {
+            throw "Mixed paragraph order mismatch (Hebrew: $rtl, Node.js: $node, Open: $ltr, package.json: $package)"
         }
         SetValue 'Composer' ''
         $attachment = Join-Path $ReportDirectory 'data.txt'
