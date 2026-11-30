@@ -1862,26 +1862,26 @@ public static class PluginFixture {
         $heading = Find 'What would you like to work on?' -ByName
         $before = $heading.Current.BoundingRectangle.Top
         $hebrew = -join (0x05E9, 0x05DC, 0x05D5, 0x05DD | ForEach-Object { [char]$_ })
-        SetValue 'Composer' "$hebrew Node.js `r`nOpen package.json $hebrew"
-        $findBounds = {
-            param($range, $text)
-            $match = $range.FindText($text, $false, $false)
-            if ($match) { $match.GetBoundingRectangles() }
+        $rtlLine = "$hebrew Node.js"
+        $ltrLine = "Open package.json $hebrew"
+        foreach ($fixture in @(@($rtlLine, 'Node.js', $hebrew), @($ltrLine, 'Open', 'package.json'))) {
+            SetValue 'Composer' $fixture[0]
+            $deadline = (Get-Date).AddSeconds(3)
+            do {
+                $range = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+                $leftMatch = $range.FindText($fixture[1], $false, $false)
+                $rightMatch = $range.FindText($fixture[2], $false, $false)
+                $left = @(if ($leftMatch) { $leftMatch.GetBoundingRectangles() })
+                $right = @(if ($rightMatch) { $rightMatch.GetBoundingRectangles() })
+                $ordered = $left.Count -gt 0 -and $right.Count -gt 0 -and $left[0].Left -lt $right[0].Left
+                if (!$ordered) { Start-Sleep -Milliseconds 50 }
+            } until ($ordered -or (Get-Date) -ge $deadline)
+            if (!$ordered) { throw "Mixed paragraph order mismatch for '$($fixture[0])' (left: $left, right: $right)" }
         }
-        $deadline = (Get-Date).AddSeconds(3)
-        do {
-            $composerRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
-            $rtl = @(& $findBounds $composerRange $hebrew)
-            $node = @(& $findBounds $composerRange 'Node.js')
-            $ltr = @(& $findBounds $composerRange 'Open')
-            $package = @(& $findBounds $composerRange 'package.json')
-            $ordered = $rtl.Count -gt 0 -and $node.Count -gt 0 -and $ltr.Count -gt 0 -and $package.Count -gt 0 -and
-                $rtl[0].Left -gt $node[0].Left -and $ltr[0].Left -lt $package[0].Left
-            if (!$ordered) { Start-Sleep -Milliseconds 50 }
-        } until ($ordered -or (Get-Date) -ge $deadline)
-        if (!$ordered) {
-            throw "Mixed paragraph order mismatch (Hebrew: $rtl, Node.js: $node, Open: $ltr, package.json: $package)"
-        }
+        SetValue 'Composer' "$rtlLine`r`n$ltrLine"
+        $mixedRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+        $mixedText = ($mixedRange.GetText(-1) -replace '\r\n?', "`n").TrimEnd("`n")
+        if ($mixedText -cne "$rtlLine`n$ltrLine") { throw 'The composer changed the logical order of the mixed text' }
         SetValue 'Composer' ''
         $attachment = Join-Path $ReportDirectory 'data.txt'
         [IO.File]::WriteAllText($attachment, ('Attachment regression fixture' * 4000))
