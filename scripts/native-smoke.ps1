@@ -1961,7 +1961,7 @@ public static class PluginFixture {
             foreach ($fraction in @(0.1, 0.3, 0.6, 1.0)) {
                 Start-Sleep -Milliseconds 60
                 [KronoWindowCapture]::SetCursorPos([int]($x + ($barBounds.Left + 3 - $x) * $fraction), [int]$y) | Out-Null
-                [KronoWindowCapture]::mouse_event(1, -1, 0, 0, [UIntPtr]::Zero)
+                [KronoWindowCapture]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
             }
             Start-Sleep -Milliseconds 120
         } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
