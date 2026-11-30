@@ -1950,13 +1950,20 @@ public static class PluginFixture {
         $deadline = (Get-Date).AddSeconds(5)
         while ($scrollPattern.Current.HorizontalScrollPercent -lt 99 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
         if ($scrollPattern.Current.HorizontalScrollPercent -lt 99) { throw 'Attachment scrollbar could not reach the last file' }
-        $gripBounds = WaitForBounds 'AttachmentScrollGrip'
-        [KronoWindowCapture]::SetCursorPos([int]($gripBounds.Left + $gripBounds.Width / 2), [int]($gripBounds.Top + $gripBounds.Height / 2)) | Out-Null
+        if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle -and
+            !(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate the window for scrollbar dragging' }
+        $x = $barBounds.Right - 8
+        $y = $barBounds.Top + $barBounds.Height / 2
+        [KronoWindowCapture]::SetCursorPos([int]$x, [int]$y) | Out-Null
+        Start-Sleep -Milliseconds 100
         [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
         try {
-            Start-Sleep -Milliseconds 100
-            [KronoWindowCapture]::SetCursorPos([int]($barBounds.Left + 3), [int]($barBounds.Top + $barBounds.Height / 2)) | Out-Null
-            Start-Sleep -Milliseconds 100
+            foreach ($fraction in @(0.1, 0.3, 0.6, 1.0)) {
+                Start-Sleep -Milliseconds 60
+                [KronoWindowCapture]::SetCursorPos([int]($x + ($barBounds.Left + 3 - $x) * $fraction), [int]$y) | Out-Null
+                [KronoWindowCapture]::mouse_event(1, -1, 0, 0, [UIntPtr]::Zero)
+            }
+            Start-Sleep -Milliseconds 120
         } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
         $deadline = (Get-Date).AddSeconds(5)
         while ($scrollPattern.Current.HorizontalScrollPercent -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }

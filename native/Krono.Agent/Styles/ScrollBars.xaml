@@ -6,29 +6,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent">
-                        <Thumb HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                               AutomationProperties.AutomationId="AttachmentScrollGrip"
-                               IsTabStop="False" AllowFocusOnInteraction="False">
-                            <Thumb.Template>
-                                <ControlTemplate TargetType="Thumb">
-                                    <Grid Background="Transparent">
-                                        <VisualStateManager.VisualStateGroups>
-                                            <VisualStateGroup x:Name="CommonStates">
-                                                <VisualState x:Name="Normal" />
-                                                <VisualState x:Name="PointerOver">
-                                                    <VisualState.Setters><Setter Target="Grip.Opacity" Value="1" /></VisualState.Setters>
-                                                </VisualState>
-                                                <VisualState x:Name="Pressed">
-                                                    <VisualState.Setters><Setter Target="Grip.Opacity" Value="1" /></VisualState.Setters>
-                                                </VisualState>
-                                            </VisualStateGroup>
-                                        </VisualStateManager.VisualStateGroups>
-                                        <Border x:Name="Grip" Height="3" VerticalAlignment="Center" CornerRadius="1.5"
-                                                Opacity=".65" Background="{ThemeResource KronoMuted}" />
-                                    </Grid>
-                                </ControlTemplate>
-                            </Thumb.Template>
-                        </Thumb>
+                        <Border x:Name="AttachmentScrollGrip" Height="3" HorizontalAlignment="Left"
+                                VerticalAlignment="Center" CornerRadius="1.5" Opacity=".72"
+                                Background="{ThemeResource KronoMuted}" IsHitTestVisible="False" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

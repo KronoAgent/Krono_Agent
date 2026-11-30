@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
@@ -48,9 +49,10 @@ public sealed partial class MainPage
         AutomationProperties.SetName(bar, "Scroll attachments");
         AutomationProperties.SetAutomationId(bar, "AttachmentScrollBar");
         var strip = new StackPanel { Children = { scroll, bar } };
-        Thumb? grip = null;
+        Border? grip = null;
         var syncing = false;
-        double dragOffset = 0;
+        uint? dragPointer = null;
+        double grabOffset = 0;
         void UpdateBar()
         {
             var overflow = scroll.ScrollableWidth;
@@ -68,24 +70,36 @@ public sealed partial class MainPage
         }
         bar.Loaded += (_, _) => {
             bar.ApplyTemplate();
-            var templateGrip = KronoInputMotion.Descendants(bar).OfType<Thumb>().FirstOrDefault();
-            if (templateGrip is null || ReferenceEquals(grip, templateGrip)) return;
-            grip = templateGrip;
-            templateGrip.DragStarted += (_, _) => dragOffset = scroll.HorizontalOffset;
-            templateGrip.DragDelta += (_, args) => {
-                var travel = bar.ActualWidth - templateGrip.ActualWidth;
-                if (travel <= 0) return;
-                dragOffset = Math.Clamp(dragOffset + args.HorizontalChange * scroll.ScrollableWidth / travel, 0, scroll.ScrollableWidth);
-                bar.Value = dragOffset;
-            };
+            grip = KronoInputMotion.Descendants(bar).OfType<Border>().FirstOrDefault(element => element.Name == "AttachmentScrollGrip");
             UpdateBar();
         };
-        bar.PointerPressed += (_, args) => {
+        bar.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) => {
             var point = args.GetCurrentPoint(bar);
-            if (grip is null || !point.Properties.IsLeftButtonPressed) return;
+            if (grip is null || dragPointer.HasValue ||
+                (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse && !point.Properties.IsLeftButtonPressed)) return;
             if (point.Position.X < grip.Margin.Left) bar.Value -= bar.LargeChange;
             else if (point.Position.X > grip.Margin.Left + grip.ActualWidth) bar.Value += bar.LargeChange;
-        };
+            else if (bar.CapturePointer(args.Pointer)) {
+                dragPointer = args.Pointer.PointerId;
+                grabOffset = point.Position.X - grip.Margin.Left;
+            }
+            args.Handled = true;
+        }), handledEventsToo: true);
+        bar.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) => {
+            if (dragPointer != args.Pointer.PointerId || grip is null) return;
+            var travel = bar.ActualWidth - grip.ActualWidth;
+            if (travel <= 0) return;
+            var fraction = (args.GetCurrentPoint(bar).Position.X - grabOffset) / travel;
+            bar.Value = Math.Clamp(fraction, 0, 1) * scroll.ScrollableWidth;
+            args.Handled = true;
+        }), handledEventsToo: true);
+        bar.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => {
+            if (dragPointer != args.Pointer.PointerId) return;
+            dragPointer = null;
+            bar.ReleasePointerCapture(args.Pointer);
+            args.Handled = true;
+        }), handledEventsToo: true);
+        bar.PointerCaptureLost += (_, _) => dragPointer = null;
         bar.ValueChanged += (_, args) => {
             if (!syncing) scroll.ChangeView(args.NewValue, null, null, disableAnimation: true);
         };
