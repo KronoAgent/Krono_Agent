@@ -1865,22 +1865,41 @@ public static class PluginFixture {
         $rtlLine = "$hebrew Node.js"
         $ltrLine = "Open package.json $hebrew"
         $bidiCases = @(
-            @{ Text = $rtlLine; Left = 'Node.js'; Right = $hebrew }
-            @{ Text = $ltrLine; Left = 'Open'; Right = 'package.json' }
+            @{ Text = $rtlLine; Anchor = $hebrew; RightToLeft = $true }
+            @{ Text = $ltrLine; Anchor = 'Open'; RightToLeft = $false }
         )
+        $readTokenBounds = {
+            param($document, [string]$line, [string]$token)
+            $character = [Windows.Automation.Text.TextUnit]::Character
+            $end = [Windows.Automation.Text.TextPatternRangeEndpoint]::End
+            $start = [Windows.Automation.Text.TextPatternRangeEndpoint]::Start
+            $range = $document.Clone()
+            $range.MoveEndpointByRange($end, $range, $start)
+            $offset = $line.IndexOf($token, [StringComparison]::Ordinal)
+            if ($offset -lt 0) { return }
+            # Measure inside the leading word. RichEdit UIA can omit bounds for
+            # the opposite-direction run even when it is visibly rendered.
+            $probe = [int][Math]::Floor($token.Length / 2)
+            $offset += $probe
+            if ($offset -gt 0 -and $range.MoveEndpointByUnit($start, $character, $offset) -ne $offset) { return }
+            if ($range.MoveEndpointByUnit($end, $character, 1) -ne 1) { return }
+            if ($range.GetText(-1) -cne $token.Substring($probe, 1)) { return }
+            $range.GetBoundingRectangles()
+        }
         foreach ($bidiCase in $bidiCases) {
             SetValue 'Composer' $bidiCase.Text
             $deadline = (Get-Date).AddSeconds(3)
             do {
-                $range = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
-                $leftMatch = $range.FindText($bidiCase.Left, $false, $false)
-                $rightMatch = $range.FindText($bidiCase.Right, $false, $false)
-                $left = @(if ($leftMatch) { $leftMatch.GetBoundingRectangles() })
-                $right = @(if ($rightMatch) { $rightMatch.GetBoundingRectangles() })
-                $ordered = $left.Count -gt 0 -and $right.Count -gt 0 -and $left[0].Left -lt $right[0].Left
+                $editor = Find 'Composer'
+                $range = $editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+                $anchorBounds = @(& $readTokenBounds $range $bidiCase.Text $bidiCase.Anchor)
+                $bounds = $editor.Current.BoundingRectangle
+                $midpoint = $bounds.Left + $bounds.Width / 2
+                $ordered = $range.GetText(-1).TrimEnd("`r", "`n") -ceq $bidiCase.Text -and $anchorBounds.Count -gt 0 -and
+                    (($anchorBounds[0].Left -gt $midpoint) -eq $bidiCase.RightToLeft)
                 if (!$ordered) { Start-Sleep -Milliseconds 50 }
             } until ($ordered -or (Get-Date) -ge $deadline)
-            if (!$ordered) { throw "Mixed paragraph order mismatch for '$($bidiCase.Text)' (left: $left, right: $right)" }
+            if (!$ordered) { throw "Mixed paragraph alignment mismatch for '$($bidiCase.Text)' (anchor: $anchorBounds, editor: $bounds)" }
         }
         SetValue 'Composer' "$rtlLine`r`n$ltrLine"
         $mixedRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
