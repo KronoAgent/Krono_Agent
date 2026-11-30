@@ -57,8 +57,6 @@ public static partial class NativeMarkdown
         {
             source = input;
             Workspace = workspace;
-            if (input.ReadLocalValue(TextBox.TextAlignmentProperty) == DependencyProperty.UnsetValue)
-                input.TextAlignment = TextAlignment.Left;
             // Keep word-boundary autocorrection from repositioning the caret after Space.
             source.IsSpellCheckEnabled = false;
             source.IsTextPredictionEnabled = false;
@@ -67,7 +65,7 @@ public static partial class NativeMarkdown
                 TextWrapping = input.TextWrapping, MinHeight = input.MinHeight, MaxHeight = input.MaxHeight,
                 Padding = new Thickness(12, 8, 12, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
                 FlowDirection = input.FlowDirection, IsEnabled = input.IsEnabled,
-                TextAlignment = input.TextAlignment, TextReadingOrder = input.TextReadingOrder,
+                HorizontalTextAlignment = input.HorizontalTextAlignment, TextReadingOrder = input.TextReadingOrder,
                 HorizontalAlignment = input.HorizontalAlignment, VerticalAlignment = input.VerticalAlignment,
                 VerticalContentAlignment = VerticalAlignment.Top,
                 IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,

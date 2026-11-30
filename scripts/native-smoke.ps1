@@ -1861,6 +1861,18 @@ public static class PluginFixture {
         SelectConfiguredModel 'gpt-native-fixture-model'
         $heading = Find 'What would you like to work on?' -ByName
         $before = $heading.Current.BoundingRectangle.Top
+        $hebrew = -join (0x05E9, 0x05DC, 0x05D5, 0x05DD | ForEach-Object { [char]$_ })
+        SetValue 'Composer' "$hebrew Node.js `r`nOpen package.json $hebrew"
+        $composerRange = (Find 'Composer').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+        $rtl = $composerRange.FindText($hebrew, $false, $false).GetBoundingRectangles()
+        $node = $composerRange.FindText('Node.js', $false, $false).GetBoundingRectangles()
+        $ltr = $composerRange.FindText('Open', $false, $false).GetBoundingRectangles()
+        $package = $composerRange.FindText('package.json', $false, $false).GetBoundingRectangles()
+        if ($rtl.Count -eq 0 -or $node.Count -eq 0 -or $ltr.Count -eq 0 -or $package.Count -eq 0 -or
+            $rtl[0].Left -le $node[0].Left -or $ltr[0].Left -ge $package[0].Left) {
+            throw 'Mixed Hebrew and English text did not follow each paragraph direction'
+        }
+        SetValue 'Composer' ''
         $attachment = Join-Path $ReportDirectory 'data.txt'
         [IO.File]::WriteAllText($attachment, ('Attachment regression fixture' * 4000))
         Invoke 'Attach files…' -ByName

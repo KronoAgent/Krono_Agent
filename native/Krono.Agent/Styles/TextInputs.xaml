@@ -8,6 +8,8 @@
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Padding" Value="12,8" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalTextAlignment" Value="DetectFromContent" />
+        <Setter Property="TextReadingOrder" Value="DetectFromContent" />
         <Setter Property="Background" Value="{ThemeResource KronoInputFace}" />
         <Setter Property="BorderBrush" Value="{ThemeResource KronoInputRim}" />
     </Style>
