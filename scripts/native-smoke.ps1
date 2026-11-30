@@ -92,6 +92,22 @@ function Find([string]$Value, [switch]$ByName) {
     throw "Native control not found: $Value. See failed-controls.txt."
 }
 function Invoke([string]$Value, [switch]$ByName) { $element = Find $Value -ByName:$ByName; $pattern = $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern); $pattern.Invoke() }
+function InvokeAttachmentPath {
+    $button = Find 'Attach path' -ByName
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        if ($button.Current.IsEnabled) {
+            try {
+                $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return
+            } catch {
+                if ($_.FullyQualifiedErrorId -ne 'ElementNotEnabledException') { throw }
+            }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ((Get-Date) -lt $deadline)
+    throw 'Attach path did not become enabled after setting AttachmentPath'
+}
 function PressEnterOn([string]$Id) {
     $shell = New-Object -ComObject WScript.Shell
     # Activating the main window can take keyboard focus away from the open dialog.
@@ -1849,7 +1865,7 @@ public static class PluginFixture {
         [IO.File]::WriteAllText($attachment, ('Attachment regression fixture' * 4000))
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' $attachment
-        Invoke 'Attach path' -ByName
+        InvokeAttachmentPath
         Find 'Remove data.txt' -ByName | Out-Null
         Find 'Plain text' -ByName | Out-Null
         if (FindOptional 'AttachmentScrollBar') { throw 'An attachment that fits displayed a scrollbar' }
@@ -1866,7 +1882,7 @@ public static class PluginFixture {
         [IO.File]::WriteAllText($pdf, '%PDF-1.7')
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' (@($imagePath, $secondImage, $pdf) -join [Environment]::NewLine)
-        Invoke 'Attach path' -ByName
+        InvokeAttachmentPath
         $previews = @((Find 'AttachmentImagePreview'), (Find 'AttachmentImagePreview2'))
         $imageRemovers = @((Find 'Remove a.png' -ByName), (Find 'Remove b.png' -ByName))
         $centerY = {
@@ -1936,7 +1952,7 @@ public static class PluginFixture {
         })
         Invoke 'Attach files…' -ByName
         SetValue 'AttachmentPath' ($overflowFiles -join [Environment]::NewLine)
-        Invoke 'Attach path' -ByName
+        InvokeAttachmentPath
         $viewport = Find 'AttachmentScrollViewport'
         $bar = Find 'AttachmentScrollBar'
         $barBounds = WaitForBounds 'AttachmentScrollBar'
