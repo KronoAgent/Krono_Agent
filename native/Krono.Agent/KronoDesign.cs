@@ -532,7 +532,6 @@ public static class KronoDesign
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Clip the tab backgrounds at the shared edge without reserving a separator row.
         var viewport = new Grid();
-        Border? addSlot = null;
         bool fitQueued = false;
         void FitTabs()
         {
@@ -540,7 +539,8 @@ public static class KronoDesign
             fitQueued = tabs.DispatcherQueue.TryEnqueue(() => {
                 fitQueued = false;
                 if (viewport.ActualWidth <= 0 || tabs.TabItems.Count == 0) return;
-                var available = Math.Max(0, viewport.ActualWidth - (addSlot?.ActualWidth > 0 ? addSlot.ActualWidth : TabButtonSize + 6) - 10);
+                // Only reserve the fixed add-button slot. Its parent can stretch when tabs are narrow.
+                var available = Math.Max(0, viewport.ActualWidth - TabButtonSize - 16);
                 var scale = viewport.XamlRoot?.RasterizationScale ?? 1;
                 var pixels = Math.Floor(available * scale);
                 var count = tabs.TabItems.Count;
@@ -584,7 +584,6 @@ public static class KronoDesign
                 if (add.Parent is Border addCell) {
                     addCell.Height = TabHeight;
                     addCell.Padding = new Thickness(3, 0, 3, 0);
-                    addSlot = addCell;
                 }
             }
             if (fitAll) {
@@ -609,6 +608,20 @@ public static class KronoDesign
             }
         };
         return header;
+    }
+
+    internal static void AttachTabClose(TabViewItem tab, Func<Task> close)
+    {
+        var menu = CreateMenu();
+        var item = new MenuFlyoutItem { Text = "Close tab" };
+        item.Click += async (_, _) => await close();
+        menu.Items.Add(item);
+        tab.ContextFlyout = menu;
+        tab.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(async (_, args) => {
+            if (args.GetCurrentPoint(tab).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.MiddleButtonPressed) return;
+            args.Handled = true;
+            await close();
+        }), true);
     }
 
     static void StyleTabButton(Button button, bool add)

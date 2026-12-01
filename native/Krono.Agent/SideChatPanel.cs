@@ -27,6 +27,12 @@ public sealed class SideChatPanel : Grid, IDisposable
     string chatId, parent = "";
     string? runId;
     public bool IsRunning => runId is not null;
+    internal Task StopRun() => runId is { } id ? worker.Send(Guid.NewGuid().ToString(), "cancel", new { id }) : Task.CompletedTask;
+    internal void SetBackgroundMode(bool hidden)
+    {
+        if (hidden) previewClock.Stop();
+        else if (runId is not null) previewClock.Start();
+    }
     StreamingMarkdown? streaming;
     bool previewDirty;
     ContentDialog? transferDialog;

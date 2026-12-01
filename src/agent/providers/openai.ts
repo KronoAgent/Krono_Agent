@@ -160,18 +160,29 @@ export class OpenAIProvider implements ProviderAdapter {
       }
       return [{ role: message.role, content: message.content }]
     })
-    const stream = await this.client.responses.create({
+    const parameters = {
       model: request.model,
       input,
       tools: request.tools?.map(tool => ({ type: 'function' as const, name: tool.name, description: tool.description, parameters: tool.inputSchema, strict: false })),
-      ...(request.reasoningEffort ? { reasoning: { effort: request.reasoningEffort } } : {}),
       ...(request.fastMode && this.getCapabilitiesForModel(request.model).supportsFastMode ? { service_tier: 'priority' as const } : {}),
       ...(request.maxTokens ? { max_output_tokens: request.maxTokens } : {}),
-      stream: true,
+      stream: true as const,
       store: false,
-    }, { signal: request.signal })
+    }
+    const options = { signal: request.signal }
+    const reasoning = request.reasoningEffort ? { effort: request.reasoningEffort } : undefined
+    const client = this.client
+    const stream = await client.responses.create({
+      ...parameters, ...(reasoning ? { reasoning: { ...reasoning, summary: 'auto' as const } } : {})
+    }, options).catch(error => {
+      // Accounts or models without summaries can still use their selected reasoning effort.
+      if (!reasoning || !(error instanceof OpenAI.APIError) || ![400, 403].includes(error.status ?? 0) ||
+          !/reasoning[._ ]summary|reasoning summaries/i.test(`${error.param ?? ''} ${error.message}`)) throw error
+      return client.responses.create({ ...parameters, reasoning }, options)
+    })
     for await (const event of stream) {
       if (event.type === 'response.output_text.delta') yield { type: 'text', content: event.delta }
+      if (event.type === 'response.reasoning_summary_text.delta') yield { type: 'reasoning', content: event.delta }
       if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
         yield { type: 'tool_call', toolCall: { id: event.item.call_id, name: event.item.name, arguments: JSON.parse(event.item.arguments), rawArguments: event.item.arguments } }
       }

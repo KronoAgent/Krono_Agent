@@ -22,6 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\src\agent\tools\plugin-catalog.json" LogicalName="KronoAgent.PluginCatalog.json" />
     <PackageReference Include="Markdig" Version="1.5.1" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.6.5" />
@@ -29,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\AppIconHalloween.ico;Assets\KronoHalloween.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Plugins\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\GameAudio\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

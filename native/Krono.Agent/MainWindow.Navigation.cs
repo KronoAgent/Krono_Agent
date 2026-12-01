@@ -184,6 +184,16 @@ public sealed partial class MainWindow
 
     nint HandleNavigationCommand(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
     {
+        if (message == 0x0024 && lParam != 0) {
+            var result = DefSubclassProc(window, message, wParam, lParam);
+            if (Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest) is { } display) {
+                var bounds = display.OuterBounds;
+                // MINMAXINFO.ptMinTrackSize is the fourth POINT.
+                Marshal.WriteInt32(lParam, 24, Math.Max(Marshal.ReadInt32(lParam, 24), (int)Math.Ceiling(bounds.Width * .6)));
+                Marshal.WriteInt32(lParam, 28, Math.Max(Marshal.ReadInt32(lParam, 28), (int)Math.Ceiling(bounds.Height * .5)));
+            }
+            return result;
+        }
         var command = ((uint)lParam >> 16) & 0x0FFF;
         if (message == AppCommandMessage && command is 1 or 2) {
             var direction = command == 1 ? -1 : 1;

@@ -14,10 +14,12 @@ public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
 public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
-    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null);
+    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null);
     sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
+    readonly List<string> runActivityOrder = [];
+    string? thinkingEntry;
     readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly StackPanel conversationMap = new() { Spacing = 5, Margin = new Thickness(5) };
     sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt);
@@ -30,6 +32,7 @@ public sealed partial class MainPage
     string? fileWorkspaceProject;
     StackPanel? fileChanges;
     TextBlock? fileText;
+    int filePreviewGeneration;
     RunFileChange[]? reviewedChanges;
     bool streamDirty;
     bool filesDirty;
@@ -81,6 +84,7 @@ public sealed partial class MainPage
 
     void FlushStream()
     {
+        if (inTray) return;
         if (filesDirty) RefreshRunFiles();
         if (!streamDirty || streaming is not { CanUpdate: true } preview) return;
         streamDirty = false;
@@ -94,7 +98,10 @@ public sealed partial class MainPage
 
     void BeginRunSummary()
     {
+        trayIdleSince = 0;
         runCalls.Clear();
+        runActivityOrder.Clear();
+        thinkingEntry = null;
         runChanges.Clear();
         lineChanges.Clear();
         reviewedChanges = null;
@@ -107,7 +114,7 @@ public sealed partial class MainPage
     void SaveRunSummary(string messageId)
     {
         workspace.SetSetting("native.runSummary." + messageId,
-            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runCalls.Values.ToArray(), WorkSeconds, CurrentRunCounts())));
+            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts())));
     }
 
     LineChanges CurrentRunCounts()
@@ -138,11 +145,25 @@ public sealed partial class MainPage
             terminal?.SelectAgentRun(id);
         }
         if (id != runId && id != scheduledRun?.Id) return;
+        if (type == "chunk") {
+            var kind = data?["type"]?.ToString();
+            if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
+                if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
+                    var existing = priorReasoning.Reasoning ?? "";
+                    var remaining = 32000 - existing.Length;
+                    if (remaining > 0) RecordRunCall(priorReasoning with { Reasoning = existing + delta[..Math.Min(delta.Length, remaining)] });
+                } else if (runCalls.Count < 160) {
+                    thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
+                    RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta[..Math.Min(delta.Length, 32000)]));
+                }
+            } else if (kind == "text") thinkingEntry = null;
+        }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
         if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
+            thinkingEntry = null;
             if (runCalls.TryGetValue(callId, out var call))
                 RecordRunCall(call with { Succeeded = data["succeeded"]?.GetValue<bool>() });
-            else if (runCalls.Count < 100 && data["name"]?.ToString() is { Length: > 0 } name)
+            else if (data["name"]?.ToString() is { Length: > 0 } name)
                 RecordRunCall(new(callId, name, data["target"]?.ToString(), data["succeeded"]?.GetValue<bool>(),
                     data["inputJson"]?.ToString()));
             return;
@@ -265,24 +286,18 @@ public sealed partial class MainPage
                 });
                 foreach (var entry in entries) args.Node.Children.Add(FileNode(entry.FullName, entry.Folder));
             };
-            tree.ItemInvoked += async (_, args) => {
-                var item = args.InvokedItem is TreeViewNode node ? node.Content : args.InvokedItem;
-                if (item is not ProjectFileEntry { IsFile: true, Path: var path } || !File.Exists(path) ||
-                    fileText is not { } preview) return;
-                if (runChanges.TryGetValue(path, out var change)) { ShowChange(change); return; }
-                var name = Path.GetFileName(path);
-                if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) || name.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("secret", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".key") || name.EndsWith(".pem") || name == ".npmrc") {
-                    preview.Text = "This file can contain credentials.";
-                    return;
+            tree.ItemInvoked += (_, args) => {
+                if (args.InvokedItem is TreeViewNode { Content: ProjectFileEntry { IsFile: false } } node)
+                    node.IsExpanded = !node.IsExpanded;
+            };
+            tree.KeyDown += async (_, args) => {
+                if (args.Key != Windows.System.VirtualKey.Enter) return;
+                var element = args.OriginalSource as DependencyObject;
+                while (element is not null && element is not TreeViewItem) element = VisualTreeHelper.GetParent(element);
+                if (element is TreeViewItem row && tree.NodeFromContainer(row)?.Content is ProjectFileEntry { IsFile: true } file) {
+                    args.Handled = true;
+                    await OpenProjectFile(file.Path);
                 }
-                try {
-                    using var reader = File.OpenText(path);
-                    var chars = new char[16_384];
-                    var count = await reader.ReadBlockAsync(chars);
-                    var value = new string(chars, 0, count);
-                    preview.Text = value.Contains('\0') ? "Preview unavailable for binary files." : value;
-                } catch (Exception error) { preview.Text = FriendlyError(error); }
             };
             if (tree.RootNodes.Count > 0) browser.Children.Add(tree);
         }
@@ -294,6 +309,36 @@ public sealed partial class MainPage
         layout.Children.Add(previewPane);
         RefreshRunFiles();
         return layout;
+    }
+
+    async void OpenFileTreeLabel(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { Tag: string path } || !File.Exists(path)) return;
+        args.Handled = true;
+        await OpenProjectFile(path);
+    }
+
+    async Task OpenProjectFile(string path)
+    {
+        if (fileText is not { } preview) return;
+        if (runChanges.TryGetValue(path, out var change)) { ShowChange(change); return; }
+        var generation = ++filePreviewGeneration;
+        var name = Path.GetFileName(path);
+        if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) || name.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("secret", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".key") || name.EndsWith(".pem") || name == ".npmrc") {
+            preview.Text = "This file can contain credentials.";
+            return;
+        }
+        try {
+            using var reader = File.OpenText(path);
+            var chars = new char[16_384];
+            var count = await reader.ReadBlockAsync(chars);
+            var value = new string(chars, 0, count);
+            if (generation == filePreviewGeneration && ReferenceEquals(fileText, preview))
+                preview.Text = value.Contains('\0') ? "Preview unavailable for binary files." : value;
+        } catch (Exception error) {
+            if (generation == filePreviewGeneration && ReferenceEquals(fileText, preview)) preview.Text = FriendlyError(error);
+        }
     }
 
     void DragFileTreeLabel(UIElement sender, DragStartingEventArgs args)
@@ -318,6 +363,7 @@ public sealed partial class MainPage
     void ShowChange(RunFileChange change)
     {
         if (fileText is null) return;
+        filePreviewGeneration++;
         var before = change.Before.ReplaceLineEndings("\n").Split('\n');
         var after = change.After.ReplaceLineEndings("\n").Split('\n');
         var start = 0;

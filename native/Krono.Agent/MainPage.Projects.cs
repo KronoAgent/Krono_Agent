@@ -124,14 +124,11 @@ public sealed partial class MainPage
         RememberNavigation(new("projects", selectedProject, Editing: editing));
         if (backToChats is not null) backToChats.Visibility = Visibility.Visible;
         SetSideChatVisible(false);
-        var page = new StackPanel { Spacing = 14 };
+        var page = editing ? FormPanel() : new StackPanel { Spacing = 14 };
         if (editing) {
             page.Children.Add(Heading(selectedProject is null ? "Create project" : "Edit project"));
             AddProjectEditor(page, selectedProject);
-            var layout = new Grid();
-            layout.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 780 });
-            layout.Children.Add(page);
-            KronoDesign.Present(Body, KronoDesign.ScrollPage(layout));
+            KronoDesign.Present(Body, KronoDesign.ScrollPage(page));
             return;
         }
 

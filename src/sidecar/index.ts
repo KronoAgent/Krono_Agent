@@ -3,7 +3,8 @@ import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { watchFile, unwatchFile } from 'node:fs'
 import { AgentRuntime } from '../agent/runtime'
 import { agentBrowserTool } from '../agent/tools/browser'
 import { screenshotTool } from '../agent/tools/screenshot'
@@ -30,6 +31,7 @@ const scratchDirectories = new Set<string>()
 const approvals = new Map<string, (approved: boolean) => void>()
 const browserRequests = new Map<string, { run: string; finish: (result: ToolResult) => void }>()
 const terminals = new Map<string, pty.IPty>()
+const terminalStatusDirectories = new Set<string>()
 const send = (data: unknown) => process.stdout.write(JSON.stringify(data) + '\n')
 const Request = z.object({ id: z.string(), method: z.enum(['models','test','run','cancel','approve','plugin:connect','plugin:test','browser:result','terminal:create','terminal:write','terminal:resize','terminal:close']), data: z.any() })
 readline.createInterface({ input: process.stdin }).on('line', line => {
@@ -39,11 +41,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     let cleanupRun: (() => void) | undefined
     let scratchDir: string | undefined
     let text = ''
+    let textKind: 'text' | 'reasoning' = 'text'
     let textTimer: ReturnType<typeof setTimeout> | undefined
     const flushText = () => {
       clearTimeout(textTimer); textTimer = undefined
       if (!text) return
-      send({ id, event: 'chunk', data: { type: 'text', content: text } })
+      send({ id, event: 'chunk', data: { type: textKind, content: text } })
       text = ''
     }
     try {
@@ -73,10 +76,34 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         return
       }
       if (method === 'terminal:create') {
-        const terminal = pty.spawn(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo'], { cols: 100, rows: 25, cwd: data.cwd || process.env.USERPROFILE, env: process.env })
+        const folder = await mkdtemp(join(tmpdir(), 'krono-terminal-'))
+        terminalStatusDirectories.add(folder)
+        const status = join(folder, 'prompt')
+        const statusLiteral = status.replace(/'/g, "''")
+        const prompt = `$global:KronoPreviousPrompt = (Get-Command prompt).ScriptBlock; function global:prompt { try { [IO.File]::WriteAllText('${statusLiteral}', $(if (Get-Job -State Running | Select-Object -First 1) { 'busy' } else { 'idle' })) } catch {} ; & $global:KronoPreviousPrompt }`
+        let terminal: pty.IPty
+        try {
+          terminal = pty.spawn(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+            ['-NoLogo', '-NoExit', '-Command', prompt], { cols: 100, rows: 25, cwd: data.cwd || process.env.USERPROFILE, env: process.env })
+        } catch (error) {
+          terminalStatusDirectories.delete(folder)
+          await rm(folder, { recursive: true, force: true })
+          throw error
+        }
         terminals.set(id, terminal)
+        watchFile(status, { interval: 350, persistent: false }, () => {
+          void readFile(status, 'utf8').then(value => {
+            if (terminals.get(id) === terminal) send({ id, event: 'terminal-idle', data: value === 'idle' })
+          }).catch(() => {})
+        })
         terminal.onData(content => send({ id, event: 'terminal', data: content }))
-        terminal.onExit(() => { terminals.delete(id); send({ id, event: 'terminal-exit', data: true }) })
+        terminal.onExit(() => {
+          terminals.delete(id)
+          unwatchFile(status)
+          terminalStatusDirectories.delete(folder)
+          void rm(folder, { recursive: true, force: true }).catch(() => {})
+          send({ id, event: 'terminal-exit', data: true })
+        })
         send({ id, result: true }); return
       }
       if (method.startsWith('terminal:')) {
@@ -173,7 +200,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
             send({ id, event: 'approval', data: { ...action, id: approvalId } })
           })
         } })) {
-          if (chunk.type === 'text') {
+          if (chunk.type === 'text' || chunk.type === 'reasoning') {
+            if (textKind !== chunk.type) flushText()
+            textKind = chunk.type
             text += chunk.content ?? ''
             if (text.length >= 8192) flushText()
             else textTimer ??= setTimeout(flushText, 16)
@@ -200,5 +229,5 @@ process.stdin.on('end', () => {
   for (const controller of active.values()) controller.abort()
   for (const terminal of terminals.values()) terminal.kill()
   stopLocalRuntime()
-  void Promise.allSettled([...scratchDirectories].map(path => rm(path, { recursive: true, force: true }))).then(() => process.exit(0))
+  void Promise.allSettled([...scratchDirectories, ...terminalStatusDirectories].map(path => rm(path, { recursive: true, force: true }))).then(() => process.exit(0))
 })

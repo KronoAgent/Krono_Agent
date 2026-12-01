@@ -13,23 +13,40 @@ public sealed partial class MainPage
     AgentWorker? scheduledWorker;
     bool scheduleStopped;
     StackPanel? scheduleHistoryPane;
-    Button? scheduleStopButton;
     void InitializeSchedule() => scheduleTimer.Tick += async (_, _) => await CheckSchedules();
     bool ScheduleShowing => Nav.SelectedItem is NavigationViewItem item && item.Tag?.ToString() == "schedule";
     void StopSchedules()
     {
         scheduleTimer.Stop();
         if (scheduledRun is not null && workspace.AccountId.Length > 0) workspace.FinishScheduledRun(scheduledRun.Id, "interrupted", "The app was closed or signed out.");
-        scheduledRun = null; scheduledWorker?.Dispose(); scheduledWorker = null; scheduleHistoryPane = null; scheduleStopButton = null;
+        scheduledRun = null; scheduledWorker?.Dispose(); scheduledWorker = null; scheduleHistoryPane = null;
     }
     async Task StopScheduledRun()
     {
         if (scheduledRun is not { } run || scheduledWorker is not { } active) return;
         scheduleStopped = true; await active.Send(Guid.NewGuid().ToString(), "cancel", new { id = run.Id });
     }
+    async Task StopAllActiveRuns()
+    {
+        if (!HasRunningWork) { ShowNotice("There are no active runs to stop."); return; }
+        var stops = new List<Task> { StopScheduledRun() };
+        if (runId is { } id && worker is { } active)
+            stops.Add(active.Send(Guid.NewGuid().ToString(), "cancel", new { id }));
+        if (sideChat is { } side) stops.Add(side.StopRun());
+        await Task.WhenAll(stops);
+    }
+
+    async Task RunScheduleNow(string id)
+    {
+        if (runId is not null || scheduledRun is not null || installingUpdate)
+            throw new InvalidOperationException("Wait for the current run to finish, or stop it first.");
+        var run = workspace.ClaimScheduledRun(Workspace.Now, id);
+        if (run is not null) await ExecuteSchedule(run);
+        else RefreshScheduleHistory();
+    }
     async Task CheckSchedules()
     {
-        if (workspace.AccountId.Length == 0) return;
+        if (workspace.AccountId.Length == 0 || installingUpdate) return;
         try {
             if (scheduledRun is not null) { workspace.PulseScheduledRun(scheduledRun.Id); return; }
             if (runId is not null || !workspace.ScheduleEnabled) return;
@@ -41,7 +58,6 @@ public sealed partial class MainPage
         var generation = sessionGeneration; var task = run.Task; scheduledRun = run; scheduleStopped = false;
         BeginRunSummary();
         RefreshComposerAction();
-        if (scheduleStopButton is not null) scheduleStopButton.IsEnabled = true;
         activityChatId = run.Chat; RunActivity.Title = "Scheduled task running"; RunActivity.Message = task.Name; RunActivity.IsClosable = false; UpdateActivityVisibility();
         ReloadChats();
         var answer = new System.Text.StringBuilder(); var credential = "";
@@ -91,13 +107,40 @@ public sealed partial class MainPage
                 RefreshComposerAction(); approvalId = null; Approval.IsOpen = false; ClearApprovalDetails();
                 RunActivity.IsClosable = true; UpdateActivityVisibility();
                 if (ReferenceEquals(Body.Content, chatView)) { ReloadChats(); if (chatId == run.Chat) LoadChat(); }
-                if (scheduleStopButton is not null) scheduleStopButton.IsEnabled = false;
                 if (ScheduleShowing) RefreshScheduleHistory();
             }
         }
     }
     const string ScheduleDateFormat = "yyyy-MM-dd, HH:mm";
     static string ScheduleState(string state) => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(state);
+    const double FormWidth = 560;
+    static StackPanel FormPanel()
+    {
+        var form = new StackPanel { Spacing = 16, MaxWidth = FormWidth, HorizontalAlignment = HorizontalAlignment.Left };
+        form.Loaded += (_, _) => {
+            for (var parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(form); parent is not null;
+                 parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent)) {
+                if (parent is not ScrollViewer viewport) continue;
+                void Fit() { if (viewport.ActualWidth > 0) form.Width = Math.Min(FormWidth, viewport.ActualWidth); }
+                Fit();
+                viewport.SizeChanged += Resize;
+                form.Unloaded += Detach;
+                void Resize(object sender, SizeChangedEventArgs args) => Fit();
+                void Detach(object sender, RoutedEventArgs args) {
+                    viewport.SizeChanged -= Resize;
+                    form.Unloaded -= Detach;
+                }
+                break;
+            }
+            foreach (var picker in form.Children.OfType<KronoComboBox>()) {
+                if (!double.IsNaN(picker.Width)) continue;
+                picker.HorizontalAlignment = HorizontalAlignment.Stretch;
+                picker.FillAvailableWidth = true;
+                picker.InvalidateMeasure();
+            }
+        };
+        return form;
+    }
 
     void ShowSchedules(string? selectedId = null, bool editing = false)
     {
@@ -118,12 +161,12 @@ public sealed partial class MainPage
         }
         ShowContext(sidebar);
 
-        var panel = new StackPanel { Spacing = 16, MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left };
+        var panel = FormPanel();
         panel.Children.Add(Heading(editing ? selected?.Name ?? "New scheduled task" : selected?.Name ?? "Scheduled tasks"));
         if (!editing) {
             if (selected is { } task) {
                 var recurrence = task.Recurrence switch {
-                    "daily" => "Daily", "interval" => $"Every {task.IntervalMinutes} minutes", _ => "Once"
+                    "daily" => "Daily", "interval" => $"Every {task.IntervalMinutes} minutes", "custom" => task.Rule ?? "Custom", _ => "Once"
                 };
                 if (task.Recurrence != "once" && task.RunLimit is { } maximum) recurrence += $" · Up to {maximum} runs";
                 var next = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(task.NextRun),
@@ -134,6 +177,7 @@ public sealed partial class MainPage
                 panel.Children.Add(Markdown(task.Prompt));
                 var taskActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 taskActions.Children.Add(Button("Edit task", () => ShowSchedules(task.Id, true)));
+                taskActions.Children.Add(Button("Run now", () => RunScheduleNow(task.Id)));
                 if (task.State is "active" or "paused") taskActions.Children.Add(Button(task.State == "paused" ? "Resume task" : "Pause task", () => {
                     workspace.SetTaskState(task.Id, task.State == "paused" ? "active" : "paused"); ShowSchedules(task.Id);
                 }));
@@ -152,9 +196,7 @@ public sealed partial class MainPage
                 enabled.Toggled += (_, _) => workspace.SetSetting("native.scheduleEnabled", enabled.IsOn ? "true" : "false");
                 panel.Children.Add(enabled);
             }
-            scheduleStopButton = Button("Stop active run", StopScheduledRun);
-            scheduleStopButton.IsEnabled = scheduledRun is not null;
-            panel.Children.Add(scheduleStopButton);
+            if (selected is null) panel.Children.Add(Button("Stop all active runs", StopAllActiveRuns));
             scheduleHistoryPane = new StackPanel { Spacing = 8 };
             panel.Children.Add(Heading("Run history"));
             AutomationProperties.SetAutomationId(scheduleHistoryPane, "ScheduleHistory");
@@ -165,7 +207,7 @@ public sealed partial class MainPage
             return;
         }
 
-        var title = Field("Task name", "ScheduleName", 100); var prompt = Field("Prompt", "SchedulePrompt", 32000); prompt.AcceptsReturn = true; prompt.MinHeight = 72; prompt.TextWrapping = TextWrapping.Wrap;
+        var title = Field("Task name", "ScheduleName", 100); var prompt = Field("Prompt", "SchedulePrompt", 32000); prompt.AcceptsReturn = true; prompt.MinHeight = 150; prompt.MaxHeight = 310; prompt.TextWrapping = TextWrapping.Wrap;
         var first = Field("First run (year-month-day, hour:minute)", "ScheduleFirstRun", 17);
         var interval = new NumberBox { Header = "Repeat every (minutes)", Minimum = 1, Maximum = 10080, Value = 5, MinWidth = 180 };
         var zones = TimeZoneInfo.GetSystemTimeZones().ToArray();
@@ -179,14 +221,17 @@ public sealed partial class MainPage
         var modelField = new KronoComboBox { Header = "Model", PlaceholderText = "Choose an available model" };
         AutomationProperties.SetAutomationId(modelField, "ScheduleModel");
         var limit = new NumberBox { Header = "Total runs (0 means no limit)", Minimum = 0, Maximum = 10000, Value = 0 };
+        var rule = Field("RRULE", "ScheduleRRule", 1024);
+        rule.PlaceholderText = "FREQ=WEEKLY;BYDAY=MO,WE";
         KronoInputMotion.Attach(interval);
         KronoInputMotion.Attach(limit);
         void ShowRecurrence(string value)
         {
             interval.Visibility = value == "interval" ? Visibility.Visible : Visibility.Collapsed;
+            rule.Visibility = value == "custom" ? Visibility.Visible : Visibility.Collapsed;
             limit.Visibility = value == "once" ? Visibility.Collapsed : Visibility.Visible;
         }
-        var repeat = Choices("Repeat", ["once","interval","daily"], "once", ShowRecurrence);
+        var repeat = Choices("Repeat", ["once","interval","daily","custom"], "once", ShowRecurrence);
         var jobMode = Choices("Task mode", ["chat","plan","agent","goal"], "agent", _ => { });
         var jobPermissions = Choices("Task permissions", ["ask","project","full"], "ask", _ => { });
         jobPermissions.SelectionChanged += (_, _) => MarkFullAccess(jobPermissions, jobPermissions.SelectedItem?.ToString() ?? "ask");
@@ -200,10 +245,11 @@ public sealed partial class MainPage
         void Load() {
             title.Text = selected?.Name ?? ""; prompt.Text = selected?.Prompt ?? "";
             var zoneId = selected?.TimeZone ?? TimeZoneInfo.Local.Id; zone.SelectedIndex = Math.Max(0, Array.FindIndex(zones, t => t.Id == zoneId));
-            var clock = selected is null ? DateTimeOffset.Now.AddMinutes(5) : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(selected.NextRun), zones[zone.SelectedIndex]); first.Text = clock.ToString(ScheduleDateFormat, CultureInfo.InvariantCulture);
+            var clock = selected is null ? DateTimeOffset.Now.AddMinutes(5) : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(selected.RuleStart ?? selected.NextRun), zones[zone.SelectedIndex]); first.Text = clock.ToString(ScheduleDateFormat, CultureInfo.InvariantCulture);
             providerChoice.SelectedIndex = Math.Max(0, Array.IndexOf(providerIds, selected?.Provider ?? provider));
             repeat.SelectedItem = selected?.Recurrence ?? "once"; interval.Value = selected?.IntervalMinutes ?? 5;
             limit.Value = selected?.RunLimit ?? 0;
+            rule.Text = selected?.Rule ?? "";
             ShowRecurrence(repeat.SelectedItem?.ToString() ?? "once");
             jobMode.SelectedItem = selected?.Mode ?? "agent"; jobPermissions.SelectedItem = selected?.Permissions ?? "ask";
             projectChoice.SelectedIndex = selected?.Project is { } id ? projects.FindIndex(p => p["id"]?.ToString() == id) + 1 : 0;
@@ -213,21 +259,22 @@ public sealed partial class MainPage
         panel.Children.Add(NativeMarkdown.Editor(prompt, workspace));
         panel.Children.Add(Heading("When to run"));
         panel.Children.Add(first);
+        panel.Children.Add(zone);
         panel.Children.Add(repeat);
         panel.Children.Add(interval);
+        panel.Children.Add(rule);
         panel.Children.Add(limit);
+        panel.Children.Add(Heading("Conversation"));
         panel.Children.Add(target);
         panel.Children.Add(conversation);
-        var advanced = new StackPanel { Spacing = 8 };
-        advanced.Children.Add(zone);
-        advanced.Children.Add(projectChoice);
-        advanced.Children.Add(jobMode);
-        advanced.Children.Add(jobPermissions);
         var modelSettings = new StackPanel { Spacing = 8 };
+        modelSettings.Children.Add(Heading("Model"));
         modelSettings.Children.Add(providerChoice);
         modelSettings.Children.Add(modelField);
-        var modelOptions = KronoDesign.Section("Model", modelSettings);
-        AutomationProperties.SetAutomationId(modelOptions, "ScheduleModelOptions");
+        foreach (var picker in modelSettings.Children.OfType<KronoComboBox>()) {
+            picker.FillAvailableWidth = true;
+            picker.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
         int modelRequest = 0;
         async Task RefreshAvailableModels(bool keep = false)
         {
@@ -243,20 +290,23 @@ public sealed partial class MainPage
                 if (request != modelRequest) return;
                 modelField.ItemsSource = ModelChoices(id, models, preferred);
                 modelField.SelectedItem = preferred;
-            } catch (Exception error) { if (request == modelRequest && modelOptions.IsLoaded) Error(error); }
+            } catch (Exception error) { if (request == modelRequest && modelSettings.IsLoaded) Error(error); }
         }
-        modelOptions.Expanding += async (_, _) => await RefreshAvailableModels(true);
         providerChoice.SelectionChanged += async (_, _) => await RefreshAvailableModels();
-        panel.Children.Add(modelOptions);
-        panel.Children.Add(KronoDesign.Section("More options", advanced));
+        panel.Children.Add(modelSettings);
+        var executionHeading = Heading("Execution");
+        panel.Children.Add(executionHeading);
+        panel.Children.Add(projectChoice);
+        panel.Children.Add(jobMode);
+        panel.Children.Add(jobPermissions);
         void RefreshTarget() {
             var existing = target.SelectedIndex == 1;
             conversation.Visibility = existing ? Visibility.Visible : Visibility.Collapsed;
-            modelOptions.Visibility = projectChoice.Visibility = jobMode.Visibility = jobPermissions.Visibility = existing ? Visibility.Collapsed : Visibility.Visible;
+            modelSettings.Visibility = executionHeading.Visibility = projectChoice.Visibility = jobMode.Visibility = jobPermissions.Visibility = existing ? Visibility.Collapsed : Visibility.Visible;
         }
         target.SelectionChanged += (_, _) => RefreshTarget();
         RefreshTarget();
-        modelOptions.IsExpanded = true;
+        modelSettings.Loaded += async (_, _) => await RefreshAvailableModels(true);
         bool saving = false;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         async Task SaveSchedule() {
@@ -284,7 +334,8 @@ public sealed partial class MainPage
             workspace.SaveTask(new(taskId, title.Text, prompt.Text, providerId, chosenModel, selectedMode, permission,
                 projectId, repeat.SelectedItem!.ToString()!, zoneValue.Id,
                 double.IsFinite(interval.Value) ? (int)interval.Value : 5, local.Hour*60+local.Minute, Workspace.ScheduleTime(local, zoneValue).ToUnixTimeMilliseconds(), selected?.State == "paused" ? "paused" : "active",
-                repeat.SelectedItem?.ToString() != "once" && double.IsFinite(limit.Value) && limit.Value >= 1 ? (int)limit.Value : null, chat));
+                repeat.SelectedItem?.ToString() != "once" && double.IsFinite(limit.Value) && limit.Value >= 1 ? (int)limit.Value : null, chat,
+                repeat.SelectedItem?.ToString() == "custom" ? rule.Text.Trim() : null));
             ShowSchedules(taskId); await CheckSchedules();
             } finally { saving = false; }
         }

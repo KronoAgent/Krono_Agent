@@ -83,8 +83,9 @@ public sealed partial class MainPage
 
     void RecordRunCall(RunCall call)
     {
+        if (!runCalls.ContainsKey(call.Id)) runActivityOrder.Add(call.Id);
         runCalls[call.Id] = call;
-        liveWork?.SetCall(call);
+        if (!inTray) liveWork?.SetCall(call);
     }
 
     void RefreshLiveChanges()
@@ -190,12 +191,21 @@ public sealed partial class MainPage
     {
         readonly TextBlock waiting = WorkCaption("Waiting for the first tool call");
         readonly Dictionary<string, TextBlock> statuses = new();
+        readonly Dictionary<string, RunCall> entries = new();
+        readonly Dictionary<string, TextBlock> openReasoning = new();
         internal StackPanel LiveContent { get; } = new() { Spacing = 2 };
 
         internal WorkView() => LiveContent.Children.Add(waiting);
 
         internal void SetCall(RunCall call)
         {
+            if (call.Reasoning is not null) {
+                var first = entries.TryAdd(call.Id, call);
+                entries[call.Id] = call;
+                if (openReasoning.TryGetValue(call.Id, out var text)) text.Text = call.Reasoning;
+                if (first) AddReasoning(call.Id);
+                return;
+            }
             if (statuses.TryGetValue(call.Id, out var existing)) {
                 existing.Text = Status(call);
                 return;
@@ -236,6 +246,23 @@ public sealed partial class MainPage
                     TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FlowDirection = FlowDirection.LeftToRight };
                 AutomationProperties.SetAutomationId(code, "ToolInput-" + call.Id);
                 details.Children.Add(new ScrollViewer { Content = code, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            };
+            LiveContent.Children.Add(row);
+        }
+
+        void AddReasoning(string id)
+        {
+            waiting.Visibility = Visibility.Collapsed;
+            var body = new StackPanel();
+            var row = new KronoSection("Reasoning", body, compact: true);
+            AutomationProperties.SetAutomationId(row, "ModelReasoningBlock");
+            row.Expanding += (_, _) => {
+                if (openReasoning.ContainsKey(id)) return;
+                var text = new TextBlock { Text = entries[id].Reasoning, TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true };
+                AutomationProperties.SetAutomationId(text, "ModelReasoningText");
+                openReasoning.Add(id, text);
+                body.Children.Add(new ScrollViewer { Content = text, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             };
             LiveContent.Children.Add(row);
         }

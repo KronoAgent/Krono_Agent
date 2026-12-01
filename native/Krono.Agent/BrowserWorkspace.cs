@@ -25,6 +25,44 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
     readonly ProgressBar browserLoading = new() { Height = 2, VerticalAlignment = VerticalAlignment.Top,
         Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly HashSet<WebView2> loadingViews = new();
+    readonly HashSet<CoreWebView2DownloadOperation> downloads = new();
+    readonly HashSet<WebView2> suspendingViews = new();
+    readonly HashSet<WebView2> trayHiddenViews = new();
+    bool backgroundMode;
+    internal bool HasActiveDownloads => downloads.Count > 0;
+
+    internal void SetBackgroundMode(bool hidden)
+    {
+        backgroundMode = hidden;
+        foreach (var view in readyViews.ToArray()) {
+            if (hidden) _ = SuspendPassiveView(view);
+            else {
+                view.CoreWebView2?.Resume();
+                if (trayHiddenViews.Remove(view)) view.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
+    async Task SuspendPassiveView(WebView2 view)
+    {
+        if (!backgroundMode || disposed || HasActiveDownloads || !readyViews.Contains(view) ||
+            agentTabs.Any(tab => views.GetValueOrDefault(tab) == view) ||
+            view.CoreWebView2 is not { } core || !suspendingViews.Add(view)) return;
+        try {
+            if (view.Visibility == Visibility.Visible) {
+                trayHiddenViews.Add(view);
+                view.Visibility = Visibility.Collapsed;
+                await Task.Yield();
+            }
+            if (!backgroundMode || !readyViews.Contains(view)) return;
+            await core.TrySuspendAsync();
+            if (!backgroundMode && readyViews.Contains(view)) {
+                core.Resume();
+                if (trayHiddenViews.Remove(view)) view.Visibility = Visibility.Visible;
+            }
+        } catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally { suspendingViews.Remove(view); }
+    }
     readonly HashSet<TabViewItem> closingTabs = new();
     Grid? activePage;
     Task<CoreWebView2Environment>? browserEnvironment;
@@ -171,6 +209,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
                 ResetAgentPage();
             }
             readyViews.Remove(view);
+            trayHiddenViews.Remove(view);
             navigators.Remove(view);
             if (view.CoreWebView2 is not null || initializingViews.Contains(view)) CloseViewWhenIdle(view);
         }
@@ -254,11 +293,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
             iconSlot.Visibility = width >= 10 ? Visibility.Visible : Visibility.Collapsed;
             header.ColumnSpacing = width >= 56 ? 6 : 0;
         };
-        var menu = KronoDesign.CreateMenu();
-        var close = new MenuFlyoutItem { Text = "Close tab" };
-        close.Click += async (_, _) => await RequestBrowserTabClose(tab);
-        menu.Items.Add(close);
-        tab.ContextFlyout = menu;
+        KronoDesign.AttachTabClose(tab, () => RequestBrowserTabClose(tab));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, titleText);
         return (title, icon);
     }
@@ -497,6 +532,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
                 };
 
                 view.CoreWebView2.NavigationCompleted += (sender, args) => {
+                    if (backgroundMode) DispatcherQueue.TryEnqueue(() => _ = SuspendPassiveView(view));
                     if (!views.ContainsKey(tab)) return;
                     if (isAgent && ReferenceEquals(agentView, view)) AgentPageFinished(args.NavigationId, args.IsSuccess);
                     if (navigationInProgress != args.NavigationId) return;
@@ -543,10 +579,22 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
                     });
                 };
                 view.CoreWebView2.DownloadStarting += (_, args) => {
+                    var operation = args.DownloadOperation;
+                    downloads.Add(operation);
+                    operation.StateChanged += DownloadStateChanged;
+                    void DownloadStateChanged(object sender, object args) {
+                        if (operation.State == CoreWebView2DownloadState.InProgress) return;
+                        operation.StateChanged -= DownloadStateChanged;
+                        downloads.Remove(operation);
+                        if (backgroundMode && !HasActiveDownloads) SetBackgroundMode(true);
+                    }
                     args.Cancel = true;
-                    if (!views.ContainsKey(tab)) return;
+                    if (!views.ContainsKey(tab)) { downloads.Remove(operation); operation.StateChanged -= DownloadStateChanged; return; }
                     var deferral = args.GetDeferral();
-                    QueueBrowserConfirmation(view, deferral.Complete, async () => {
+                    QueueBrowserConfirmation(view, () => {
+                        if (args.Cancel) { downloads.Remove(operation); operation.StateChanged -= DownloadStateChanged; }
+                        deferral.Complete();
+                    }, async () => {
                         if (await owner.Confirm("Download file", Path.GetFileName(args.ResultFilePath) + " from " + args.DownloadOperation.Uri) && readyViews.Contains(view))
                             args.Cancel = false;
                     });

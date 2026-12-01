@@ -108,7 +108,6 @@ public sealed partial class MainPage
         icon.Symbol = sideOpen ? Symbol.ClosePane : Symbol.OpenPane;
         var label = sideOpen ? "Close side pane" : WorkspaceHome;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toolsLauncher, label);
-        KronoToolTips.Set(toolsLauncher, label);
     }
 
     double FitSideWidth(double width)

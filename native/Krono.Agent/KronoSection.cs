@@ -65,7 +65,6 @@ internal sealed class KronoSection : Grid
             headerButton.MinHeight = 28;
             headerButton.Padding = new Thickness(6, 2, 6, 2);
             KronoInputMotion.AttachFlatHover(headerButton);
-            KronoToolTips.Set(headerButton, title);
         }
         AutomationProperties.SetName(headerButton, title);
         AutomationProperties.SetName(this, title);

@@ -17,7 +17,7 @@ DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 SetupIconFile=..\native\Krono.Agent\Assets\AppIcon.ico
-UninstallDisplayIcon={app}\KronoAgent.exe
+UninstallDisplayIcon={userappdata}\krono-agent\CurrentAppIcon.ico
 AppModifyPath="{app}\Krono-Repair.exe" /SILENT /SP- /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /KRONOREPAIR=1
 SetupMutex=Local\KronoAgent.Setup
 OutputDir=..\release
@@ -55,6 +55,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "..\release\Krono-InstalledFiles.txt"; Flags: dontcopy
+Source: "..\native\Krono.Agent\Assets\AppIcon.ico"; DestDir: "{userappdata}\krono-agent"; DestName: "CurrentAppIcon.ico"; Flags: onlyifdoesntexist uninsneveruninstall
 #ifdef KronoOffline
 Source: "..\release\Krono-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension; Excludes: "*.pdb,*.map,*.test.js"
 #else
@@ -62,12 +63,12 @@ Source: "{#KronoPayloadUrl}"; DestName: "Krono-Agent-Payload-x64.zip"; DestDir: 
 #endif
 
 [Icons]
-Name: "{userprograms}\Krono Agent\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\Krono Agent\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; IconFilename: "{userappdata}\krono-agent\CurrentAppIcon.ico"
+Name: "{userdesktop}\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; IconFilename: "{userappdata}\krono-agent\CurrentAppIcon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\KronoAgent.exe"; Description: "Launch Krono Agent"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsAppUpdate
+Filename: "{app}\KronoAgent.exe"; Parameters: "{code:UpdateLaunchArgs}"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsAppUpdate
 
 [UninstallDelete]
 Type: files; Name: "{app}\Krono-Repair.exe"
@@ -107,6 +108,13 @@ end;
 function IsAppUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:KRONOUPDATE|0}') = '1';
+end;
+
+function UpdateLaunchArgs(Param: String): String;
+begin
+  Result := '';
+  if ExpandConstant('{param:KRONOBACKGROUND|0}') = '1' then
+    Result := '--tray';
 end;
 
 procedure PinStartShortcut;

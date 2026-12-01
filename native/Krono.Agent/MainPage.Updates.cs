@@ -13,6 +13,7 @@ public sealed partial class MainPage
     const string InstallerName = "Krono-Agent-Setup-x64.exe";
     static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(4) };
+    readonly DispatcherTimer trayUpdateTimer = new() { Interval = TimeSpan.FromSeconds(20) };
     readonly CancellationTokenSource updateLifetime = new();
     readonly record struct AvailableUpdate(Version Version, Uri Url, long Size, string Hash);
     AvailableUpdate? availableUpdate;
@@ -22,15 +23,62 @@ public sealed partial class MainPage
     int? updateDownloadPercent;
     bool installingUpdate;
     bool checkingUpdate, showUpdateCheckResult, updateInProgress;
+    bool inTray;
+    long trayIdleSince;
+    long lastAutomaticUpdateAttempt;
     static Version InstalledVersion => typeof(MainPage).Assembly.GetName().Version ?? new Version(0, 0);
     bool HasRunningWork => runId is not null || scheduledRun is not null || sideChat?.IsRunning == true;
-    internal bool HasBackgroundWork => HasRunningWork || updateInProgress;
+    internal bool HasBackgroundWork => HasRunningWork || updateInProgress || terminal?.HasRunningCommands == true || browser?.HasActiveDownloads == true;
+    bool CanInstallFromTray => inTray && MainWindow.Instance?.AppWindow.IsVisible == false && workspace.AccountId.Length > 0 &&
+        workspace.Setting("native.automaticUpdates") != "false" && !HasRunningWork && worker?.HasPendingRequests != true &&
+        terminal?.HasRunningCommands != true && browser?.HasActiveDownloads != true && syncRun is null && !refreshingSession &&
+        !pickingAttachment && !Approval.IsOpen && CanUpdateInPlace;
+    static bool CanUpdateInPlace { get; } = IsInstalledApplication();
+
+    static bool IsInstalledApplication()
+    {
+        if (Environment.GetEnvironmentVariable("KRONO_USER_DATA") is not null) return false;
+        try {
+            return Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\KronoAgent_is1", "InstallLocation", null) is string installed &&
+                string.Equals(Path.TrimEndingDirectorySeparator(installed), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase);
+        } catch (System.Security.SecurityException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    internal void SetTrayMode(bool hidden)
+    {
+        inTray = hidden;
+        trayIdleSince = 0;
+        if (hidden) {
+            PauseGames("Krono was hidden to the tray");
+            trayUpdateTimer.Start();
+            streamTimer.Stop();
+            workClock.Stop();
+        } else trayUpdateTimer.Stop();
+        browser?.SetBackgroundMode(hidden);
+        terminal?.SetBackgroundMode(hidden);
+        sideChat?.SetBackgroundMode(hidden);
+        if (!hidden) {
+            if (runId is not null) { streamTimer.Start(); if (liveWork is not null) workClock.Start(); }
+            if (liveWork is not null) foreach (var id in runActivityOrder) liveWork.SetCall(runCalls[id]);
+            if (streamDirty) FlushStream();
+        }
+    }
 
     void InitializeUpdates()
     {
         Loaded += async (_, _) => { updateTimer.Start(); await CheckUpdates(); };
         updateTimer.Tick += async (_, _) => await CheckUpdates();
-        Unloaded += (_, _) => { updateTimer.Stop(); updateLifetime.Cancel(); DeleteDownload(downloadedInstaller); };
+        trayUpdateTimer.Tick += (_, _) => {
+            if (!CanInstallFromTray) { trayIdleSince = 0; return; }
+            if (updateInProgress) return;
+            if (trayIdleSince == 0) trayIdleSince = Stopwatch.GetTimestamp();
+            if (availableUpdate is null || Stopwatch.GetElapsedTime(trayIdleSince) < TimeSpan.FromMinutes(5) ||
+                lastAutomaticUpdateAttempt != 0 && Stopwatch.GetElapsedTime(lastAutomaticUpdateAttempt) < TimeSpan.FromMinutes(30)) return;
+            lastAutomaticUpdateAttempt = Stopwatch.GetTimestamp();
+            UpdateAction(unattended: true);
+        };
+        Unloaded += (_, _) => { updateTimer.Stop(); trayUpdateTimer.Stop(); updateLifetime.Cancel(); DeleteDownload(downloadedInstaller); };
     }
 
     void AddUpdateSettings(StackPanel panel)
@@ -38,6 +86,15 @@ public sealed partial class MainPage
         var version = InstalledVersion.ToString(3);
         panel.Children.Add(new TextBlock { Text = "Krono Agent " + version });
         panel.Children.Add(Button("Check for updates", async () => await CheckUpdates(true)));
+        var automatic = KronoDesign.Toggle("Automatic updates", workspace.Setting("native.automaticUpdates") != "false");
+        AutomationProperties.SetAutomationId(automatic, "AutomaticUpdates");
+        automatic.Toggled += (_, _) => {
+            workspace.SetSetting("native.automaticUpdates", automatic.IsOn ? "true" : "false");
+            trayIdleSince = 0;
+        };
+        panel.Children.Add(automatic);
+        panel.Children.Add(new TextBlock { Text = "Krono checks for updates while open. It installs them after five idle minutes in the tray and restarts there.",
+            TextWrapping = TextWrapping.Wrap, Opacity = .75 });
         settingsUpdateButton = new Button { Style = (Style)Application.Current.Resources["KronoPrimaryButton"] };
         settingsUpdateButton.Click += (_, _) => UpdateAction();
         panel.Children.Add(settingsUpdateButton);
@@ -114,9 +171,9 @@ public sealed partial class MainPage
         }
     }
 
-    async void UpdateAction()
+    async void UpdateAction(bool unattended = false)
     {
-        if (updateInProgress || availableUpdate is not { } update) return;
+        if (updateInProgress || availableUpdate is not { } update || unattended && !CanInstallFromTray) return;
         updateInProgress = true;
         RefreshUpdateButton();
         try {
@@ -124,6 +181,7 @@ public sealed partial class MainPage
             updateDownloadPercent = null;
             RefreshUpdateButton();
             updateLifetime.Token.ThrowIfCancellationRequested();
+            if (unattended && !CanInstallFromTray) { lastAutomaticUpdateAttempt = 0; return; }
             var window = MainWindow.Instance ?? throw new InvalidOperationException("Krono Agent is closing.");
             installingUpdate = true;
             RefreshUpdateButton();
@@ -131,12 +189,13 @@ public sealed partial class MainPage
             foreach (var argument in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/SP-", "/NORESTART",
                 "/NORESTARTAPPLICATIONS", "/CLOSEAPPLICATIONS", "/KRONOUPDATE=1", $"/KRONOPID={Environment.ProcessId}" })
                 setupInfo.ArgumentList.Add(argument);
+            if (unattended) setupInfo.ArgumentList.Add("/KRONOBACKGROUND=1");
             using var setup = Process.Start(setupInfo);
             if (setup is null) throw new InvalidOperationException("The update installer could not be started.");
             downloadedInstaller = null; // The setup process still needs the file.
             window.CloseApproved();
         } catch (Exception error) {
-            if (!updateLifetime.IsCancellationRequested) Error(error);
+            if (!updateLifetime.IsCancellationRequested && !unattended) Error(error);
         } finally {
             updateInProgress = installingUpdate = false;
             updateDownloadPercent = null;

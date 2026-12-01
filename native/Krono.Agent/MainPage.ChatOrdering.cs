@@ -289,6 +289,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(selector, "ChatProjectSelector");
         var flyout = new Flyout {
             Content = selector, Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            OverlayInputPassThroughElement = XamlRoot?.Content,
             FlyoutPresenterStyle = (Style)Application.Current.Resources["KronoPopoverPresenter"]
         };
         chatProjectFlyout = flyout;

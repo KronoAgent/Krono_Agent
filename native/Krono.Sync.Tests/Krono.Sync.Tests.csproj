@@ -15,6 +15,7 @@
     <Compile Include="..\Krono.Agent\Workspace.SideChats.cs" Link="Workspace.SideChats.cs" />
     <Compile Include="..\Krono.Agent\SyncMerge.cs" Link="SyncMerge.cs" />
     <Compile Include="..\Krono.Agent\Workspace.Schedule.cs" Link="Workspace.Schedule.cs" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
     <Compile Include="..\Krono.Agent\TextAttachment.cs" Link="TextAttachment.cs" />
     <Content Include="..\..\src\db\schema.sql" Link="Engine\schema.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

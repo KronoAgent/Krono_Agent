@@ -10,6 +10,7 @@ public sealed class AgentWorker : IDisposable
 {
     private readonly Process process;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> pending = new();
+    internal bool HasPendingRequests => !pending.IsEmpty;
     public event Action<string, string, JsonNode?>? Event;
     internal Func<string, JsonNode, Task<object>>? BrowserRequest { get; set; }
     internal Action<JsonNode>? PluginCredentialsChanged { get; set; }

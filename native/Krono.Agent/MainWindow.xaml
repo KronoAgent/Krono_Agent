@@ -17,7 +17,7 @@
 
         <Grid Background="{ThemeResource KronoSidebar}" x:Name="AppTitleBar" Height="36">
                 <StackPanel Orientation="Horizontal" Spacing="12" Margin="15,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
-                    <Image Width="14" Height="14" VerticalAlignment="Center"><Image.Source><SvgImageSource UriSource="ms-appx:///Assets/Krono.svg"/></Image.Source></Image>
+                    <Image x:Name="WindowLogo" Width="14" Height="14" VerticalAlignment="Center"><Image.Source><SvgImageSource UriSource="ms-appx:///Assets/Krono.svg"/></Image.Source></Image>
                     <TextBlock Text="Krono Agent" FontFamily="{ThemeResource KronoTextFont}" FontSize="12" VerticalAlignment="Center"/>
                     <StackPanel x:Name="NavigationButtons" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
                         <Button x:Name="AppBack" Style="{StaticResource KronoTitleNavigationButton}" IsEnabled="False"

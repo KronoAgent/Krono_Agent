@@ -80,7 +80,7 @@ export interface Tool {
 }
 
 export interface CompletionChunk {
-  type: 'text' | 'tool_call' | 'done' | 'error' | 'provider_state'
+  type: 'text' | 'reasoning' | 'tool_call' | 'done' | 'error' | 'provider_state'
   content?: string
   providerState?: Record<string, unknown>
   toolCall?: ToolCall

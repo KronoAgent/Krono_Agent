@@ -35,8 +35,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) => {
             if (closeApproved || !tray.IsAvailable || Environment.GetEnvironmentVariable("KRONO_SMOKE_CLOSE_WINDOW") == "1") return;
             args.Cancel = true;
-            if (RootFrame.Content is MainPage page) page.PauseGames("Krono was hidden to the tray");
-            AppWindow.Hide();
+            HideToTray();
         };
         systemColors.ColorValuesChanged += OnSystemColorsChanged;
         Activated += (_, args) => {
@@ -54,9 +53,17 @@ public sealed partial class MainWindow : Window
     {
         if (RootFrame.Content is MainPage page) page.RefreshSystemAppearance();
         if (!AppWindow.IsVisible) AppWindow.Show();
+        if (RootFrame.Content is MainPage visiblePage) visiblePage.SetTrayMode(false);
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         Activate();
+    }
+
+    internal void HideToTray()
+    {
+        if (!tray.IsAvailable) return;
+        AppWindow.Hide();
+        if (RootFrame.Content is MainPage page) page.SetTrayMode(true);
     }
 
     internal ElementTheme SystemAppearance
@@ -96,6 +103,7 @@ public sealed partial class MainWindow : Window
     public void ShowHalloween(bool enabled)
     {
         HalloweenTrim.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        ApplyThemeIcon(enabled);
         UpdateCaptionColors();
     }
 

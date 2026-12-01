@@ -4,10 +4,11 @@ using Windows.Foundation;
 
 namespace Krono_Agent;
 
-// The project and model buttons take their label's width until the toolbar runs out of room.
+// Reserve the same widths for both pickers, then shrink them evenly when space is tight.
 sealed class ComposerOptionsPanel : Panel
 {
     const double Spacing = 5;
+    const double PickerWidth = 160;
     const double PickerWidthFloor = 56;
     readonly List<(Control Control, double Width, bool IsPicker)> options = new(5);
 
@@ -17,8 +18,7 @@ sealed class ComposerOptionsPanel : Panel
         foreach (var control in Children.OfType<Control>()) {
             if (control.Visibility == Visibility.Collapsed) continue;
             var isPicker = double.IsPositiveInfinity(control.MaxWidth);
-            control.Measure(new Size(control.MaxWidth, available.Height));
-            options.Add((control, isPicker ? control.DesiredSize.Width : control.MaxWidth, isPicker));
+            options.Add((control, isPicker ? PickerWidth : control.MaxWidth, isPicker));
         }
 
         var width = 0d;

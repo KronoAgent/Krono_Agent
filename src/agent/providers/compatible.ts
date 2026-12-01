@@ -66,6 +66,9 @@ export class CompatibleProvider implements ProviderAdapter {
       for await (const chunk of stream) {
         const choice = chunk.choices[0]
         if (!choice) continue
+        const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
+        const reasoning = delta.reasoning_content ?? delta.reasoning
+        if (typeof reasoning === 'string' && reasoning) yield { type: 'reasoning', content: reasoning }
         if (choice.delta.content) yield { type: 'text', content: choice.delta.content }
         for (const delta of choice.delta.tool_calls || []) {
           const call = calls.get(delta.index) || { id: '', name: '', arguments: '' }

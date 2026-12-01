@@ -338,6 +338,7 @@ public sealed partial class MainPage
         var flyout = new Flyout {
             Content = panel,
             FlyoutPresenterStyle = (Style)Application.Current.Resources["KronoPopoverPresenter"],
+            OverlayInputPassThroughElement = XamlRoot?.Content,
             Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft
         };
         flyout.Closed += (_, _) => {

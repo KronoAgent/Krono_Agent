@@ -493,6 +493,8 @@ public sealed partial class MainPage : Page
             chatHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             chatHeader.Children.Add(offlineStatus);
             toolsLauncher = HistoryAction(WorkspaceHome, new SymbolIcon(Symbol.OpenPane), ToggleWorkspace);
+            KronoToolTips.Set(toolsLauncher, "Side panel");
+            toolsLauncher.Margin = new Thickness(4, 4, 5, 3);
             AutomationProperties.SetAutomationId(toolsLauncher, "ToolsWorkspaceLauncher");
             toolsLauncher.Visibility = Visibility.Collapsed;
             toolsLauncher.HorizontalAlignment = HorizontalAlignment.Right;
@@ -591,6 +593,9 @@ public sealed partial class MainPage : Page
             actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             actions.Children.Add(toolbar);
+            var compactPermissions = new Grid { Visibility = Visibility.Collapsed };
+            Grid.SetRow(compactPermissions, 1);
+            actions.Children.Add(compactPermissions);
             var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
             void KeepClearOfPumpkin() =>
                 primaryActions.Margin = new Thickness(0, 0, HalloweenPumpkin.Visibility == Visibility.Visible ? 16 : 0, 0);
@@ -600,9 +605,25 @@ public sealed partial class MainPage : Page
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
             actions.Children.Add(primaryActions);
+            bool compactToolbar = false;
             actions.SizeChanged += (_, args) => {
                 if (args.PreviousSize.Width == args.NewSize.Width) return;
                 var compact = args.NewSize.Width < 365;
+                if (compactToolbar == compact) return;
+                compactToolbar = compact;
+                if (compact) {
+                    toolbar.Children.Remove(permissionBox);
+                    compactPermissions.Children.Add(permissionBox);
+                    permissionBox.HorizontalAlignment = HorizontalAlignment.Left;
+                    permissionBox.Width = 125;
+                    compactPermissions.Visibility = Visibility.Visible;
+                } else {
+                    compactPermissions.Children.Remove(permissionBox);
+                    compactPermissions.Visibility = Visibility.Collapsed;
+                    permissionBox.ClearValue(FrameworkElement.WidthProperty);
+                    permissionBox.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    toolbar.Children.Insert(1, permissionBox);
+                }
                 Grid.SetColumnSpan(toolbar, compact ? 2 : 1);
                 Grid.SetRow(primaryActions, compact ? 1 : 0);
                 actions.RowSpacing = compact ? 4 : 0;
@@ -922,7 +943,7 @@ public sealed partial class MainPage : Page
         var pages = new Dictionary<string, StackPanel>();
         StackPanel AddCategory(string name)
         {
-            var section = new StackPanel { Spacing = 16, MaxWidth = 650, HorizontalAlignment = HorizontalAlignment.Left };
+            var section = FormPanel();
             section.Children.Add(Heading(name));
             pages.Add(name, section);
             return section;

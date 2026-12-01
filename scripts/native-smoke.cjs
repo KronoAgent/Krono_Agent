@@ -255,8 +255,10 @@ const server = http.createServer((request, response) => {
       if (lastUser === 'NATIVE_ACTIVITY_PROOF') {
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-activity-write')
         if (result) {
+          response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
           setTimeout(() => complete(response, '\n\n**Activity fixture completed.**'), 1600)
         } else {
+          response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '## Streaming activity heading\n\n' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: {
             type: 'function_call', call_id: 'native-activity-write', name: 'write_file',

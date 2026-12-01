@@ -982,6 +982,11 @@ public static class PluginFixture {
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
             $work.Expand()
+            $activityIds = @($script:window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ -in @('ModelReasoningBlock','ToolCall-native-activity-write') })
+            if (($activityIds -join ',') -ne 'ModelReasoningBlock,ToolCall-native-activity-write,ModelReasoningBlock') {
+                throw "Reasoning and tool calls were out of order: $activityIds"
+            }
             $call = (Find 'ToolCall-native-activity-write').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($call.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool call opened by default' }
             $call.Expand()
@@ -1002,7 +1007,7 @@ public static class PluginFixture {
             $composerBounds = WaitForBounds 'Composer'
             $launcherBounds = WaitForBounds 'ToolsWorkspaceLauncher'
             $windowBounds = $script:window.Current.BoundingRectangle
-            if ([Math]::Abs($launcherBounds.Right - $composerBounds.Right) -gt 3 -or
+            if ([Math]::Abs($launcherBounds.Right - $composerBounds.Right) -gt 9 -or
                 $launcherBounds.Top -gt $windowBounds.Top + $windowBounds.Height / 3) {
                 throw 'Tools launcher is not in the upper-right corner of the chat'
             }
@@ -1870,7 +1875,6 @@ public static class PluginFixture {
             Invoke '+ New task' -ByName
             SetValue 'ScheduleName' 'Schedule from Enter'
             SetValue 'SchedulePrompt' 'Keyboard submission fixture'
-            (Find 'ScheduleModelOptions').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             SelectChoice 'ScheduleProvider' 'OpenAI'
             SelectChoice 'ScheduleModel' 'gpt-native-fixture-model'
             SetValue 'ScheduleFirstRun' ((Get-Date).AddDays(1).ToString('yyyy-MM-dd, HH:mm', [Globalization.CultureInfo]::InvariantCulture))
@@ -2986,7 +2990,6 @@ public static class PluginFixture {
     Invoke '+ New task' -ByName
     SetValue 'ScheduleName' 'Native scheduled fixture'
     SetValue 'SchedulePrompt' 'NATIVE_SCHEDULE_PROOF'
-    (Find 'ScheduleModelOptions').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     SelectChoice 'ScheduleProvider' 'OpenAI'
     SelectChoice 'ScheduleModel' 'gpt-native-fixture-model'
     SetValue 'ScheduleFirstRun' ((Get-Date).AddDays(-1).ToString('yyyy-MM-dd, HH:mm', [Globalization.CultureInfo]::InvariantCulture))

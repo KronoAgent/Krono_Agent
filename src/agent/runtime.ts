@@ -136,6 +136,7 @@ export class AgentRuntime {
         if (config.signal?.aborted) throw new Error('Run cancelled')
         if (chunk.type === 'error') throw chunk.error || new Error('Provider request failed')
         if (chunk.type === 'provider_state') { providerState = chunk.providerState; continue }
+        if (chunk.type === 'reasoning') { yield { ...chunk, content: redact(chunk.content) }; continue }
         if (chunk.type === 'text') text += chunk.content ?? ''
         if (chunk.type === 'tool_call' && chunk.toolCall) pending.push(chunk.toolCall)
         else if (chunk.type !== 'done') yield chunk

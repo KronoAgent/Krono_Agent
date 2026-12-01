@@ -72,5 +72,6 @@ public partial class App : Application
         activation.Activated += (_, _) => dispatcher.TryEnqueue(() => window?.RestoreFromTray());
         window = new MainWindow();
         window.Activate();
+        if (Environment.GetCommandLineArgs().Contains("--tray", StringComparer.Ordinal)) window.HideToTray();
     }
 }

@@ -250,6 +250,12 @@ public sealed class KronoComboBox : ComboBox
 
     protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
     {
+        const double standardWidth = 280;
+        var width = FillAvailableWidth && double.IsFinite(availableSize.Width) ? availableSize.Width : Math.Min(availableSize.Width, standardWidth);
+        if (!KeepOptionsWide) {
+            var standard = base.MeasureOverride(new Windows.Foundation.Size(width, availableSize.Height));
+            return new Windows.Foundation.Size(width, standard.Height);
+        }
         var probe = new TextBlock { FontFamily = FontFamily, FontSize = FontSize, FontWeight = FontWeight,
             FontStyle = FontStyle, FontStretch = FontStretch };
         var unlimited = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
@@ -271,10 +277,11 @@ public sealed class KronoComboBox : ComboBox
 
         const double arrowWidth = 32;
         naturalWidth = Math.Ceiling(widest + Padding.Left + Padding.Right + BorderThickness.Left + BorderThickness.Right + arrowWidth);
-        var width = Math.Min(availableSize.Width, naturalWidth);
         var desired = base.MeasureOverride(new Windows.Foundation.Size(width, availableSize.Height));
         return new Windows.Foundation.Size(width, desired.Height);
     }
+
+    internal bool FillAvailableWidth { get; set; }
 
     void ShowEmptyMenu()
     {

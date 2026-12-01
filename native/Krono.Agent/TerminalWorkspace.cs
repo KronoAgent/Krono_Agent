@@ -20,6 +20,16 @@ public sealed class TerminalWorkspace : Grid, IDisposable
     readonly HashSet<string> closing = new();
     bool hasOpened;
     bool disposed;
+    bool backgroundMode;
+    internal bool HasRunningCommands => terminals.Values.Any(terminal => terminal.CommandRunning);
+
+    internal void SetBackgroundMode(bool hidden)
+    {
+        backgroundMode = hidden;
+        if (hidden) renderTimer.Stop();
+        else if (tabs.SelectedItem is TabViewItem { Tag: string id } && terminals.TryGetValue(id, out var terminal) && terminal.NeedsRender)
+            Render(terminal);
+    }
 
     sealed class Session(TabViewItem tab, TextBox screen)
     {
@@ -28,6 +38,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
         public TerminalBuffer Buffer { get; } = new();
         public bool Rendering { get; set; }
         public bool Ready { get; set; }
+        public bool CommandRunning { get; set; }
         public System.Text.StringBuilder? StartupInput { get; set; }
         public bool ScrollQueued { get; set; }
         public bool NeedsRender { get; set; }
@@ -40,7 +51,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
         var frame = new Grid();
         frame.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         frame.RowDefinitions.Add(new RowDefinition());
-        frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Create()));
+        frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Create(), fitAll: true));
         frame.Children.Add(selectedTerminal);
         void PaintContent() => selectedTerminal.Background = KronoDesign.ThemeBrush(TerminalSurface, selectedTerminal.ActualTheme);
         selectedTerminal.Loaded += (_, _) => PaintContent();
@@ -62,17 +73,8 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             if (tabs.SelectedItem is TabViewItem { Tag: string id } && terminals.TryGetValue(id, out var terminal) && terminal.NeedsRender)
                 Render(terminal);
         };
-        tabs.TabCloseRequested += async (sender, args) => {
-            if (args.Tab is not TabViewItem { Tag: string id } tab || !closing.Add(id)) return;
-            await KronoDesign.FadeTabClose(tab);
-            closing.Remove(id);
-            if (disposed || !terminals.Remove(id, out var terminal)) return;
-            tabs.TabItems.Remove(tab);
-            if (tabs.TabItems.Count == 0) _ = Create();
-            if (terminal.Ready) {
-                try { await worker.Request(Guid.NewGuid().ToString(), "terminal:close", new { id }); }
-                catch (Exception error) when (error is InvalidOperationException or IOException) { /* The shell may have exited while closing. */ }
-            }
+        tabs.TabCloseRequested += async (_, args) => {
+            if (args.Tab is TabViewItem { Tag: string id } tab) await CloseTab(tab, id);
         };
         Loaded += async (_, _) => {
             if (disposed) return;
@@ -86,6 +88,20 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             }
         };
         Unloaded += (_, _) => renderTimer.Stop();
+    }
+
+    async Task CloseTab(TabViewItem tab, string id)
+    {
+            if (!closing.Add(id)) return;
+            await KronoDesign.FadeTabClose(tab);
+            closing.Remove(id);
+            if (disposed || !terminals.Remove(id, out var terminal)) return;
+            tabs.TabItems.Remove(tab);
+            if (tabs.TabItems.Count == 0) _ = Create();
+            if (terminal.Ready) {
+                try { await worker.Request(Guid.NewGuid().ToString(), "terminal:close", new { id }); }
+                catch (Exception error) when (error is InvalidOperationException or IOException) { /* The shell may have exited while closing. */ }
+            }
     }
 
     void FocusInput(Session terminal)
@@ -110,7 +126,9 @@ public sealed class TerminalWorkspace : Grid, IDisposable
         screen.ActualThemeChanged += (_, _) => screen.Background = KronoDesign.ThemeBrush(TerminalSurface, screen.ActualTheme);
         KronoInputMotion.RegisterPaletteRefresh(screen, () => screen.Background = KronoDesign.ThemeBrush(TerminalSurface, screen.ActualTheme));
         var tab = new TabViewItem { Header = name, Tag = id };
-        KronoDesign.StyleTabHeader(tab, TerminalSurface);
+        KronoDesign.StyleTabHeader(tab, TerminalSurface, fitAll: true);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, name);
+        KronoDesign.AttachTabClose(tab, () => CloseTab(tab, id));
         var terminal = new Session(tab, screen) { AgentTranscript = agent };
         screen.Loaded += (_, _) => FocusInput(terminal);
         terminals[id] = terminal;
@@ -123,6 +141,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
     {
         var id = Guid.NewGuid().ToString();
         var terminal = NewSession(id, "PowerShell");
+        terminal.CommandRunning = true;
         terminal.StartupInput = new();
         var screen = terminal.Screen;
         screen.BeforeTextChanging += (_, args) => args.Cancel = !terminal.Rendering;
@@ -183,6 +202,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             if (waiting.Length > 0) await Write(id, terminal, waiting);
         } catch (Exception error) {
             terminal.StartupInput = null;
+            terminal.CommandRunning = false;
             if (terminals.ContainsKey(id)) ShowError(terminal, error);
         }
     }
@@ -194,6 +214,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             if (terminal.StartupInput is { } waiting && input.Length <= 8192 - waiting.Length) waiting.Append(input);
             return;
         }
+        if (input.Contains('\r') || input.Contains('\n')) terminal.CommandRunning = true;
         try { await worker.Request(Guid.NewGuid().ToString(), "terminal:write", new { id, content = input }); }
         catch (Exception error) { if (terminals.ContainsKey(id)) ShowError(terminal, error); }
     }
@@ -246,10 +267,13 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             return;
         }
         if (!terminals.TryGetValue(id, out var terminal)) return;
-        if (type == "terminal") {
+        if (type == "terminal-idle") {
+            terminal.CommandRunning = data?.GetValue<bool>() != true;
+        } else if (type == "terminal") {
             WriteOutput(terminal, data?.ToString() ?? "");
         } else if (type == "terminal-exit") {
             terminal.Ready = false;
+            terminal.CommandRunning = false;
             terminal.StartupInput = null;
             terminal.Screen.IsReadOnly = true;
             terminal.Tab.Header = "PowerShell · exited";
@@ -265,7 +289,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
     {
         terminal.Buffer.Write(text);
         terminal.NeedsRender = true;
-        if (IsLoaded && ReferenceEquals(tabs.SelectedItem, terminal.Tab) && !renderTimer.IsEnabled) renderTimer.Start();
+        if (!backgroundMode && IsLoaded && ReferenceEquals(tabs.SelectedItem, terminal.Tab) && !renderTimer.IsEnabled) renderTimer.Start();
     }
 
     public void Dispose() { disposed = true; renderTimer.Stop(); terminals.Clear(); tabs.TabItems.Clear(); }

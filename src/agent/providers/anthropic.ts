@@ -49,6 +49,7 @@ export class AnthropicProvider implements ProviderAdapter {
       if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') pending.set(event.index, { call: { id: event.content_block.id, name: event.content_block.name, arguments: event.content_block.input as Record<string, unknown> }, json: '' })
       if (event.type === 'content_block_delta') {
         if (event.delta.type === 'text_delta') yield { type: 'text', content: event.delta.text }
+        if (event.delta.type === 'thinking_delta') yield { type: 'reasoning', content: event.delta.thinking }
         if (event.delta.type === 'input_json_delta') { const part = pending.get(event.index); if (part) part.json += event.delta.partial_json }
       }
       if (event.type === 'content_block_stop') {

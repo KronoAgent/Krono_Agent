@@ -8,7 +8,8 @@ internal sealed class TrayIcon : IDisposable
     const uint AddIcon = 0, DeleteIcon = 2, SetVersion = 4;
     const uint ContextMenu = 0x007B, LeftButtonUp = 0x0202, KeySelect = 0x0401;
     const uint OpenCommand = 1, QuitCommand = 2;
-    readonly nint window, icon;
+    readonly nint window;
+    nint icon;
     readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     readonly SubclassProc windowProc;
     readonly Action open, quit;
@@ -37,6 +38,25 @@ internal sealed class TrayIcon : IDisposable
         if (ShellNotifyIcon(SetVersion, ref data)) return;
         ShellNotifyIcon(DeleteIcon, ref data);
         IsAvailable = false;
+    }
+
+    internal void SetIcon(string path)
+    {
+        if (disposed || !hooked) return;
+        var next = LoadImage(0, path, 1, GetSystemMetrics(49), GetSystemMetrics(50), 0x0010);
+        if (next == 0) return;
+        var prior = icon;
+        icon = next;
+        if (IsAvailable) {
+            var data = IconData();
+            data.Flags = 0x0002;
+            if (!ShellNotifyIcon(1, ref data)) {
+                icon = prior;
+                DestroyIcon(next);
+                return;
+            }
+        }
+        if (prior != 0) DestroyIcon(prior);
     }
 
     NotifyIconData IconData() => new() {
