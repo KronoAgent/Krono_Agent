@@ -173,7 +173,7 @@ export class OpenAIProvider implements ProviderAdapter {
     for await (const event of stream) {
       if (event.type === 'response.output_text.delta') yield { type: 'text', content: event.delta }
       if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
-        yield { type: 'tool_call', toolCall: { id: event.item.call_id, name: event.item.name, arguments: JSON.parse(event.item.arguments) } }
+        yield { type: 'tool_call', toolCall: { id: event.item.call_id, name: event.item.name, arguments: JSON.parse(event.item.arguments), rawArguments: event.item.arguments } }
       }
       if (event.type === 'response.completed') {
         const usage = event.response.usage

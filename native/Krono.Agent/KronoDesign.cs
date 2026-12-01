@@ -78,7 +78,6 @@ public static class KronoDesign
         Set(dark, "ButtonBackgroundPointerOver", halloween ? "3B284B" : "293D48");
         Set(dark, "ButtonBackgroundPressed", halloween ? "503460" : "344D59");
         Set(dark, "KronoMuted", halloween ? "FFFFFF" : "9AABBF");
-        Set(dark, "KronoAssistantText", halloween ? "FFAD62" : "FFFFFF");
         Set(dark, "KronoUserBubble", halloween ? "FFAD62" : "8FD7C7");
         Set(dark, "KronoUserBubbleBorder", halloween ? "FFAD62" : "8FD7C7");
         Set(dark, "KronoAccentForeground", halloween ? "FFAD62" : "84E6B1");
@@ -297,7 +296,7 @@ public static class KronoDesign
     const double TabStripInset = 6;
     const double TabWidth = 164;
 
-    internal static void StyleTabHeader(TabViewItem tab, string selectedSurface = "KronoSurface")
+    internal static void StyleTabHeader(TabViewItem tab, string selectedSurface = "KronoSurface", bool fitAll = false)
     {
         tab.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         tab.MinWidth = 12;
@@ -307,6 +306,11 @@ public static class KronoDesign
         tab.Padding = new Thickness(0);
         tab.Resources["TabViewSelectedItemHeaderMargin"] = new Thickness(0);
         tab.Resources["TabViewSelectedItemBorderThickness"] = new Thickness(0);
+        if (fitAll) {
+            tab.Resources["TabViewItemHeaderPadding"] = new Thickness(2, 3, 2, 3);
+            tab.Resources["TabViewItemHeaderPaddingWithCloseButton"] = new Thickness(2, 3, 2, 3);
+            tab.Resources["TabViewItemHeaderPaddingWithoutCloseButton"] = new Thickness(2, 3, 2, 3);
+        }
         var hovered = false;
         var pressed = false;
         Border? face = null;
@@ -334,6 +338,11 @@ public static class KronoDesign
                     if (header.Children.OfType<ContentPresenter>().FirstOrDefault(child => child.Name == "ContentPresenter") is { } title) {
                         title.HorizontalAlignment = HorizontalAlignment.Stretch;
                         title.VerticalAlignment = VerticalAlignment.Center;
+                        if (fitAll) {
+                            void FitTitle() => title.Margin = tab.IsClosable ? new Thickness(0) : new Thickness(-6, 0, -6, 0);
+                            FitTitle();
+                            tab.SizeChanged += (_, _) => FitTitle();
+                        }
                     }
                     face = header.Children.OfType<Border>().FirstOrDefault(child => child.Name == "KronoTabFace");
                     if (face is null) {
@@ -490,7 +499,7 @@ public static class KronoDesign
         };
     }
 
-    internal static Grid CreateTabStrip(TabView tabs, Action addTab, FrameworkElement? commands = null)
+    internal static Grid CreateTabStrip(TabView tabs, Action addTab, FrameworkElement? commands = null, bool fitAll = false)
     {
         tabs.IsAddTabButtonVisible = true;
         tabs.TabStripHeader = new Border { Width = 0 };
@@ -498,7 +507,7 @@ public static class KronoDesign
         tabs.Margin = new Thickness(-2.5, 0, 0, 0);
         tabs.Padding = new Thickness(0, TabStripInset, 0, 0);
         tabs.BorderThickness = new Thickness(0);
-        tabs.TabWidthMode = TabViewWidthMode.Equal;
+        tabs.TabWidthMode = fitAll ? TabViewWidthMode.SizeToContent : TabViewWidthMode.Equal;
         tabs.Resources["TabViewItemMinWidth"] = 12.0;
         tabs.Resources["TabViewItemMaxWidth"] = TabWidth;
         tabs.CloseButtonOverlayMode = TabViewCloseButtonOverlayMode.OnPointerOver;
@@ -510,7 +519,7 @@ public static class KronoDesign
             if (tabs.SelectedItem is TabViewItem selected)
                 selected.DispatcherQueue.TryEnqueue(() => selected.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }));
         }
-        tabs.SelectionChanged += (_, _) => RevealSelection();
+        if (!fitAll) tabs.SelectionChanged += (_, _) => RevealSelection();
         var footer = new StackPanel {
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom, Height = TabHeight,
@@ -523,11 +532,36 @@ public static class KronoDesign
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Clip the tab backgrounds at the shared edge without reserving a separator row.
         var viewport = new Grid();
+        Border? addSlot = null;
+        bool fitQueued = false;
+        void FitTabs()
+        {
+            if (!fitAll || fitQueued) return;
+            fitQueued = tabs.DispatcherQueue.TryEnqueue(() => {
+                fitQueued = false;
+                if (viewport.ActualWidth <= 0 || tabs.TabItems.Count == 0) return;
+                var available = Math.Max(0, viewport.ActualWidth - (addSlot?.ActualWidth > 0 ? addSlot.ActualWidth : TabButtonSize + 6) - 10);
+                var scale = viewport.XamlRoot?.RasterizationScale ?? 1;
+                var pixels = Math.Floor(available * scale);
+                var count = tabs.TabItems.Count;
+                var index = 0;
+                foreach (var item in tabs.TabItems.OfType<TabViewItem>()) {
+                    var width = (Math.Floor((index + 1) * pixels / count) - Math.Floor(index * pixels / count)) / scale;
+                    item.MinWidth = 0;
+                    item.Margin = new Thickness(0);
+                    item.MaxWidth = item.Width = Math.Min(TabWidth, width);
+                    item.IsClosable = width >= 56;
+                    index++;
+                }
+            });
+        }
+        if (fitAll) tabs.TabItemsChanged += (_, _) => FitTabs();
         var clip = new RectangleGeometry();
         viewport.Clip = clip;
         viewport.SizeChanged += (_, args) => {
             clip.Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
-            RevealSelection();
+            if (fitAll) FitTabs();
+            else RevealSelection();
         };
         viewport.Children.Add(tabs);
         header.Children.Add(viewport);
@@ -550,7 +584,15 @@ public static class KronoDesign
                 if (add.Parent is Border addCell) {
                     addCell.Height = TabHeight;
                     addCell.Padding = new Thickness(3, 0, 3, 0);
+                    addSlot = addCell;
                 }
+            }
+            if (fitAll) {
+                foreach (var scroll in KronoInputMotion.Descendants(strip).OfType<ScrollViewer>()) {
+                    scroll.HorizontalScrollMode = ScrollMode.Disabled;
+                    scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                }
+                FitTabs();
             }
             if (KronoInputMotion.Descendants(strip).OfType<ScrollContentPresenter>()
                 .FirstOrDefault(part => part.Name == "ScrollContentPresenter") is { } presenter)

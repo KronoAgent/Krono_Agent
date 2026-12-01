@@ -81,7 +81,7 @@ export class CompatibleProvider implements ProviderAdapter {
       for (const call of calls.values()) {
         const args: unknown = JSON.parse(call.arguments || '{}')
         if (!call.id || !call.name || !args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid tool call')
-        yield { type: 'tool_call', toolCall: { id: call.id, name: call.name, arguments: args as Record<string, unknown> } }
+        yield { type: 'tool_call', toolCall: { id: call.id, name: call.name, arguments: args as Record<string, unknown>, rawArguments: call.arguments || '{}' } }
       }
       yield { type: 'done' }
     } catch (error) {

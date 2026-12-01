@@ -1,7 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Input;
 using System.Text.Json.Nodes;
 
@@ -17,6 +18,9 @@ public sealed partial class MainPage
     SideChatPanel? sideChat;
     bool sideOpen;
     int sideTransition;
+    readonly TranslateTransform sideSlide = new();
+    Storyboard? sideMotion;
+    RectangleGeometry? splitClip;
     double? resizePreview;
     double? preferredSideWidth;
 
@@ -58,7 +62,9 @@ public sealed partial class MainPage
         if (changed) UpdateToolsLauncher(chatId is not null && renderedEntries.Count > 0);
         if (!changed && visible) return;
         var transition = ++sideTransition;
-        var visual = ElementCompositionPreview.GetElementVisual(SideSurface);
+        sideMotion?.Stop();
+        sideMotion = null;
+        SideSurface.RenderTransform = sideSlide;
         if (visible) {
             preferredSideWidth ??= double.TryParse(workspace.Setting("native.sideWidth"), out var saved) && double.IsFinite(saved) ? saved : 380;
             SideGrip.Visibility = SideSurface.Visibility = Visibility.Visible;
@@ -69,18 +75,28 @@ public sealed partial class MainPage
             SideGrip.Visibility = Visibility.Collapsed;
             ClearSideResize();
         }
-        visual.StopAnimation("Opacity");
-        visual.Opacity = 1;
+        SideSurface.Opacity = 1;
+        sideSlide.X = 0;
         if (changed && animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) {
-            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
-            fade.Duration = TimeSpan.FromMilliseconds(130);
-            fade.InsertKeyFrame(0, visible ? 0 : 1);
-            fade.InsertKeyFrame(1, visible ? 1 : 0);
-            visual.StartAnimation("Opacity", fade);
-            if (!visible) await Task.Delay(fade.Duration);
+            var distance = SideColumn.Width.Value;
+            var duration = TimeSpan.FromMilliseconds(210);
+            var slide = new DoubleAnimation {
+                From = visible ? distance : 0, To = visible ? 0 : distance, Duration = duration,
+                EasingFunction = new CubicEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn }
+            };
+            Storyboard.SetTarget(slide, sideSlide);
+            Storyboard.SetTargetProperty(slide, nameof(TranslateTransform.X));
+            sideMotion = new Storyboard();
+            sideMotion.Children.Add(slide);
+            var finished = new TaskCompletionSource();
+            sideMotion.Completed += (_, _) => finished.TrySetResult();
+            sideMotion.Begin();
+            await Task.WhenAny(finished.Task, Task.Delay(duration + TimeSpan.FromMilliseconds(70)));
+            if (transition != sideTransition) return;
+            sideMotion?.Stop();
+            sideMotion = null;
         }
         if (transition != sideTransition || visible) return;
-        visual.Opacity = 1;
         SideSurface.Visibility = Visibility.Collapsed;
         SideColumn.Width = new GridLength(0);
         if (clearContent) SideBody.Content = null;
@@ -90,7 +106,7 @@ public sealed partial class MainPage
     {
         if (toolsLauncher?.Content is not SymbolIcon icon) return;
         icon.Symbol = sideOpen ? Symbol.ClosePane : Symbol.OpenPane;
-        var label = sideOpen ? "Close side pane" : "Tools workspace";
+        var label = sideOpen ? "Close side pane" : WorkspaceHome;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toolsLauncher, label);
         KronoToolTips.Set(toolsLauncher, label);
     }
@@ -104,6 +120,8 @@ public sealed partial class MainPage
 
     void FitSideWorkspace(object? sender = null, SizeChangedEventArgs? args = null)
     {
+        if (splitClip is null) SplitHost.Clip = splitClip = new RectangleGeometry();
+        splitClip.Rect = new Windows.Foundation.Rect(0, 0, SplitHost.ActualWidth, SplitHost.ActualHeight);
         if (sideOpen && resizePreview is null)
             SideColumn.Width = new GridLength(FitSideWidth(preferredSideWidth ?? 380));
     }

@@ -92,6 +92,8 @@ export interface ToolCall {
   id: string
   name: string
   arguments: Record<string, unknown>
+  /** Exact provider JSON when its protocol supplies the arguments as text. */
+  rawArguments?: string
 }
 
 export interface Usage {

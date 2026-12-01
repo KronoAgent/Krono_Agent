@@ -49,6 +49,21 @@ describe('agent execution boundaries', () => {
     expect(fake.requests[0].messages[0].content).not.toContain('full computer access')
     expect(fake.requests[0].messages[0].content).toContain('Permission selections do not enable actions')
   })
+  it('keeps the original tool JSON for activity and removes credentials before publishing it', async () => {
+    const runtime = new AgentRuntime()
+    const raw = '{ "path" : "notes.txt", "escaped" : "\\u0061" }'
+    const unsafe = { apiKey: 'fixture-unknown-credential', command: 'echo ok', nested: { token: 'fixture-session' } }
+    runtime.registerProvider(provider([[{ type: 'tool_call', toolCall: {
+      id: 'exact', name: 'inspect', arguments: JSON.parse(raw), rawArguments: raw
+    } }, { type: 'tool_call', toolCall: { id: 'secret', name: 'inspect', arguments: unsafe } }], [{ type: 'done' }]]).adapter)
+    runtime.registerTools([{ name: 'inspect', description: '', inputSchema: z.record(z.string(), z.unknown()),
+      capabilities: { requiresPermission: 'none', canCancel: false, longRunning: false }, execute: async () => ({ success: true }) }])
+    const inputs: string[] = []
+    for await (const _ of runtime.execute([], { mode: 'agent', permissions: 'project', modelId: 'test', providerId: 'test',
+      emitToolActivity: activity => { if (activity.inputJson !== undefined) inputs.push(activity.inputJson) } })) void _
+    expect(inputs[0]).toBe(raw)
+    expect(JSON.parse(inputs[1])).toEqual({ apiKey: '[redacted]', command: 'echo ok', nested: { token: '[redacted]' } })
+  })
   it('rejects a mutating tool requested in Plan mode before execution', async () => {
     const runtime = new AgentRuntime()
     runtime.registerProvider(provider([[call]]).adapter)

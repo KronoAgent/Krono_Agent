@@ -492,7 +492,7 @@ public sealed partial class MainPage : Page
             chatHeader.ColumnDefinitions.Add(new ColumnDefinition());
             chatHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             chatHeader.Children.Add(offlineStatus);
-            toolsLauncher = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ToggleWorkspace);
+            toolsLauncher = HistoryAction(WorkspaceHome, new SymbolIcon(Symbol.OpenPane), ToggleWorkspace);
             AutomationProperties.SetAutomationId(toolsLauncher, "ToolsWorkspaceLauncher");
             toolsLauncher.Visibility = Visibility.Collapsed;
             toolsLauncher.HorizontalAlignment = HorizontalAlignment.Right;

@@ -179,7 +179,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
             else textTimer ??= setTimeout(flushText, 16)
           } else {
             flushText()
-            send({ id, event: 'chunk', data: chunk })
+            send({ id, event: 'chunk', data: chunk.type === 'tool_call'
+              ? { type: chunk.type, toolCall: { name: chunk.toolCall?.name } } : chunk })
           }
         }
         flushText()

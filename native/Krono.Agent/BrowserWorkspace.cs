@@ -133,17 +133,12 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         var frame = new Grid();
         frame.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         frame.RowDefinitions.Add(new RowDefinition());
-        frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Open(DefaultHome, isHome: true), bar));
+        frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Open(DefaultHome, isHome: true), bar, fitAll: true));
         frame.Children.Add(browserContent);
         Grid.SetRow(browserContent, 1);
         Children.Add(KronoDesign.FrameTabContent(frame, "KronoSidebar"));
         tabs.TabCloseRequested += async (sender, args) => {
-            if (args.Tab is not TabViewItem tab || !closingTabs.Add(tab)) return;
-            await KronoDesign.FadeTabClose(tab);
-            closingTabs.Remove(tab);
-            if (disposed || !pages.ContainsKey(tab)) return;
-            CloseBrowserTab(tab);
-            if (!disposed && tabs.TabItems.Count == 0) _ = Open(DefaultHome, isHome: true);
+            if (args.Tab is TabViewItem tab) await RequestBrowserTabClose(tab);
         };
         tabs.SelectionChanged += (_, _) => {
             if (activePage is not null) activePage.Visibility = Visibility.Collapsed;
@@ -225,7 +220,17 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
     internal static IconElement BrowserTabIcon(bool isPrivate = false) =>
         new SymbolIcon(isPrivate ? Symbol.Permissions : Symbol.World);
 
-    static (TextBlock Title, ContentControl Icon) CreateBrowserTabHeader(TabViewItem tab, string titleText, FrameworkElement glyph)
+    async Task RequestBrowserTabClose(TabViewItem tab)
+    {
+        if (!closingTabs.Add(tab)) return;
+        await KronoDesign.FadeTabClose(tab);
+        closingTabs.Remove(tab);
+        if (disposed || !pages.ContainsKey(tab)) return;
+        CloseBrowserTab(tab);
+        if (!disposed && tabs.TabItems.Count == 0) _ = Open(DefaultHome, isHome: true);
+    }
+
+    (TextBlock Title, ContentControl Icon) CreateBrowserTabHeader(TabViewItem tab, string titleText, FrameworkElement glyph)
     {
         var icon = new ContentControl { Content = glyph, Width = 20, Height = 22,
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
@@ -234,12 +239,26 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         var header = new Grid { ColumnSpacing = 6 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition());
-        header.Children.Add(icon);
+        var iconSlot = new Viewbox { Child = icon, Width = 20, Height = 20, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center };
+        header.Children.Add(iconSlot);
         header.Children.Add(title);
         Grid.SetColumn(title, 1);
-        KronoDesign.StyleTabHeader(tab);
+        KronoDesign.StyleTabHeader(tab, fitAll: true);
         tab.HeaderTemplate = null;
         tab.Header = header;
+        tab.SizeChanged += (_, args) => {
+            var width = args.NewSize.Width;
+            title.Visibility = width >= 56 ? Visibility.Visible : Visibility.Collapsed;
+            iconSlot.Width = Math.Max(0, Math.Min(20, width - 5));
+            iconSlot.Visibility = width >= 10 ? Visibility.Visible : Visibility.Collapsed;
+            header.ColumnSpacing = width >= 56 ? 6 : 0;
+        };
+        var menu = KronoDesign.CreateMenu();
+        var close = new MenuFlyoutItem { Text = "Close tab" };
+        close.Click += async (_, _) => await RequestBrowserTabClose(tab);
+        menu.Items.Add(close);
+        tab.ContextFlyout = menu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, titleText);
         return (title, icon);
     }

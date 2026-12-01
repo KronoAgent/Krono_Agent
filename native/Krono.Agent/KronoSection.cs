@@ -38,7 +38,7 @@ internal sealed class KronoSection : Grid
         }
     }
 
-    internal KronoSection(string title, FrameworkElement content, FrameworkElement? headerDetail = null)
+    internal KronoSection(string title, FrameworkElement content, FrameworkElement? headerDetail = null, bool compact = false)
     {
         this.content = content;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -48,7 +48,8 @@ internal sealed class KronoSection : Grid
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center });
         if (headerDetail is not null) {
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             SetColumn(headerDetail, 1);
@@ -60,6 +61,12 @@ internal sealed class KronoSection : Grid
             Content = header, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(12, 6, 12, 6), CornerRadius = new CornerRadius(10)
         };
+        if (compact) {
+            headerButton.MinHeight = 28;
+            headerButton.Padding = new Thickness(6, 2, 6, 2);
+            KronoInputMotion.AttachFlatHover(headerButton);
+            KronoToolTips.Set(headerButton, title);
+        }
         AutomationProperties.SetName(headerButton, title);
         AutomationProperties.SetName(this, title);
         headerButton.Click += (_, _) => IsExpanded = headerButton.IsChecked == true;

@@ -15,11 +15,12 @@ public sealed partial class MainPage
     TextBlock? liveChanges;
     WorkView? liveWork;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
+    const string WorkspaceHome = "New window";
 
     MenuFlyout WorkspaceMenu()
     {
         var menu = KronoDesign.CreateMenu();
-        foreach (var (name, icon) in new[] { ("Tools", Symbol.AllApps), ("Browser", Symbol.World), ("Terminal", Symbol.Document), ("Files", Symbol.Folder) }) {
+        foreach (var (name, icon) in new[] { (WorkspaceHome, Symbol.Add), ("Browser", Symbol.World), ("Terminal", Symbol.Document), ("Files", Symbol.Folder) }) {
             var item = new MenuFlyoutItem { Text = name, Icon = new SymbolIcon(icon) };
             item.Click += (_, _) => { try { OpenWorkspace(name); } catch (Exception error) { Error(error); } };
             menu.Items.Add(item);
@@ -29,7 +30,7 @@ public sealed partial class MainPage
 
     void ToggleWorkspace()
     {
-        if (!sideOpen) { OpenWorkspace("Tools"); return; }
+        if (!sideOpen) { OpenWorkspace(WorkspaceHome); return; }
         if (splitWorkspace is null) { CloseSideChat(animate: true); return; }
         splitWorkspace = null;
         SetSideChatVisible(false, animate: true, clearContent: true);
@@ -63,7 +64,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(liveDuration, "LiveWorkTime");
         liveDuration.Margin = new Thickness(0, 0, 8, 0);
         liveWork = new WorkView();
-        var section = new KronoSection("Work details", liveWork.LiveContent, liveDuration) { IsExpanded = true };
+        var section = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(section, "LiveWorkDetails");
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
@@ -104,7 +105,7 @@ public sealed partial class MainPage
         var body = new StackPanel();
         var duration = summary.WorkSeconds is { } seconds ? WorkCaption(WorkTime(seconds)) : null;
         if (duration is not null) duration.Margin = new Thickness(0, 0, 8, 0);
-        var section = new KronoSection("Work details", body, duration);
+        var section = new KronoSection("Work details", body, duration, compact: true);
         AutomationProperties.SetAutomationId(section, "CompletedWork-" + messageId);
         section.Expanding += (_, _) => {
             if (body.Children.Count != 0) return;
@@ -187,73 +188,73 @@ public sealed partial class MainPage
 
     sealed class WorkView
     {
-        readonly StackPanel groups = new() { Spacing = 5 };
-        readonly TextBlock waiting = WorkCaption("No tool calls yet");
-        readonly Dictionary<string, ToolGroup> tools = new();
-        internal StackPanel LiveContent { get; } = new() { Spacing = 5 };
-
-        internal WorkView()
-        {
-            LiveContent.Children.Add(waiting);
-            LiveContent.Children.Add(groups);
-        }
-
-        internal void SetCall(RunCall call)
-        {
-            waiting.Visibility = Visibility.Collapsed;
-            if (!tools.TryGetValue(call.Name, out var group)) {
-                group = new ToolGroup(call.Name.Replace('_', ' '));
-                tools.Add(call.Name, group);
-                groups.Children.Add(group.Section);
-            }
-            group.SetCall(call);
-        }
-    }
-
-    sealed class ToolGroup
-    {
-        readonly StackPanel calls = new() { Spacing = 5 };
-        readonly TextBlock count = WorkCaption("");
-        readonly Dictionary<string, RunCall> entries = new();
+        readonly TextBlock waiting = WorkCaption("Waiting for the first tool call");
         readonly Dictionary<string, TextBlock> statuses = new();
-        internal KronoSection Section { get; }
+        internal StackPanel LiveContent { get; } = new() { Spacing = 2 };
 
-        internal ToolGroup(string title)
-        {
-            count.Margin = new Thickness(0, 0, 8, 0);
-            Section = new KronoSection(title, calls, count);
-            Section.Expanding += (_, _) => {
-                var index = 0;
-                foreach (var entry in entries.Values) {
-                    index++;
-                    if (!statuses.ContainsKey(entry.Id)) AddEntry(entry, index);
-                }
-            };
-        }
+        internal WorkView() => LiveContent.Children.Add(waiting);
 
         internal void SetCall(RunCall call)
         {
-            entries[call.Id] = call;
-            count.Text = entries.Count.ToString();
-            if (statuses.TryGetValue(call.Id, out var label)) label.Text = Status(call);
-            else if (Section.IsExpanded) AddEntry(call, entries.Count);
-        }
+            if (statuses.TryGetValue(call.Id, out var existing)) {
+                existing.Text = Status(call);
+                return;
+            }
 
-        void AddEntry(RunCall call, int index)
-        {
+            waiting.Visibility = Visibility.Collapsed;
             var status = WorkCaption(Status(call));
-            status.Margin = new Thickness(0, 0, 8, 0);
+            status.Margin = new Thickness(6, 0, 8, 0);
             statuses.Add(call.Id, status);
-            var detail = new StackPanel();
-            var item = new KronoSection($"Call {index}", detail, status);
-            item.Expanding += (_, _) => {
-                if (detail.Children.Count != 0) return;
-                detail.Children.Add(new TextBlock { Text = call.Target ?? call.Name.Replace('_', ' '),
-                    TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = KronoDesign.CodeFont });
+
+            var details = new StackPanel { Spacing = 6 };
+            var row = new KronoSection(CallTitle(call), details, status, compact: true);
+            AutomationProperties.SetAutomationId(row, "ToolCall-" + call.Id);
+            row.Expanding += (_, _) => {
+                if (details.Children.Count != 0) return;
+                if (call.InputJson is not { } input) {
+                    details.Children.Add(WorkCaption("Tool input was not saved for this run."));
+                    return;
+                }
+                var header = new Grid { ColumnSpacing = 6 };
+                header.ColumnDefinitions.Add(new ColumnDefinition());
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                header.Children.Add(WorkCaption(call.Name + " · JSON input"));
+                var copy = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28,
+                    Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
+                KronoInputMotion.AttachFlatHover(copy);
+                KronoToolTips.Set(copy, "Copy JSON");
+                AutomationProperties.SetName(copy, "Copy JSON");
+                copy.Click += (_, _) => {
+                    var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                    data.SetText(input);
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                };
+                Grid.SetColumn(copy, 1);
+                header.Children.Add(copy);
+                details.Children.Add(header);
+                var code = new TextBlock { Text = input, FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize,
+                    TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FlowDirection = FlowDirection.LeftToRight };
+                AutomationProperties.SetAutomationId(code, "ToolInput-" + call.Id);
+                details.Children.Add(new ScrollViewer { Content = code, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             };
-            calls.Children.Add(item);
+            LiveContent.Children.Add(row);
         }
 
-        static string Status(RunCall call) => call.Succeeded switch { true => "Done", false => "Failed", _ => "…" };
+        static string CallTitle(RunCall call)
+        {
+            var action = call.Name switch {
+                "run_command" => "Run command",
+                "read_file" => "Read file",
+                "write_file" => "Write file",
+                "list_directory" => "List files",
+                _ => call.Name.Replace('_', ' ')
+            };
+            var target = call.Target?.Split(['\r', '\n'], 2)[0].Trim();
+            if (string.IsNullOrEmpty(target)) return action;
+            if (target.Length > 130) target = target[..129] + "…";
+            return action + " · " + target;
+        }
+
+        static string Status(RunCall call) => call.Succeeded switch { true => "Done", false => "Failed", _ => "In progress" };
     }
 }

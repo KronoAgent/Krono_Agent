@@ -14,7 +14,7 @@ public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
 public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
-    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded);
+    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null);
     sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
@@ -143,7 +143,8 @@ public sealed partial class MainPage
             if (runCalls.TryGetValue(callId, out var call))
                 RecordRunCall(call with { Succeeded = data["succeeded"]?.GetValue<bool>() });
             else if (runCalls.Count < 100 && data["name"]?.ToString() is { Length: > 0 } name)
-                RecordRunCall(new(callId, name, data["target"]?.ToString(), null));
+                RecordRunCall(new(callId, name, data["target"]?.ToString(), data["succeeded"]?.GetValue<bool>(),
+                    data["inputJson"]?.ToString()));
             return;
         }
         if (type != "file-change" || data?["path"]?.ToString() is not { Length: > 0 } path) return;
@@ -185,7 +186,7 @@ public sealed partial class MainPage
                 if ((runId ?? scheduledRun?.Id) is { } active) terminal.SelectAgentRun(active);
                 content = terminal;
                 break;
-            case "Tools": content = BuildWorkspacePicker(); break;
+            case WorkspaceHome: content = BuildWorkspacePicker(); break;
             default: content = BuildFileWorkspace(); break;
         }
         splitWorkspace = kind;
@@ -201,7 +202,7 @@ public sealed partial class MainPage
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.Children.Add(new TextBlock { Text = kind, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        if (kind != "Tools") {
+        if (kind != WorkspaceHome) {
             var switcher = new Button { Content = "Tools", Flyout = WorkspaceMenu() };
             Grid.SetColumn(switcher, 1);
             toolbar.Children.Add(switcher);

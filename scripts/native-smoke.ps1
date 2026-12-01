@@ -982,13 +982,14 @@ public static class PluginFixture {
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
             $work.Expand()
-            $group = (Find 'write file' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-            if ($group.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool group opened by default' }
-            $group.Expand()
-            $call = (Find 'Call 1' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $call = (Find 'ToolCall-native-activity-write').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($call.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool call opened by default' }
             $call.Expand()
-            Find (Join-Path $ReportDirectory 'activity-proof.txt') -ByName | Out-Null
+            $raw = (Find 'ToolInput-native-activity-write').Current.Name
+            $input = ConvertFrom-Json $raw
+            if ($input.path -ne (Join-Path $ReportDirectory 'activity-proof.txt') -or $input.content -ne "first line`nsecond line`n") {
+                throw 'Tool input did not contain the original JSON arguments'
+            }
             $work.Collapse()
             $marks = [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::AutomationIdProperty, 'ConversationMapMarker')
@@ -1012,7 +1013,7 @@ public static class PluginFixture {
                     throw "$id overflowed the narrow composer"
                 }
             }
-            Invoke 'Tools workspace' -ByName
+            Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
             Find 'activity-proof.txt' -ByName | Out-Null
             Invoke '+ New chat' -ByName

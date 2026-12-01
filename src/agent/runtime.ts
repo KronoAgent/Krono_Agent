@@ -32,7 +32,7 @@ interface AgentConfig {
   emitProgress?: ExecutionContext['emitProgress']
   emitFileChange?: ExecutionContext['emitFileChange']
   emitFileTrackingPartial?: ExecutionContext['emitFileTrackingPartial']
-  emitToolActivity?: (activity: { id: string; name: string; target?: string; succeeded?: boolean }) => void
+  emitToolActivity?: (activity: { id: string; name: string; target?: string; inputJson?: string; succeeded?: boolean }) => void
 }
 
 export class AgentRuntime {
@@ -110,6 +110,19 @@ export class AgentRuntime {
       .filter(([name]) => sensitiveVariable.test(name)).map(([, value]) => value)]
       .filter((value): value is string => !!value && value.length >= 4))].sort((a, b) => b.length - a.length)
     const redact = (value: string | undefined) => redactValues.reduce((text, secret) => text?.split(secret).join('[redacted]'), value)
+    const credentialKey = /^(?:password|passwd|secret|client[_-]?secret|api[_-]?key|(?:access|refresh|auth)[_-]?token|token|authorization|cookie|credentials?)$/i
+    const redactArgument = (value: string) => /(?:password|secret|api[_-]?key|token|authorization)\s*[:=]|(?:bearer|basic)\s+\S+|\bsk-(?:proj-)?[\w-]{12,}/i.test(value)
+      ? '[redacted]' : redact(value)!
+    function activityInput(call: ToolCall): string {
+      let changed = false
+      const sanitized = JSON.stringify(call.arguments, (key, value: unknown) => {
+        const safe = credentialKey.test(key) ? '[redacted]' : typeof value === 'string' ? redactArgument(value) : value
+        changed ||= value !== safe
+        return safe
+      })
+      const original = call.rawArguments ?? sanitized
+      return changed ? sanitized : redact(original)!
+    }
     let calls = 0
     const failures = new Map<string, number>()
     const deadline = Date.now() + 30 * 60 * 1000
@@ -147,22 +160,25 @@ export class AgentRuntime {
             path: redact(change.path)!, before: redact(change.before)!, after: redact(change.after)! }) : undefined,
           emitFileTrackingPartial: config.emitFileTrackingPartial,
         }
+        const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
+        config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
+          target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
         const permission = tool.capabilities.requiresPermission
         if (permission !== 'none' && permission !== 'read' && config.permissions === 'ask') {
           const details = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : call.arguments
           const approval = await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? (call.name === 'capture_screenshot' ? 'Primary display' : '')), details })
-          if (!approval.approved) throw new Error(config.signal?.aborted ? 'Run cancelled' : 'Tool execution requires user approval')
+          if (!approval.approved) {
+            config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+            throw new Error(config.signal?.aborted ? 'Run cancelled' : 'Tool execution requires user approval')
+          }
           // Approval is bound to this one action, not future calls.
           context.requestApproval = async () => ({ approved: true })
         }
         yield { type: 'tool_call', toolCall: call }
-        const target = call.name === 'run_command' ? call.arguments.command : call.arguments.path
-        const displayTarget = typeof target === 'string'
-          ? (/(?:password|secret|api[_-]?key|token|authorization)\s*[:=]/i.test(target)
-              ? '[redacted]' : redact(target)?.slice(0, 4000))
-          : undefined
-        config.emitToolActivity?.({ id: call.id, name: call.name, target: displayTarget })
-        const { imagePng, ...raw } = await tool.execute(parsed, context)
+        const { imagePng, ...raw } = await tool.execute(parsed, context).catch(error => {
+          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+          throw error
+        })
         config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: raw.success })
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
         const step = call.name + JSON.stringify(call.arguments, Object.keys(call.arguments).sort())
