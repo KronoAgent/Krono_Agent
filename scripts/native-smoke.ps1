@@ -867,7 +867,7 @@ function TestAgentBrowser {
     Invoke 'Allow once' -ByName
     Find 'AgentBrowserTab' | Out-Null
     Invoke 'Allow once' -ByName
-    Find 'Native agent browser verified.' -ByName | Out-Null
+    WaitForRenderedReply 'Native agent browser verified.'
     $proof = Invoke-RestMethod ($Fixture + '/agent-browser-proof')
     if (!$proof.agentBrowserRan -or !$proof.profilesSeparate -or !$proof.agentCookiePresent) { throw 'Agent browser visit, link follow, or profile isolation failed' }
 }
