@@ -69,7 +69,7 @@ public static class KronoDesign
         Set(dark, "KronoInputShade", halloween ? "20152D" : "111A24");
         Set(dark, "KronoDisabledFace", halloween ? "463952" : "354353");
         Set(dark, "KronoDisabledBase", halloween ? "2E2439" : "26323E");
-        Set(dark, "KronoDisabledInk", halloween ? "E4D8EC" : "D2DCE5");
+        Set(dark, "KronoDisabledInk", halloween ? "FFFFFF" : "D2DCE5");
         SetFace("KronoButtonFace", halloween ? "452F56" : "2D3A49", halloween ? "271A35" : "1A2430");
         SetFace("KronoPrimaryFace", halloween ? "FFCC96" : "A4F0C8", halloween ? "F6934F" : "69D6A0");
         Set(dark, "KronoBorder", halloween ? "442D56" : "2B3B4C");
@@ -77,7 +77,7 @@ public static class KronoDesign
         Set(dark, "KronoOutlineHover", halloween ? "A077A6" : "537D70");
         Set(dark, "ButtonBackgroundPointerOver", halloween ? "3B284B" : "293D48");
         Set(dark, "ButtonBackgroundPressed", halloween ? "503460" : "344D59");
-        Set(dark, "KronoMuted", halloween ? "CEAEDF" : "9AABBF");
+        Set(dark, "KronoMuted", halloween ? "FFFFFF" : "9AABBF");
         Set(dark, "KronoAccentForeground", halloween ? "FFAD62" : "84E6B1");
         Set(dark, "KronoAccentFill", halloween ? "FFAD62" : "84E6B1");
         Set(dark, "KronoPrimaryBase", halloween ? "B35B2D" : "3B9F72");
@@ -111,9 +111,9 @@ public static class KronoDesign
     {
         var resources = root.Resources;
         var ink = ThemeBrush("KronoAccentForeground", root.ActualTheme);
-        var fill = ThemeBrush("KronoAccentFill", ElementTheme.Dark);
-        var hover = ThemeBrush("KronoAccentHover", ElementTheme.Dark);
-        var pressed = ThemeBrush("KronoAccentPressed", ElementTheme.Dark);
+        var fill = ThemeBrush("KronoAccentFill", root.ActualTheme);
+        var hover = ThemeBrush("KronoAccentHover", root.ActualTheme);
+        var pressed = ThemeBrush("KronoAccentPressed", root.ActualTheme);
         var onAccent = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
         var surface = ThemeBrush("KronoInputFace", root.ActualTheme);
         var outlineHover = ThemeBrush("KronoOutlineHover", root.ActualTheme);
@@ -646,6 +646,27 @@ public static class KronoDesign
     internal static ToggleSwitch Toggle(string header, bool isOn)
     {
         var toggle = new ToggleSwitch { Header = header, IsOn = isOn, OnContent = "On", OffContent = "Off" };
+        if (!new AccessibilitySettings().HighContrast) {
+            // The template's storyboards retain their brush references. Theme
+            // dictionaries select the right brushes, and Halloween edits them in place.
+            AddTogglePalette("Default", ElementTheme.Dark);
+            AddTogglePalette("Light", ElementTheme.Light);
+        }
+        void AddTogglePalette(string name, ElementTheme theme)
+        {
+            var resources = new ResourceDictionary();
+            resources["ToggleSwitchFillOff"] = ThemeBrush("KronoInputFace", theme);
+            resources["ToggleSwitchStrokeOff"] = ThemeBrush("KronoBorder", theme);
+            resources["ToggleSwitchFillOn"] = ThemeBrush("KronoPrimaryFace", theme);
+            resources["ToggleSwitchStrokeOn"] = ThemeBrush("KronoPrimaryBase", theme);
+            resources["ToggleSwitchFillOnPointerOver"] = ThemeBrush("KronoAccentHover", theme);
+            resources["ToggleSwitchFillOnPressed"] = ThemeBrush("KronoAccentPressed", theme);
+            resources["ToggleSwitchStrokeOnPointerOver"] = ThemeBrush("KronoAccentHover", theme);
+            resources["ToggleSwitchStrokeOnPressed"] = ThemeBrush("KronoAccentPressed", theme);
+            foreach (var state in new[] { "", "PointerOver", "Pressed" })
+                resources["ToggleSwitchKnobFillOff" + state] = ThemeBrush("KronoMuted", theme);
+            toggle.Resources.ThemeDictionaries[name] = resources;
+        }
         void Refresh()
         {
             toggle.FontFamily = TextFont;
@@ -654,17 +675,10 @@ public static class KronoDesign
             var theme = toggle.ActualTheme;
             Brush Role(string key) => ThemeBrush(key, theme);
             var resources = toggle.Resources;
-            resources["ToggleSwitchFillOff"] = Role("KronoInputFace");
-            resources["ToggleSwitchStrokeOff"] = Role("KronoBorder");
             resources["ToggleSwitchFillOffPointerOver"] = ((SolidColorBrush)Role("ButtonBackgroundPointerOver")).Color;
             resources["ToggleSwitchFillOffPressed"] = ((SolidColorBrush)Role("ButtonBackgroundPressed")).Color;
             resources["ToggleSwitchStrokeOffPointerOver"] = ((SolidColorBrush)Role("KronoOutlineHover")).Color;
-            resources["ToggleSwitchFillOn"] = Role("KronoPrimaryFace");
-            resources["ToggleSwitchStrokeOn"] = Role("KronoPrimaryBase");
-            resources["ToggleSwitchFillOnPointerOver"] = Role("KronoAccentHover");
-            resources["ToggleSwitchFillOnPressed"] = Role("KronoAccentPressed");
-            foreach (var state in new[] { "", "PointerOver", "Pressed" })
-                resources["ToggleSwitchKnobFillOff" + state] = Role("KronoMuted");
+            resources["ToggleSwitchStrokeOffPressed"] = ((SolidColorBrush)Role("KronoOutlineHover")).Color;
         }
         Refresh();
         toggle.ActualThemeChanged += (_, _) => Refresh();

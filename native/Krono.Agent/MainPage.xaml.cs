@@ -63,7 +63,15 @@ public sealed partial class MainPage : Page
         transcript.SizeChanged += (_, args) => messages.Width = Math.Min(messages.MaxWidth, Math.Max(0, args.NewSize.Width - 16));
         WorkspacePattern.Children.Add(new GameBackdrop());
         LoginPattern.Children.Add(new GameBackdrop());
-        Nav.Resources["NavigationViewSelectionIndicatorForeground"] = KronoDesign.ThemeBrush("KronoAccentFill", ElementTheme.Dark);
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) {
+            var indicator = new SolidColorBrush();
+            void PaintIndicator() => indicator.Color =
+                ((SolidColorBrush)KronoDesign.ThemeBrush("NavigationViewSelectionIndicatorForeground", Nav.ActualTheme)).Color;
+            PaintIndicator();
+            Nav.Resources["NavigationViewSelectionIndicatorForeground"] = indicator;
+            Nav.ActualThemeChanged += (_, _) => PaintIndicator();
+            KronoInputMotion.RegisterPaletteRefresh(Nav, PaintIndicator);
+        }
         void NamePaneToggle() => KronoDesign.NameTemplateButton(Nav, "TogglePaneButton", Nav.IsPaneOpen ? "Close navigation" : "Open navigation");
         Nav.Loaded += (_, _) => NamePaneToggle();
         Nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => DispatcherQueue.TryEnqueue(NamePaneToggle));
