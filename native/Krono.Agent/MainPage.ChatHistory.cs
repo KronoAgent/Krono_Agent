@@ -97,6 +97,13 @@ public sealed partial class MainPage
         menu.Items.Add(pin);
         menu.Items.Add(archive);
         menu.Items.Add(move);
+        if (chat.Id == chatId) {
+            var side = new MenuFlyoutItem { Text = "Open side chat", Icon = new SymbolIcon(Symbol.OpenPane) };
+            side.Click += (_, _) => {
+                if (chat.Id == chatId) OpenSideChat();
+            };
+            menu.Items.Add(side);
+        }
         menu.Items.Add(delete);
         return menu;
     }

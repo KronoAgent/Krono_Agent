@@ -158,6 +158,16 @@ function SelectNav([string]$Name) {
     } while ((Get-Date) -lt $deadline)
     throw "Navigation item '$Name' not found"
 }
+function OpenSideChatFromMenu {
+    $list = Find 'ChatList'
+    $selection = $list.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+    if ($selection.Count -ne 1) { throw 'Expected one selected chat' }
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions')
+    $actions = $selection[0].FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if (!$actions) { throw 'The selected chat has no actions button' }
+    ($actions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    Invoke 'Open side chat' -ByName
+}
 function SelectSettingsCategory([string]$Name) {
     $rail = Find 'SettingsCategories'
     $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -995,7 +1005,8 @@ public static class PluginFixture {
                 $launcherBounds.Top -gt $windowBounds.Top + $windowBounds.Height / 3) {
                 throw 'Tools launcher is not in the upper-right corner of the chat'
             }
-            foreach ($id in @('Mode', 'Permissions', 'ChatProjectButton', 'ComposerModelButton', 'OpenSideChatButton')) {
+            if (FindOptional 'OpenSideChatButton') { throw 'Side chat still occupies the composer toolbar' }
+            foreach ($id in @('Mode', 'Permissions', 'ChatProjectButton', 'ComposerModelButton')) {
                 $controlBounds = WaitForBounds $id
                 if ($controlBounds.Left -lt $composerBounds.Left - 2 -or $controlBounds.Right -gt $composerBounds.Right + 2) {
                     throw "$id overflowed the narrow composer"
@@ -2265,7 +2276,7 @@ public static class PluginFixture {
     $deadline = (Get-Date).AddSeconds(15)
     do { Start-Sleep -Milliseconds 300; $assertions = Invoke-RestMethod ($Fixture + '/assertions') } while ($assertions.completions -lt 1 -and (Get-Date) -lt $deadline)
     if (!$assertions.chatHasNoTools) { throw 'Native chat did not reach provider with tools omitted' }
-    Find 'OpenSideChatButton' | Out-Null
+    if (FindOptional 'OpenSideChatButton') { throw 'Side chat still occupies the composer toolbar' }
     if (!$assertions.globalOnly) { throw 'Native unassigned chat memory scope is incorrect' }
     Start-Sleep -Milliseconds 500
     Invoke 'Chat actions' -ByName
@@ -2430,13 +2441,13 @@ public static class PluginFixture {
     if (($sendButton.GetRuntimeId() -join ',') -ne ($stopButton.GetRuntimeId() -join ',')) { throw 'Send and Stop used different controls' }
     SetValue 'Composer' ''
     Find 'Stop' -ByName | Out-Null
-    Invoke 'Side chat' -ByName
+    OpenSideChatFromMenu
     Find 'SideComposer' | Out-Null
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
     if (!$proof.snapshot -or $proof.sideCount -ne 1) { throw 'Side chat did not copy its parent context' }
     $resumedSide = $proof.activeSide
     Invoke 'Close side chat' -ByName
-    Invoke 'Side chat' -ByName
+    OpenSideChatFromMenu
     Find 'SideComposer' | Out-Null
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
     if ($proof.activeSide -ne $resumedSide -or $proof.sideCount -ne 1) { throw 'Reopening a side chat created a duplicate instead of resuming it' }
@@ -2473,11 +2484,11 @@ public static class PluginFixture {
     Find ('Cell ' + ($ticCell + 1) + ': X') -ByName | Out-Null
     Capture 'native-game-agent-ready.png'
     Invoke 'Open chat' -ByName
-    Invoke 'Side chat' -ByName
+    OpenSideChatFromMenu
     Invoke 'Keep as independent chat' -ByName
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
     if (!$proof.kept -or $proof.sideCount -ne 0) { throw 'Keep did not preserve the independent chat or remove its expiry' }
-    Invoke 'Side chat' -ByName
+    OpenSideChatFromMenu
     Find 'SideComposer' | Out-Null
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
     if ($proof.sideMessageCount -lt 2) { throw 'A new side chat did not inherit the parent conversation' }
@@ -2764,7 +2775,7 @@ public static class PluginFixture {
     SelectChoice 'TextFontFamily' 'Rubik'
     SelectChoice 'CodeFontFamily' 'JetBrains Mono'
     SelectNav 'Chats'
-    Invoke 'Side chat' -ByName
+    OpenSideChatFromMenu
     Find 'SideComposer' | Out-Null
     Invoke 'Close side chat' -ByName
     CloseApp

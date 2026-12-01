@@ -34,7 +34,6 @@ public sealed partial class MainPage : Page
     readonly TextBlock offlineStatus = new() { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Opacity = .7 };
     Button? toolsLauncher;
     readonly Button modelChoice = new() { Content = "Choose model" };
-    Button? sideChatButton;
     readonly Button send = new() { Content = "Send" };
     Grid? chatView;
     ComboBox? permissionSelector, modeSelector;
@@ -585,10 +584,6 @@ public sealed partial class MainPage : Page
             RefreshComposerAction();
             AutomationProperties.SetAutomationId(modelChoice, "ComposerModelButton");
             AddComposerOption(modelChoice);
-            sideChatButton = Button("Side chat", OpenSideChat);
-            sideChatButton.Content = ComposerLabel("Side chat");
-            AutomationProperties.SetAutomationId(sideChatButton, "OpenSideChatButton");
-            AddComposerOption(sideChatButton, 105);
             foreach (var control in toolbar.Children.OfType<Control>()) control.VerticalAlignment = VerticalAlignment.Bottom;
             var actions = new Grid { ColumnSpacing = 8, Margin = new Thickness(2, 0, 2, 2) };
             actions.ColumnDefinitions.Add(new ColumnDefinition());
@@ -611,7 +606,7 @@ public sealed partial class MainPage : Page
                 Grid.SetColumnSpan(toolbar, compact ? 2 : 1);
                 Grid.SetRow(primaryActions, compact ? 1 : 0);
                 actions.RowSpacing = compact ? 4 : 0;
-                foreach (var button in new[] { chatProjectButton, modelChoice, sideChatButton }) {
+                foreach (var button in new[] { chatProjectButton, modelChoice }) {
                     if (compact) button.Padding = new Thickness(8, 8, 8, 8);
                     else button.ClearValue(Control.PaddingProperty);
                 }

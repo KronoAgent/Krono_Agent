@@ -88,8 +88,6 @@ public sealed partial class MainPage
 
     void UpdateSplitControls()
     {
-        if (sideChatButton is not null)
-            sideChatButton.Visibility = chatId is not null && !sideOpen ? Visibility.Visible : Visibility.Collapsed;
         if (toolsLauncher?.Content is not SymbolIcon icon) return;
         icon.Symbol = sideOpen ? Symbol.ClosePane : Symbol.OpenPane;
         var label = sideOpen ? "Close side pane" : "Tools workspace";
