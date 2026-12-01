@@ -9,6 +9,8 @@ using System.Diagnostics;
 
 namespace Krono_Agent;
 
+public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
+
 public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
@@ -17,7 +19,7 @@ public sealed partial class MainPage
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
     readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
-    readonly StackPanel conversationMap = new() { Spacing = 3, Margin = new Thickness(4, 0, 1, 0) };
+    readonly StackPanel conversationMap = new() { Spacing = 5, Margin = new Thickness(5) };
     sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt);
     readonly List<ChatEntry> renderedEntries = [];
     string? renderedChatId;
@@ -25,6 +27,7 @@ public sealed partial class MainPage
     readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     readonly System.Text.StringBuilder responseBuffer = new();
     string? splitWorkspace;
+    string? fileWorkspaceProject;
     StackPanel? fileChanges;
     TextBlock? fileText;
     RunFileChange[]? reviewedChanges;
@@ -163,10 +166,12 @@ public sealed partial class MainPage
     {
         reviewedChanges = review;
         if (kind == splitWorkspace && SideSurface.Visibility == Visibility.Visible) {
-            if (kind == "Files") RefreshRunFiles();
-            return;
+            if (kind != "Files") return;
+            if (fileWorkspaceProject == ComposerProject) {
+                RefreshRunFiles();
+                return;
+            }
         }
-        splitWorkspace = kind;
         FrameworkElement content;
         switch (kind) {
             case "Browser":
@@ -183,6 +188,7 @@ public sealed partial class MainPage
             case "Tools": content = BuildWorkspacePicker(); break;
             default: content = BuildFileWorkspace(); break;
         }
+        splitWorkspace = kind;
 
         if (ReferenceEquals(Body.Content, content)) {
             Body.Content = null;
@@ -194,27 +200,18 @@ public sealed partial class MainPage
         var toolbar = new Grid { ColumnSpacing = 5 };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.Children.Add(new TextBlock { Text = kind, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var switcher = Button("Tools", () => { });
-        switcher.Flyout = WorkspaceMenu();
-        Grid.SetColumn(switcher, 1);
-        toolbar.Children.Add(switcher);
-        var close = Button("Close", () => {
-            splitWorkspace = null;
-            host.Children.Remove(content);
-            SideBody.Content = null;
-            if (sideChat is not null && sideChat.ParentChatId == chatId) KronoDesign.Present(SideBody, sideChat);
-            SetSideChatVisible(SideBody.Content is not null);
-        });
-        Grid.SetColumn(close, 2);
-        toolbar.Children.Add(close);
+        if (kind != "Tools") {
+            var switcher = new Button { Content = "Tools", Flyout = WorkspaceMenu() };
+            Grid.SetColumn(switcher, 1);
+            toolbar.Children.Add(switcher);
+        }
         host.Children.Add(toolbar);
         if (content.Parent is Panel parent) parent.Children.Remove(content);
         Grid.SetRow(content, 1);
         host.Children.Add(content);
         KronoDesign.Present(SideBody, host);
-        SetSideChatVisible(true);
+        SetSideChatVisible(true, animate: true);
     }
 
     void DetachWorkspace(FrameworkElement content)
@@ -235,17 +232,27 @@ public sealed partial class MainPage
         var layout = new Grid { RowSpacing = 8 };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());
-        var browser = new StackPanel { Spacing = 6, MaxHeight = 205 };
+        var browser = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 14, 0) };
         browser.Children.Add(fileChanges);
-        if (chatId is { } id) {
-            var tree = new TreeView { SelectionMode = TreeViewSelectionMode.None, MaxHeight = 175 };
+        fileWorkspaceProject = ComposerProject;
+        if (fileWorkspaceProject is { } project) {
+            var tree = new TreeView { SelectionMode = TreeViewSelectionMode.None, CanDragItems = false, CanReorderItems = false,
+                ItemTemplate = (DataTemplate)Resources["ProjectFileTreeEntry"] };
             AutomationProperties.SetName(tree, "Project files");
-            foreach (var row in workspace.Query("SELECT path FROM project_directories WHERE project_id=(SELECT project_id FROM chats WHERE id=$p0)", id)) {
+            TreeViewNode FileNode(string path, bool directory)
+            {
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+                return new TreeViewNode {
+                    Content = new ProjectFileEntry(name.Length == 0 ? Path.GetPathRoot(path) ?? path : name, path, !directory),
+                    HasUnrealizedChildren = directory
+                };
+            }
+            foreach (var row in workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project)) {
                 if (row["path"]?.ToString() is not { } path || !Directory.Exists(path)) continue;
-                tree.RootNodes.Add(new TreeViewNode { Content = path, HasUnrealizedChildren = true });
+                tree.RootNodes.Add(FileNode(path, true));
             }
             tree.Expanding += async (_, args) => {
-                if (!args.Node.HasUnrealizedChildren || args.Node.Content is not string path) return;
+                if (!args.Node.HasUnrealizedChildren || args.Node.Content is not ProjectFileEntry { Path: var path }) return;
                 args.Node.HasUnrealizedChildren = false;
                 var entries = await Task.Run(() => {
                     try {
@@ -255,11 +262,12 @@ public sealed partial class MainPage
                             .Select(item => (item.FullName, Folder: item is DirectoryInfo)).ToArray();
                     } catch (IOException) { return []; } catch (UnauthorizedAccessException) { return []; }
                 });
-                foreach (var entry in entries) args.Node.Children.Add(new TreeViewNode { Content = entry.FullName, HasUnrealizedChildren = entry.Folder });
+                foreach (var entry in entries) args.Node.Children.Add(FileNode(entry.FullName, entry.Folder));
             };
             tree.ItemInvoked += async (_, args) => {
                 var item = args.InvokedItem is TreeViewNode node ? node.Content : args.InvokedItem;
-                if (item is not string path || !File.Exists(path) || fileText is not { } preview) return;
+                if (item is not ProjectFileEntry { IsFile: true, Path: var path } || !File.Exists(path) ||
+                    fileText is not { } preview) return;
                 if (runChanges.TryGetValue(path, out var change)) { ShowChange(change); return; }
                 var name = Path.GetFileName(path);
                 if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) || name.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
@@ -277,12 +285,19 @@ public sealed partial class MainPage
             };
             if (tree.RootNodes.Count > 0) browser.Children.Add(tree);
         }
-        layout.Children.Add(new ScrollViewer { Content = browser, MaxHeight = 210, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        var previewPane = new ScrollViewer { Content = fileText, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var fileList = KronoDesign.ScrollPage(browser, "KronoSidebar");
+        fileList.MaxHeight = 215;
+        layout.Children.Add(fileList);
+        var previewPane = KronoDesign.ScrollPage(new ScrollViewer { Content = fileText, Padding = new Thickness(0, 0, 14, 0) }, "KronoSidebar");
         Grid.SetRow(previewPane, 1);
         layout.Children.Add(previewPane);
         RefreshRunFiles();
         return layout;
+    }
+
+    void DragFileTreeLabel(UIElement sender, DragStartingEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: string path }) SetAttachmentDrag(args.Data, path);
     }
 
     void RefreshRunFiles()
@@ -293,7 +308,8 @@ public sealed partial class MainPage
         foreach (var change in reviewedChanges?.AsEnumerable() ?? runChanges.Values) {
             var entry = Button(Path.GetFileName(change.Path), () => ShowChange(change));
             entry.HorizontalAlignment = HorizontalAlignment.Stretch;
-            KronoToolTips.Set(entry, change.Path);
+            entry.CanDrag = File.Exists(change.Path);
+            entry.DragStarting += (_, args) => SetAttachmentDrag(args.Data, change.Path);
             changes.Children.Add(entry);
         }
     }
@@ -310,7 +326,7 @@ public sealed partial class MainPage
         var context = before.Skip(Math.Max(0, start - 2)).Take(Math.Min(start, 2)).Select(line => "  " + line);
         var removed = before.Skip(start).Take(before.Length - start - end).Where(line => change.Before.Length > 0).Select(line => "− " + line);
         var added = after.Skip(start).Take(after.Length - start - end).Where(line => change.After.Length > 0).Select(line => "+ " + line);
-        fileText.Text = change.Path + "\n\n" + (start == before.Length && start == after.Length ? "No text difference available." : string.Join('\n', context.Concat(removed).Concat(added)));
+        fileText.Text = Path.GetFileName(change.Path) + "\n\n" + (start == before.Length && start == after.Length ? "No text difference available." : string.Join('\n', context.Concat(removed).Concat(added)));
     }
 
     void AddResponseActions(StackPanel box, string text, long createdAt)

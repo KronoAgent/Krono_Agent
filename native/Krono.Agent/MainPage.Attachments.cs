@@ -34,6 +34,7 @@ public sealed partial class MainPage
     };
     string? attachmentChat;
     bool pickingAttachment;
+    int draftVersion;
 
     FrameworkElement CreateAttachmentStrip()
     {
@@ -182,10 +183,74 @@ public sealed partial class MainPage
         return new(name, bytes, "image/png", Preview: preview);
     }
 
+    const string ProjectFileDragFormat = "Krono.ProjectFile";
+
+    static void SetAttachmentDrag(DataPackage data, string path)
+    {
+        data.RequestedOperation = DataPackageOperation.Copy;
+        data.SetData(ProjectFileDragFormat, path);
+    }
+
+    void EnableAttachmentDrop(Grid conversation)
+    {
+        conversation.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        conversation.AllowDrop = true;
+        conversation.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, args) => {
+            if (!args.DataView.Contains(StandardDataFormats.StorageItems) && !args.DataView.Contains(ProjectFileDragFormat)) return;
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            args.DragUIOverride.Caption = "Attach to message";
+            args.Handled = true;
+        }), true);
+        conversation.AddHandler(UIElement.DropEvent, new DragEventHandler(async (_, args) => {
+            var projectFile = args.DataView.Contains(ProjectFileDragFormat);
+            if (!projectFile && !args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            args.Handled = true;
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            var deferral = args.GetDeferral();
+            var context = AttachmentContext();
+            try {
+                string[] paths;
+                if (projectFile) {
+                    if (await args.DataView.GetDataAsync(ProjectFileDragFormat) is not string path ||
+                        !Path.IsPathFullyQualified(path)) return;
+                    paths = [path];
+                } else {
+                    paths = (await args.DataView.GetStorageItemsAsync()).OfType<StorageFile>()
+                        .Select(file => file.Path).Where(path => !string.IsNullOrEmpty(path)).ToArray();
+                }
+                await AttachFiles(paths, context);
+            } catch (Exception error) {
+                if (context == AttachmentContext()) Error(error);
+            } finally { deferral.Complete(); }
+        }), true);
+    }
+
+    (int Session, string? Chat, string? Context, int Draft) AttachmentContext() =>
+        (sessionGeneration, chatId, loadedContext, draftVersion);
+
+    async Task AttachFiles(string[] paths, (int Session, string? Chat, string? Context, int Draft) context)
+    {
+        if (context != AttachmentContext() || paths.Length == 0) return;
+        if (paths.Length > AttachmentCountLimit - attachments.Count)
+            throw new InvalidOperationException("A message can include up to 24 files.");
+        var selected = new List<DraftAttachment>(paths.Length);
+        long total = attachments.Sum(file => (long)file.Data.Length);
+        foreach (var path in paths) {
+            var item = await ReadDraftAttachment(path);
+            if (context != AttachmentContext()) return;
+            total += item.Data.Length;
+            if (total > AttachmentTotalLimit) throw new InvalidOperationException("Attachments can total up to 30 MB per message.");
+            selected.Add(item);
+        }
+        AddDraftAttachments(selected);
+        attachmentChat = context.Chat;
+        RenderAttachments();
+    }
+
     async Task PickAttachments()
     {
         if (pickingAttachment || workspace.AccountId.Length == 0) return;
-        pickingAttachment = true; var generation = sessionGeneration; var target = chatId;
+        pickingAttachment = true; var context = AttachmentContext();
         try {
             var path = new KronoTextBox { Header = "Or paste one local path per line", AcceptsReturn = true, MinWidth = 340, PlaceholderText = "C:\\…\\notes.txt" }; AutomationProperties.SetAutomationId(path, "AttachmentPath");
             var content = new StackPanel { Spacing = 10 }; content.Children.Add(new TextBlock { Text = "Attach up to 24 files. Up to 10 MB per file and 30 MB per message.", TextWrapping = TextWrapping.Wrap }); content.Children.Add(path);
@@ -206,7 +271,7 @@ public sealed partial class MainPage
             };
             dialog.Opened += (_, _) => path.Focus(FocusState.Programmatic);
             var choice = await dialog.ShowAsync();
-            if ((choice == ContentDialogResult.None && !entered) || generation != sessionGeneration || target != chatId) return;
+            if ((choice == ContentDialogResult.None && !entered) || context != AttachmentContext()) return;
             string[] paths;
             if (choice == ContentDialogResult.Primary) {
                 var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
@@ -219,21 +284,7 @@ public sealed partial class MainPage
                 if (paths.Any(file => !Path.IsPathFullyQualified(file) || file.StartsWith("\\\\", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Paste full paths to files on this device.");
             }
-            if (generation != sessionGeneration || target != chatId || paths.Length == 0) return;
-            if (paths.Length > AttachmentCountLimit - attachments.Count)
-                throw new InvalidOperationException("A message can include up to 24 files.");
-            var selected = new List<DraftAttachment>();
-            long total = attachments.Sum(file => (long)file.Data.Length);
-            foreach (var file in paths) {
-                var item = await ReadDraftAttachment(file);
-                total += item.Data.Length;
-                if (total > AttachmentTotalLimit) throw new InvalidOperationException("Attachments can total up to 30 MB per message.");
-                selected.Add(item);
-            }
-            if (generation != sessionGeneration || target != chatId) return;
-            AddDraftAttachments(selected);
-            attachmentChat = target;
-            RenderAttachments();
+            await AttachFiles(paths, context);
         } finally { pickingAttachment = false; }
     }
     async Task<DraftAttachment> ReadDraftAttachment(string path)

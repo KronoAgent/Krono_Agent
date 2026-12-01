@@ -48,11 +48,7 @@ public sealed partial class MainPage
     void InitializeChatRail()
     {
         AutomationProperties.SetAutomationId(chatList, "ChatList");
-        void PaintAccent() => KronoDesign.ApplyControlAccents(chatList);
-        PaintAccent();
-        chatList.Loaded += (_, _) => PaintAccent();
-        chatList.ActualThemeChanged += (_, _) => PaintAccent();
-        KronoInputMotion.RegisterPaletteRefresh(chatList, PaintAccent);
+        KronoDesign.StyleSidebarSelection(chatList);
         chatList.ItemTemplateSelector = new ChatRailTemplates(Resources);
         chatList.ItemsSource = chatRailEntries;
         chatList.SelectionChanged += (_, _) => {

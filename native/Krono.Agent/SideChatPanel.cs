@@ -45,7 +45,11 @@ public sealed class SideChatPanel : Grid, IDisposable
         actions.Children.Add(ActionButton("Parent chat", () => openChat(parent)));
         actions.Children.Add(ActionButton("Close side chat", close)); header.Children.Add(actions); header.Children.Add(saved); header.Children.Add(expiry);
         header.Children.Add(new TextBlock { Text = "Uses parent context · Chat only", FontSize = 12, Opacity = .6, TextWrapping = TextWrapping.Wrap }); Children.Add(header);
-        scroll = new ScrollViewer { Content = transcript, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; Grid.SetRow(scroll, 1); Children.Add(scroll);
+        scroll = new ScrollViewer { Content = transcript, Padding = new Thickness(0, 0, 14, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var scrollPage = KronoDesign.ScrollPage(scroll, "KronoSidebar");
+        Grid.SetRow(scrollPage, 1);
+        Children.Add(scrollPage);
         Grid.SetRow(status, 2); Children.Add(status);
         var footer = new StackPanel { Spacing = 8 }; footer.Children.Add(NativeMarkdown.Editor(input, workspace));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; buttons.Children.Add(send); buttons.Children.Add(stop); footer.Children.Add(buttons);
@@ -79,7 +83,9 @@ public sealed class SideChatPanel : Grid, IDisposable
         parent = workspace.Query("SELECT parent_chat_id FROM side_chats WHERE chat_id=$p0", chatId).First()["parent_chat_id"]!.ToString();
         foreach (var message in workspace.Query("SELECT role,content,created_at FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", chatId)) {
             transcript.Children.Add(new TextBlock { Text = message["role"]?.ToString() == "user" ? "You" : "Krono", Opacity = .6, FontSize = 12 });
-            transcript.Children.Add(NativeMarkdown.Render(message["content"]?.ToString() ?? "", KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette")));
+            var body = NativeMarkdown.Render(message["content"]?.ToString() ?? "", KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette"));
+            if (message["role"]?.ToString() != "user") KronoDesign.ColorAssistantMessage(body);
+            transcript.Children.Add(body);
             transcript.Children.Add(MainPage.MessageTimestamp(message["created_at"]!.GetValue<long>()));
         }
         UpdateExpiry(); timer.Start(); DispatcherQueue.TryEnqueue(() => { if (!disposed) { scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, true); } });

@@ -18,16 +18,22 @@ public sealed partial class MainPage
 
     MenuFlyout WorkspaceMenu()
     {
-        var menu = new MenuFlyout();
-        foreach (var name in new[] { "Browser", "Terminal", "Files" }) {
-            var item = new MenuFlyoutItem { Text = name };
+        var menu = KronoDesign.CreateMenu();
+        foreach (var (name, icon) in new[] { ("Tools", Symbol.AllApps), ("Browser", Symbol.World), ("Terminal", Symbol.Document), ("Files", Symbol.Folder) }) {
+            var item = new MenuFlyoutItem { Text = name, Icon = new SymbolIcon(icon) };
             item.Click += (_, _) => { try { OpenWorkspace(name); } catch (Exception error) { Error(error); } };
             menu.Items.Add(item);
         }
         return menu;
     }
 
-    void ShowWorkspacePicker() => OpenWorkspace("Tools");
+    void ToggleWorkspace()
+    {
+        if (!sideOpen) { OpenWorkspace("Tools"); return; }
+        if (splitWorkspace is null) { CloseSideChat(animate: true); return; }
+        splitWorkspace = null;
+        SetSideChatVisible(false, animate: true, clearContent: true);
+    }
 
     StackPanel BuildWorkspacePicker()
     {

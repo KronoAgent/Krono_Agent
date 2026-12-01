@@ -487,12 +487,13 @@ public sealed partial class MainPage : Page
             header.Children.Add(backToChats);
             chatHistory = history;
             var conversation = new Grid { RowSpacing = 12 }; chatView.Children.Add(conversation);
+            EnableAttachmentDrop(conversation);
             foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) conversation.RowDefinitions.Add(new RowDefinition { Height = height });
             var chatHeader = new Grid { ColumnSpacing = 8 };
             chatHeader.ColumnDefinitions.Add(new ColumnDefinition());
             chatHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             chatHeader.Children.Add(offlineStatus);
-            toolsLauncher = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ShowWorkspacePicker);
+            toolsLauncher = HistoryAction("Tools workspace", new SymbolIcon(Symbol.OpenPane), ToggleWorkspace);
             AutomationProperties.SetAutomationId(toolsLauncher, "ToolsWorkspaceLauncher");
             toolsLauncher.Visibility = Visibility.Collapsed;
             toolsLauncher.HorizontalAlignment = HorizontalAlignment.Right;
@@ -552,7 +553,7 @@ public sealed partial class MainPage : Page
             transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript));
             var map = new ScrollViewer { Content = conversationMap, HorizontalScrollMode = ScrollMode.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 17, 0) };
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
             AutomationProperties.SetAutomationId(map, "ConversationMapViewport");
             transcriptArea.Children.Add(map);
             transcriptArea.SizeChanged += (_, args) => {
@@ -589,9 +590,11 @@ public sealed partial class MainPage : Page
             AutomationProperties.SetAutomationId(sideChatButton, "OpenSideChatButton");
             AddComposerOption(sideChatButton, 105);
             foreach (var control in toolbar.Children.OfType<Control>()) control.VerticalAlignment = VerticalAlignment.Bottom;
-            var actions = new Grid { ColumnSpacing = 6 };
+            var actions = new Grid { ColumnSpacing = 8, Margin = new Thickness(2, 0, 2, 2) };
             actions.ColumnDefinitions.Add(new ColumnDefinition());
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             actions.Children.Add(toolbar);
             var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
             void KeepClearOfPumpkin() =>
@@ -602,6 +605,17 @@ public sealed partial class MainPage : Page
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
             actions.Children.Add(primaryActions);
+            actions.SizeChanged += (_, args) => {
+                if (args.PreviousSize.Width == args.NewSize.Width) return;
+                var compact = args.NewSize.Width < 365;
+                Grid.SetColumnSpan(toolbar, compact ? 2 : 1);
+                Grid.SetRow(primaryActions, compact ? 1 : 0);
+                actions.RowSpacing = compact ? 4 : 0;
+                foreach (var button in new[] { chatProjectButton, modelChoice, sideChatButton }) {
+                    if (compact) button.Padding = new Thickness(8, 8, 8, 8);
+                    else button.ClearValue(Control.PaddingProperty);
+                }
+            };
             input.Children.Add(actions);
             Grid.SetRow(input, 2);
             conversation.Children.Add(input);
@@ -614,7 +628,8 @@ public sealed partial class MainPage : Page
         ShowContext(chatHistory);
         RefreshChatModelLabel();
         KronoDesign.Present(Body, chatView); ReloadChats(); if (runId is null) LoadChat();
-        SetSideChatVisible(splitWorkspace is not null || sideChat is not null && sideChat.ParentChatId == chatId);
+        SetSideChatVisible(splitWorkspace is not null ||
+            sideChat is not null && sideChat.ParentChatId == chatId && ReferenceEquals(SideBody.Content, sideChat));
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag?.ToString() == "chats");
         UpdateActivityVisibility();
         _ = SelectInitialModel();
@@ -654,6 +669,7 @@ public sealed partial class MainPage : Page
     void UpdateToolsLauncher(bool show, bool animate = false)
     {
         if (toolsLauncher is not { } launcher) return;
+        show |= sideOpen;
         var changed = launcher.Visibility != Visibility.Visible;
         launcher.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show && changed && animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
@@ -671,9 +687,9 @@ public sealed partial class MainPage : Page
             chatProjectButton.Content = ComposerLabel(label);
             KronoToolTips.Set(chatProjectButton, label);
         }
-        if (sideChatButton is not null)
-            sideChatButton.Visibility = chatId is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSplitControls();
         if (sideChat is not null && sideChat.ParentChatId != chatId) CloseSideChat();
+        if (sideOpen && splitWorkspace == "Files" && fileWorkspaceProject != project) OpenWorkspace("Files");
         if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
         var contextKey = (chatId ?? "draft") + ":" + project;
@@ -725,12 +741,25 @@ public sealed partial class MainPage : Page
         var summary = role == "user" ? null : ReadRunSummary(messageId);
         if (summary is not null) AddCompletedWork(box, messageId, summary);
         var body = Markdown(text);
-        if (role != "user") AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
+        if (role != "user") {
+            AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
+            KronoDesign.ColorAssistantMessage(body);
+        }
         box.Children.Add(body);
         if (summary is not null) AddChangeSummary(box, summary);
         if (role != "user") AddResponseActions(box, text, createdAt);
         else box.Children.Add(MessageTimestamp(createdAt));
-        FrameworkElement bubble = role == "user" ? new Border { Child = box, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(16), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(24, 143, 215, 199)), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 143, 215, 199)), BorderThickness = new Thickness(1) } : box;
+        FrameworkElement bubble = box;
+        if (role == "user") {
+            var card = new Border { Child = box, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1) };
+            void PaintCard() {
+                card.Background = KronoDesign.ThemeBrush("KronoUserBubble", card.ActualTheme);
+                card.BorderBrush = KronoDesign.ThemeBrush("KronoUserBubbleBorder", card.ActualTheme);
+            }
+            PaintCard();
+            card.ActualThemeChanged += (_, _) => PaintCard();
+            bubble = card;
+        }
         messages.Children.Add(bubble);
         if (role == "user") AddMapMark(bubble, text);
     }
@@ -1166,6 +1195,7 @@ public sealed partial class MainPage : Page
             SelectionMode = ListViewSelectionMode.Single
         };
         AutomationProperties.SetAutomationId(categories, "SettingsCategories");
+        KronoDesign.StyleSidebarSelection(categories);
         var sidebar = new StackPanel { Spacing = 4 };
         sidebar.Children.Add(Heading("Settings"));
         sidebar.Children.Add(categories);

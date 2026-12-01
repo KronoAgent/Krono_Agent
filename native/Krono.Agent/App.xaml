@@ -41,6 +41,9 @@
                     <SolidColorBrush x:Key="KronoBorder" Color="#2B3B4C" />
                     <SolidColorBrush x:Key="KronoMuted" Color="#9AABBF" />
                     <SolidColorBrush x:Key="KronoHintText" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="KronoAssistantText" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="KronoUserBubble" Color="#8FD7C7" Opacity=".094" />
+                    <SolidColorBrush x:Key="KronoUserBubbleBorder" Color="#8FD7C7" Opacity=".235" />
                     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#293D48" />
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#344D59" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#84E6B1" />
@@ -79,6 +82,9 @@
                     <SolidColorBrush x:Key="KronoBorder" Color="#CDDADC" />
                     <SolidColorBrush x:Key="KronoMuted" Color="#536D78" />
                     <SolidColorBrush x:Key="KronoHintText" Color="#1A1A1A" />
+                    <SolidColorBrush x:Key="KronoAssistantText" Color="#1A1A1A" />
+                    <SolidColorBrush x:Key="KronoUserBubble" Color="#8FD7C7" Opacity=".094" />
+                    <SolidColorBrush x:Key="KronoUserBubbleBorder" Color="#8FD7C7" Opacity=".235" />
                     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D8E9E5" />
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#C3DDD6" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#17613E" />

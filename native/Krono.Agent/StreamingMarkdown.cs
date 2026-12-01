@@ -54,6 +54,7 @@ internal sealed class StreamingMarkdown : Grid
     {
         var rendered = NativeMarkdown.RenderBlocks(source, KronoDesign.TextFont.Source, KronoDesign.TextSize,
             KronoDesign.CodeFont.Source, KronoDesign.CodeSize, palette);
+        KronoDesign.ColorAssistantMessage(rendered);
         AutomationProperties.SetAutomationId(rendered, "StreamingMarkdownBlock");
         return rendered;
     }

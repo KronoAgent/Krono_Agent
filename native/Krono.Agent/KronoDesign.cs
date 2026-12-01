@@ -78,6 +78,9 @@ public static class KronoDesign
         Set(dark, "ButtonBackgroundPointerOver", halloween ? "3B284B" : "293D48");
         Set(dark, "ButtonBackgroundPressed", halloween ? "503460" : "344D59");
         Set(dark, "KronoMuted", halloween ? "FFFFFF" : "9AABBF");
+        Set(dark, "KronoAssistantText", halloween ? "FFAD62" : "FFFFFF");
+        Set(dark, "KronoUserBubble", halloween ? "FFAD62" : "8FD7C7");
+        Set(dark, "KronoUserBubbleBorder", halloween ? "FFAD62" : "8FD7C7");
         Set(dark, "KronoAccentForeground", halloween ? "FFAD62" : "84E6B1");
         Set(dark, "KronoAccentFill", halloween ? "FFAD62" : "84E6B1");
         Set(dark, "KronoPrimaryBase", halloween ? "B35B2D" : "3B9F72");
@@ -107,6 +110,44 @@ public static class KronoDesign
         var dictionaries = Application.Current.Resources.ThemeDictionaries;
         return (Brush)((ResourceDictionary)dictionaries[theme == ElementTheme.Light ? "Light" : "Default"])[key];
     }
+    internal static void ColorAssistantMessage(RichTextBlock message)
+    {
+        void Paint()
+        {
+            if (!new AccessibilitySettings().HighContrast)
+                message.Foreground = ThemeBrush("KronoAssistantText", message.ActualTheme);
+        }
+        Paint();
+        message.ActualThemeChanged += (_, _) => Paint();
+    }
+
+    internal static void StyleSidebarSelection(ListView sidebar)
+    {
+        if (new AccessibilitySettings().HighContrast) return;
+        Brush Indicator() => new SolidColorBrush(((SolidColorBrush)
+            ThemeBrush("NavigationViewSelectionIndicatorForeground", sidebar.ActualTheme)).Color);
+        var indicator = Indicator();
+        void PaintRow(ListViewItemPresenter row) {
+            row.SelectionIndicatorBrush = indicator;
+            row.SelectionIndicatorPointerOverBrush = indicator;
+            row.SelectionIndicatorPressedBrush = indicator;
+        }
+        void Paint() {
+            indicator = Indicator();
+            foreach (var row in KronoInputMotion.Descendants(sidebar).OfType<ListViewItemPresenter>()) PaintRow(row);
+        }
+        sidebar.ContainerContentChanging += (_, args) => {
+            if (args.InRecycleQueue || args.ItemContainer is not ListViewItem row) return;
+            row.ApplyTemplate();
+            if (VisualTreeHelper.GetChildrenCount(row) > 0 && VisualTreeHelper.GetChild(row, 0) is ListViewItemPresenter presenter)
+                PaintRow(presenter);
+        };
+        sidebar.Loaded += (_, _) => Paint();
+        Paint();
+        sidebar.ActualThemeChanged += (_, _) => Paint();
+        KronoInputMotion.RegisterPaletteRefresh(sidebar, Paint);
+    }
+
     public static void ApplyControlAccents(FrameworkElement root)
     {
         var resources = root.Resources;
@@ -128,8 +169,7 @@ public static class KronoDesign
             "ComboBoxBackgroundPointerOver", "ComboBoxBackgroundFocused" })
             resources[key] = surface;
 
-        foreach (var key in new[] { "TextControlBorderBrushFocused", "ListViewItemSelectionIndicatorBrush",
-            "ListViewItemSelectionIndicatorPointerOverBrush", "ListViewItemSelectionIndicatorPressedBrush",
+        foreach (var key in new[] { "TextControlBorderBrushFocused",
             "ProgressRingForegroundThemeBrush", "ProgressBarForeground", "HyperlinkForeground", "HyperlinkButtonForeground" })
             resources[key] = ink;
         foreach (var key in new[] { "TextControlSelectionHighlightColor", "AccentButtonBackground", "ToggleButtonBackgroundChecked" })
