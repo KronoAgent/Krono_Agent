@@ -157,6 +157,9 @@ public static class KronoToolTips
             owner.PointerPressed += (_, _) => { delay.Stop(); Close(); };
             owner.PointerCanceled += (_, _) => Reset();
             owner.Unloaded += (_, _) => Reset();
+            owner.ActualThemeChanged += (_, _) => {
+                if (popup?.Child is Border surface) ApplyPalette(surface);
+            };
             owner.GotFocus += (_, _) => {
                 if (!hovering && owner is Control { FocusState: FocusState.Keyboard } && !string.IsNullOrEmpty(Label)) delay.Start();
             };
@@ -195,11 +198,10 @@ public static class KronoToolTips
             AutomationProperties.SetAutomationId(text, "KronoHoverHint");
             var surface = new Border {
                 Child = text, MaxWidth = Math.Max(1, Math.Min(420, root.Size.Width)),
-                Background = KronoDesign.ThemeBrush("KronoSurface", owner.ActualTheme),
-                BorderBrush = KronoDesign.ThemeBrush("KronoBorder", owner.ActualTheme),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(9, 5, 9, 5), IsHitTestVisible = false
             };
+            ApplyPalette(surface);
             surface.Measure(root.Size);
             var preferredLeft = PlaceBeside ? origin.X + owner.ActualWidth + 4 : origin.X;
             var preferredTop = PlaceBeside ? origin.Y + (owner.ActualHeight - surface.DesiredSize.Height) / 2 :
@@ -217,6 +219,14 @@ public static class KronoToolTips
                 Opened(owner);
                 if (!TrackScreenPointer) hoverMonitor.Start();
             }
+        }
+
+        void ApplyPalette(Border surface)
+        {
+            var theme = owner.ActualTheme;
+            surface.Background = KronoDesign.ThemeBrush("KronoSurface", theme);
+            surface.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", theme);
+            if (surface.Child is TextBlock label) label.Foreground = KronoDesign.ThemeBrush("KronoHintText", theme);
         }
 
         void Close()

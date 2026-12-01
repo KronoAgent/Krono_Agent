@@ -499,10 +499,9 @@ public sealed partial class MainPage : Page
             Grid.SetColumn(toolsLauncher, 1);
             chatHeader.Children.Add(toolsLauncher);
             conversation.Children.Add(chatHeader);
-            var toolbar = new Grid { ColumnSpacing = 5 };
-            void AddComposerOption(Control control, double weight, double maxWidth) {
-                Grid.SetColumn(control, toolbar.ColumnDefinitions.Count);
-                toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(weight, GridUnitType.Star), MaxWidth = maxWidth });
+            var toolbar = new ComposerOptionsPanel();
+            void AddComposerOption(Control control, double maxWidth = double.PositiveInfinity) {
+                control.MaxWidth = maxWidth;
                 control.MinWidth = 0;
                 control.HorizontalAlignment = HorizontalAlignment.Stretch;
                 if (control is Button) control.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -516,9 +515,9 @@ public sealed partial class MainPage : Page
                 if (mode == value) return;
                 mode = value;
                 if (ComposerProject is not null) RememberChatChoices();
-            }); AddComposerOption(modeSelector, .8, 105);
+            }); AddComposerOption(modeSelector, 105);
             permissionSelector = Choices("Permissions", ["ask", "project", "full"], permissions, _ => { });
-            AddComposerOption(permissionSelector, 1, 125);
+            AddComposerOption(permissionSelector, 125);
             var permissionBox = permissionSelector;
             permissionBox.SelectionChanged += async (_, _) => {
                 if (permissionBox.SelectedItem is not string value) return;
@@ -548,7 +547,7 @@ public sealed partial class MainPage : Page
                 if (chatProjectButton is { } anchor) ShowChatProjectPicker(anchor, chatId);
             });
             AutomationProperties.SetAutomationId(chatProjectButton, "ChatProjectButton");
-            AddComposerOption(chatProjectButton, 1.25, 200);
+            AddComposerOption(chatProjectButton);
             var transcriptArea = new Grid();
             transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript));
             var map = new ScrollViewer { Content = conversationMap, HorizontalScrollMode = ScrollMode.Disabled,
@@ -583,14 +582,12 @@ public sealed partial class MainPage : Page
                 action.CornerRadius = new CornerRadius(10);
             }
             RefreshComposerAction();
-            modelChoice.MaxWidth = 240;
             AutomationProperties.SetAutomationId(modelChoice, "ComposerModelButton");
-            AddComposerOption(modelChoice, 1.6, 240);
+            AddComposerOption(modelChoice);
             sideChatButton = Button("Side chat", OpenSideChat);
             sideChatButton.Content = ComposerLabel("Side chat");
             AutomationProperties.SetAutomationId(sideChatButton, "OpenSideChatButton");
-            AddComposerOption(sideChatButton, .9, 105);
-            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            AddComposerOption(sideChatButton, 105);
             foreach (var control in toolbar.Children.OfType<Control>()) control.VerticalAlignment = VerticalAlignment.Bottom;
             var actions = new Grid { ColumnSpacing = 6 };
             actions.ColumnDefinitions.Add(new ColumnDefinition());

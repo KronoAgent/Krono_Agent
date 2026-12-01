@@ -40,6 +40,7 @@
                     <LinearGradientBrush x:Key="KronoPrimaryFace" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#A4F0C8" Offset="0"/><GradientStop Color="#69D6A0" Offset="1"/></LinearGradientBrush>
                     <SolidColorBrush x:Key="KronoBorder" Color="#2B3B4C" />
                     <SolidColorBrush x:Key="KronoMuted" Color="#9AABBF" />
+                    <SolidColorBrush x:Key="KronoHintText" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#293D48" />
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#344D59" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#84E6B1" />
@@ -77,6 +78,7 @@
                     <LinearGradientBrush x:Key="KronoPrimaryFace" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#A4F0C8" Offset="0"/><GradientStop Color="#69D6A0" Offset="1"/></LinearGradientBrush>
                     <SolidColorBrush x:Key="KronoBorder" Color="#CDDADC" />
                     <SolidColorBrush x:Key="KronoMuted" Color="#536D78" />
+                    <SolidColorBrush x:Key="KronoHintText" Color="#1A1A1A" />
                     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D8E9E5" />
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#C3DDD6" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#17613E" />
