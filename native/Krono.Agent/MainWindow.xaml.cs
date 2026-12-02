@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         AppWindow.SetIcon(iconPath);
-        tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath, RestoreFromTray, ExitFromTray);
+        tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath, RestoreFromTray, CheckUpdatesFromTray, ExitFromTray);
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             presenter.Maximize();
 
@@ -65,6 +65,10 @@ public sealed partial class MainWindow : Window
         AppWindow.Hide();
         if (RootFrame.Content is MainPage page) page.SetTrayMode(true);
     }
+
+    Task<(string Message, bool Success)> CheckUpdatesFromTray() =>
+        RootFrame.Content is MainPage page ? page.CheckUpdates() :
+        Task.FromResult(("Krono Agent is still starting.", false));
 
     internal ElementTheme SystemAppearance
     {

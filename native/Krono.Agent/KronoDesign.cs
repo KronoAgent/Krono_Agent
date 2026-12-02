@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI.ViewManagement;
 
 namespace Krono_Agent;
@@ -11,6 +12,9 @@ namespace Krono_Agent;
 // Shared visual roles for every native page; gameplay animation is separate.
 public static class KronoDesign
 {
+    internal static SvgImageSource LogoSource(bool halloween) =>
+        new(new Uri(halloween ? "ms-appx:///Assets/KronoHalloween.svg" : "ms-appx:///Assets/Krono.svg"));
+
     internal enum OutlineGlyph { Search, Folder, Pin, Unpin, Archive, Restore, Star, Clock }
 
     internal static FrameworkElement OutlineIcon(OutlineGlyph glyph, Brush? stroke = null, bool filled = false)

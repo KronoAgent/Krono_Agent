@@ -1,5 +1,3 @@
-using Microsoft.UI.Xaml.Media.Imaging;
-
 namespace Krono_Agent;
 
 public sealed partial class MainWindow
@@ -10,6 +8,6 @@ public sealed partial class MainWindow
     {
         if (halloweenIcon == enabled) return;
         halloweenIcon = enabled;
-        WindowLogo.Source = new SvgImageSource(new Uri(enabled ? "ms-appx:///Assets/KronoHalloween.svg" : "ms-appx:///Assets/Krono.svg"));
+        WindowLogo.Source = KronoDesign.LogoSource(enabled);
     }
 }

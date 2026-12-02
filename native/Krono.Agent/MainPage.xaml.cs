@@ -1,4 +1,3 @@
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -29,6 +28,7 @@ public sealed partial class MainPage : Page
     readonly StackPanel messages = new() { Spacing = 20, MaxWidth = 850, HorizontalAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
     readonly Grid welcomeChat = new() { ColumnSpacing = 12, MaxWidth = 520, Margin = new Thickness(20, 0, 20, 132),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    readonly Image welcomeLogo = new() { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
     readonly KronoTextBox composer = new() { PlaceholderText = "Message Krono…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxHeight = 180, PressMotionEnabled = false };
     readonly ScrollViewer transcript;
     readonly TextBlock offlineStatus = new() { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Opacity = .7 };
@@ -737,7 +737,8 @@ public sealed partial class MainPage : Page
             var welcome = welcomeChat;
             welcome.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             welcome.ColumnDefinitions.Add(new ColumnDefinition());
-            welcome.Children.Add(new Image { Source = new SvgImageSource(new Uri("ms-appx:///Assets/Krono.svg")), Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center });
+            welcomeLogo.Source = KronoDesign.LogoSource(themePreference == "halloween");
+            welcome.Children.Add(welcomeLogo);
             var welcomeTitle = new TextBlock { Text = "What would you like to work on?", FontFamily = (FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(welcomeTitle, 1);
             welcome.Children.Add(welcomeTitle);
@@ -905,6 +906,7 @@ public sealed partial class MainPage : Page
         if (session != sessionGeneration) { appearanceTarget = null; KronoDesign.FinishThemeChange(root); return; }
         KronoDesign.ApplyPalette(halloween);
         root.RequestedTheme = theme;
+        if (welcomeLogo.Source is not null) welcomeLogo.Source = KronoDesign.LogoSource(halloween);
         HalloweenPumpkin.Visibility = HalloweenCorner.Visibility = halloween ? Visibility.Visible : Visibility.Collapsed;
         foreach (var backdrop in WorkspacePattern.Children.OfType<GameBackdrop>().Concat(LoginPattern.Children.OfType<GameBackdrop>()))
             backdrop.SetHalloween(halloween);

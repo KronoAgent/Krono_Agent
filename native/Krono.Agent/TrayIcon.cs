@@ -5,22 +5,26 @@ namespace Krono_Agent;
 internal sealed class TrayIcon : IDisposable
 {
     const uint NotifyMessage = 0x8001;
-    const uint AddIcon = 0, DeleteIcon = 2, SetVersion = 4;
+    const uint AddIcon = 0, ModifyIcon = 1, DeleteIcon = 2, SetVersion = 4;
     const uint ContextMenu = 0x007B, LeftButtonUp = 0x0202, KeySelect = 0x0401;
-    const uint OpenCommand = 1, QuitCommand = 2;
+    const uint OpenCommand = 1, CheckUpdatesCommand = 2, QuitCommand = 3;
+    const uint MenuDisabled = 0x0001, MenuSeparator = 0x0800;
     readonly nint window, icon;
     readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     readonly SubclassProc windowProc;
     readonly Action open, quit;
+    readonly Func<Task<(string Message, bool Success)>> checkUpdates;
     readonly bool hooked;
-    bool disposed;
+    bool disposed, checkingUpdates;
+    string? updateStatus;
 
     public bool IsAvailable { get; private set; }
 
-    public TrayIcon(nint window, string iconPath, Action open, Action quit)
+    public TrayIcon(nint window, string iconPath, Action open, Func<Task<(string Message, bool Success)>> checkUpdates, Action quit)
     {
         this.window = window;
         this.open = open;
+        this.checkUpdates = checkUpdates;
         this.quit = quit;
         windowProc = WindowProc;
         icon = LoadImage(0, iconPath, 1, GetSystemMetrics(49), GetSystemMetrics(50), 0x0010);
@@ -76,7 +80,12 @@ internal sealed class TrayIcon : IDisposable
         try {
             if (menuWindow == 0) return;
             AppendMenu(menu, 0, OpenCommand, "Open Krono Agent");
-            AppendMenu(menu, 0x800, 0, null);
+            SetMenuDefaultItem(menu, OpenCommand, false);
+            AppendMenu(menu, MenuSeparator, 0, null);
+            AppendMenu(menu, checkingUpdates ? MenuDisabled : 0, CheckUpdatesCommand,
+                checkingUpdates ? "Checking for updates…" : "Check for updates");
+            if (!checkingUpdates && updateStatus is { } status) AppendMenu(menu, MenuDisabled, 0, status);
+            AppendMenu(menu, MenuSeparator, 0, null);
             AppendMenu(menu, 0, QuitCommand, "Quit Krono Agent");
             ShowWindow(menuWindow, 4);
             SetForegroundWindow(menuWindow);
@@ -87,7 +96,28 @@ internal sealed class TrayIcon : IDisposable
             DestroyMenu(menu);
         }
         if (command == OpenCommand) open();
+        else if (command == CheckUpdatesCommand) CheckForUpdates();
         else if (command == QuitCommand) quit();
+    }
+
+    async void CheckForUpdates()
+    {
+        if (checkingUpdates) return;
+        checkingUpdates = true;
+        string message;
+        bool success;
+        try { (message, success) = await checkUpdates(); }
+        catch (Exception error) { message = "Couldn’t check for updates. " + MainPage.FriendlyError(error); success = false; }
+        finally { checkingUpdates = false; }
+        if (disposed) return;
+        updateStatus = success ? message : "Couldn’t check for updates.";
+        if (!IsAvailable) return;
+        var data = IconData();
+        data.Flags = 0x10; // NIF_INFO updates the notification without changing the tray icon.
+        data.InfoTitle = "Krono Agent updates";
+        data.Info = message.Length <= 200 ? message : message[..199] + "…";
+        data.InfoFlags = success ? 1U : 2U;
+        ShellNotifyIcon(ModifyIcon, ref data);
     }
 
     public void Dispose()
@@ -133,6 +163,7 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] static extern nint CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool AppendMenu(nint menu, uint flags, nuint id, string? text);
+    [DllImport("user32.dll")] static extern bool SetMenuDefaultItem(nint menu, uint item, bool byPosition);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint CreateWindowEx(uint extendedStyle, string className, string title,
         uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hwnd, int command);
