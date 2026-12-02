@@ -35,7 +35,11 @@ jobs:
           $env:KRONO_SMOKE_EXE = Join-Path $target 'KronoAgent.exe'
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
           if (!(Test-Path -LiteralPath $desktop) -or $shortcut.TargetPath -ne $env:KRONO_SMOKE_EXE) { throw 'Desktop shortcut has the wrong target.' }
-          if (!(Test-Path -LiteralPath $startMenu) -or (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu).TargetPath -ne $env:KRONO_SMOKE_EXE) { throw 'Start menu shortcut is missing or has the wrong target.' }
+          if (!(Test-Path -LiteralPath $startMenu)) { throw 'Start menu shortcut is missing.' }
+          $startShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
+          if ($startShortcut.TargetPath -ne $env:KRONO_SMOKE_EXE) { throw 'Start menu shortcut has the wrong target.' }
+          $startIcon = Join-Path $target 'Assets\AppIcon.ico'
+          if (!(Test-Path -LiteralPath $startIcon) -or $startShortcut.IconLocation -ne "$startIcon,0") { throw 'Start menu shortcut does not use the fixed application icon.' }
           $repair = Join-Path $target 'Krono-Repair.exe'
           $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KronoAgent_is1'
           if (!(Test-Path -LiteralPath $repair) -or !$entry.ModifyPath.StartsWith(('"' + $repair + '" '))) { throw 'Windows repair was not registered.' }

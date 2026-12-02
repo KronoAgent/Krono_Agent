@@ -64,6 +64,7 @@ public sealed partial class MainPage
     void ShowNotice(string message, bool success = true)
     {
         if (XamlRoot is not { } root) return;
+        notices.RequestedTheme = ActualTheme;
         if (noticePopup is null) {
             noticePopup = new Popup { XamlRoot = root, Child = notices, VerticalOffset = 16, IsHitTestVisible = false };
             root.Changed += PositionNotices;
@@ -79,6 +80,8 @@ public sealed partial class MainPage
         static byte Tint(byte surface, byte ink) => (byte)((surface * 4 + ink) / 5);
         var fill = Windows.UI.Color.FromArgb(255, Tint(background.R, accent.R), Tint(background.G, accent.G), Tint(background.B, accent.B));
         var label = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        if (!new AccessibilitySettings().HighContrast)
+            label.Foreground = KronoDesign.ThemeBrush("KronoHintText", ActualTheme);
         AutomationProperties.SetLiveSetting(label, success ? AutomationLiveSetting.Polite : AutomationLiveSetting.Assertive);
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
