@@ -402,6 +402,7 @@ public sealed partial class MainPage : Page
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
             sideWorkspaceChat = null; sideWorkspaceStates.Clear();
             browserSideHost = terminalSideHost = null;
+            fileChanges = null; fileText = null; fileChangesChat = null; reviewedChanges = null;
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear(); fileChanges = null; fileText = null;
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;

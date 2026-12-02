@@ -67,6 +67,9 @@ public sealed partial class MainPage
             CloseSideChat();
             splitWorkspace = null;
             SideBody.Content = null;
+            fileChanges = null;
+            fileText = null;
+            reviewedChanges = null;
             SetSideChatVisible(false);
             sideWorkspaceChat = chatId;
         }

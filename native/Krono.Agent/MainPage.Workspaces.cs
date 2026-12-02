@@ -33,6 +33,7 @@ public sealed partial class MainPage
     string? fileWorkspaceProject;
     StackPanel? fileChanges;
     TextBlock? fileText;
+    string? fileChangesChat;
     int filePreviewGeneration;
     RunFileChange[]? reviewedChanges;
     bool streamDirty;
@@ -104,12 +105,13 @@ public sealed partial class MainPage
         runActivityOrder.Clear();
         thinkingEntry = null;
         runChanges.Clear();
+        fileChangesChat = scheduledRun?.Chat ?? chatId;
         lineChanges.Clear();
-        reviewedChanges = null;
+        if (fileChangesChat == chatId) reviewedChanges = null;
         workStarted = Stopwatch.GetTimestamp();
         filesDirty = false;
         partialTracking = false;
-        RefreshRunFiles();
+        if (fileChangesChat == chatId) RefreshRunFiles();
     }
 
     void SaveRunSummary(string messageId)
@@ -202,12 +204,13 @@ public sealed partial class MainPage
             reviewedChanges = review ?? saved.Review;
             splitWorkspace = kind;
             SideBody.Content = filesHost;
-            RefreshRunFiles();
+            if (review is not null || fileChangesChat == chatId) RefreshRunFiles();
             RememberSideWorkspace(kind, open: true);
             SetSideChatVisible(true, animate);
             return;
         }
         reviewedChanges = review;
+        if (kind != "Files") { fileChanges = null; fileText = null; }
         FrameworkElement content;
         switch (kind) {
             case "Browser":
@@ -379,7 +382,7 @@ public sealed partial class MainPage
     void RefreshRunFiles()
     {
         filesDirty = false;
-        if (fileChanges is not { } changes) return;
+        if (fileChanges is not { } changes || (reviewedChanges is null && fileChangesChat != chatId)) return;
         changes.Children.Clear();
         foreach (var change in reviewedChanges?.AsEnumerable() ?? runChanges.Values) {
             var entry = Button(Path.GetFileName(change.Path), () => ShowChange(change));
