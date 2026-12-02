@@ -551,7 +551,7 @@ public sealed partial class MainPage : Page
             AutomationProperties.SetAutomationId(chatProjectButton, "ChatProjectButton");
             AddComposerOption(chatProjectButton);
             var transcriptArea = new Grid();
-            transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript));
+            transcriptArea.Children.Add(KronoDesign.ScrollPage(transcript, barMotion: transcriptBarSlide));
             var map = new ScrollViewer { Content = conversationMap, HorizontalScrollMode = ScrollMode.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
@@ -672,7 +672,7 @@ public sealed partial class MainPage : Page
         LoadChat();
     }
 
-    Button HistoryAction(string name, FrameworkElement icon, Action action)
+    static Button HistoryAction(string name, FrameworkElement icon, Action action)
     {
         var button = new Button { Content = icon, Width = 28, Height = 28 };
         AutomationProperties.SetName(button, name);
@@ -748,7 +748,7 @@ public sealed partial class MainPage : Page
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 
-    void AddBubble(string role, string text, string messageId, long createdAt)
+    void AddBubble(string role, string text, string messageId, long createdAt, string? responseModel)
     {
         var box = new StackPanel { Spacing = 8 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -763,7 +763,10 @@ public sealed partial class MainPage : Page
         }
         box.Children.Add(body);
         if (summary is not null) AddChangeSummary(box, summary);
-        if (role != "user") AddResponseActions(box, text, createdAt);
+        if (role != "user") {
+            box.Children.Add(ResponseActions(text, createdAt, responseModel));
+            box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
+        }
         else box.Children.Add(MessageTimestamp(createdAt));
         FrameworkElement bubble = box;
         if (role == "user") {
@@ -787,6 +790,7 @@ public sealed partial class MainPage : Page
         if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0)) return;
         var generation = sessionGeneration;
         var assistantSaved = false;
+        var responseModel = model;
         try {
             var apiKey = ConnectionKey();
             var files = attachments.ToArray();
@@ -821,7 +825,7 @@ public sealed partial class MainPage : Page
             ReloadChats();
             var history = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY id=$p1,created_at,rowid", chatId, messageId).Select(p => new { role = p["role"]!.ToString(), content = p["content"]!.ToString() }).ToArray();
             if (workspace.Setting("native.chatContext") == "Recent messages") history = history.TakeLast(20).ToArray();
-            var request = JsonSerializer.SerializeToNode(new { providerId = provider, apiKey, endpoint = ProviderEndpoint, toolsEnabled = ProviderToolsEnabled, modelId = model, mode, permissions, messages = history, projectDirs = dirs, instructions = workspace.Instructions(project), memories, fastMode,
+            var request = JsonSerializer.SerializeToNode(new { providerId = provider, apiKey, endpoint = ProviderEndpoint, toolsEnabled = ProviderToolsEnabled, modelId = responseModel, mode, permissions, messages = history, projectDirs = dirs, instructions = workspace.Instructions(project), memories, fastMode,
                 plugins = PluginCatalog.Enabled(workspace, (mode is "agent" or "goal") && ProviderToolsEnabled) })!.AsObject();
             if (files.Length > 0) request["attachments"] = JsonSerializer.SerializeToNode(files.Select(file => new {
                 name = file.Name, mediaType = file.MediaType, base64 = Convert.ToBase64String(file.Data)
@@ -829,7 +833,7 @@ public sealed partial class MainPage : Page
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
             await worker!.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
-            var answerId = workspace.AddMessage(chatId, "assistant", responseBuffer.ToString());
+            var answerId = workspace.AddMessage(chatId, "assistant", responseBuffer.ToString(), responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView)) activityChatId = null; UpdateActivityVisibility();
@@ -838,7 +842,7 @@ public sealed partial class MainPage : Page
                 Error(error);
                 if (!assistantSaved && runId is not null && chatId is not null && (responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
                     var partialAnswer = responseBuffer.Length > 0 ? responseBuffer + "\n\n_Run stopped._" : "_Run stopped._";
-                    SaveRunSummary(workspace.AddMessage(chatId, "assistant", partialAnswer));
+                    SaveRunSummary(workspace.AddMessage(chatId, "assistant", partialAnswer, responseModel));
                 }
                 RunActivity.Title = "Agent stopped";
                 RunActivity.IsClosable = true;
@@ -943,7 +947,7 @@ public sealed partial class MainPage : Page
         var pages = new Dictionary<string, StackPanel>();
         StackPanel AddCategory(string name)
         {
-            var section = FormPanel();
+            var section = name == "Plugins" ? new StackPanel { Spacing = 16 } : FormPanel();
             section.Children.Add(Heading(name));
             pages.Add(name, section);
             return section;

@@ -19,6 +19,7 @@ public sealed partial class MainPage
     bool sideOpen;
     int sideTransition;
     readonly TranslateTransform sideSlide = new();
+    readonly TranslateTransform transcriptBarSlide = new();
     Storyboard? sideMotion;
     RectangleGeometry? splitClip;
     double? resizePreview;
@@ -49,12 +50,13 @@ public sealed partial class MainPage
     }
     void CloseSideChat(bool animate = false)
     {
-        sideChat?.Dispose(); sideChat = null;
+        var closingChat = sideChat;
+        sideChat = null;
         if (splitWorkspace is null) {
-            SetSideChatVisible(false, animate, clearContent: true);
-        }
+            SetSideChatVisible(false, animate, clearContent: true, after: () => closingChat?.Dispose());
+        } else closingChat?.Dispose();
     }
-    async void SetSideChatVisible(bool visible, bool animate = false, bool clearContent = false)
+    async void SetSideChatVisible(bool visible, bool animate = false, bool clearContent = false, Action? after = null)
     {
         var changed = sideOpen != visible;
         sideOpen = visible;
@@ -68,11 +70,12 @@ public sealed partial class MainPage
         if (visible) {
             preferredSideWidth ??= double.TryParse(workspace.Setting("native.sideWidth"), out var saved) && double.IsFinite(saved) ? saved : 380;
             SideGrip.Visibility = SideSurface.Visibility = Visibility.Visible;
+            SideGrip.IsHitTestVisible = true;
             SideSurface.IsHitTestVisible = true;
             FitSideWorkspace();
         } else {
             SideSurface.IsHitTestVisible = false;
-            SideGrip.Visibility = Visibility.Collapsed;
+            SideGrip.IsHitTestVisible = false;
             ClearSideResize();
         }
         SideSurface.Opacity = 1;
@@ -80,26 +83,33 @@ public sealed partial class MainPage
         if (changed && animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) {
             var distance = SideColumn.Width.Value;
             var duration = TimeSpan.FromMilliseconds(210);
-            var slide = new DoubleAnimation {
-                From = visible ? distance : 0, To = visible ? 0 : distance, Duration = duration,
-                EasingFunction = new CubicEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn }
-            };
-            Storyboard.SetTarget(slide, sideSlide);
-            Storyboard.SetTargetProperty(slide, nameof(TranslateTransform.X));
             sideMotion = new Storyboard();
-            sideMotion.Children.Add(slide);
+            void Slide(TranslateTransform transform, double offset)
+            {
+                var slide = new DoubleAnimation {
+                    From = visible ? offset : 0, To = visible ? 0 : offset, Duration = duration,
+                    EasingFunction = new CubicEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn }
+                };
+                Storyboard.SetTarget(slide, transform);
+                Storyboard.SetTargetProperty(slide, nameof(TranslateTransform.X));
+                sideMotion.Children.Add(slide);
+            }
+            Slide(sideSlide, distance);
+            Slide(transcriptBarSlide, distance + SideGrip.Width);
             var finished = new TaskCompletionSource();
             sideMotion.Completed += (_, _) => finished.TrySetResult();
             sideMotion.Begin();
             await Task.WhenAny(finished.Task, Task.Delay(duration + TimeSpan.FromMilliseconds(70)));
-            if (transition != sideTransition) return;
+            if (transition != sideTransition) { after?.Invoke(); return; }
             sideMotion?.Stop();
             sideMotion = null;
         }
         if (transition != sideTransition || visible) return;
         SideSurface.Visibility = Visibility.Collapsed;
+        SideGrip.Visibility = Visibility.Collapsed;
         SideColumn.Width = new GridLength(0);
         if (clearContent) SideBody.Content = null;
+        after?.Invoke();
     }
 
     void UpdateSplitControls()

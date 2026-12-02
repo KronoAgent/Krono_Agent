@@ -1,6 +1,6 @@
 {
   "name": "krono-agent",
-  "version": "0.2.65",
+  "version": "0.2.66",
   "description": "Native Windows agent workspace with project memory and games",
   "author": "Alon Tsur",
   "license": "MIT",
@@ -40,14 +40,15 @@
     "node": ">=24"
   },
   "overrides": {
-    "minimatch": "11.0.4",
+    "minimatch": "11.0.8",
     "firebase-tools": {
       "@google-cloud/pubsub": "6.4.1",
-      "glob": "14.0.2",
+      "glob": "14.0.6",
       "gaxios": {
         "uuid": "11.1.1"
       }
-    }
+    },
+    "tar": "8.0.5"
   },
   "optionalDependencies": {
     "@vercel/vc-native-win32-x64": "66.6.0"

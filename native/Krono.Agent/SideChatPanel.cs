@@ -87,12 +87,15 @@ public sealed class SideChatPanel : Grid, IDisposable
     {
         transcript.Children.Clear(); if (!Available()) { UpdateExpiry(); return; }
         parent = workspace.Query("SELECT parent_chat_id FROM side_chats WHERE chat_id=$p0", chatId).First()["parent_chat_id"]!.ToString();
-        foreach (var message in workspace.Query("SELECT role,content,created_at FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", chatId)) {
-            transcript.Children.Add(new TextBlock { Text = message["role"]?.ToString() == "user" ? "You" : "Krono", Opacity = .6, FontSize = 12 });
-            var body = NativeMarkdown.Render(message["content"]?.ToString() ?? "", KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette"));
-            if (message["role"]?.ToString() != "user") KronoDesign.ColorAssistantMessage(body);
+        foreach (var message in workspace.Query("SELECT role,content,created_at,model FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", chatId)) {
+            var user = message["role"]?.ToString() == "user";
+            var text = message["content"]?.ToString() ?? "";
+            var createdAt = message["created_at"]!.GetValue<long>();
+            transcript.Children.Add(new TextBlock { Text = user ? "You" : "Krono", Opacity = .6, FontSize = 12 });
+            var body = NativeMarkdown.Render(text, KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette"));
+            if (!user) KronoDesign.ColorAssistantMessage(body);
             transcript.Children.Add(body);
-            transcript.Children.Add(MainPage.MessageTimestamp(message["created_at"]!.GetValue<long>()));
+            transcript.Children.Add(user ? MainPage.MessageTimestamp(createdAt) : MainPage.ResponseActions(text, createdAt, message["model"]?.ToString()));
         }
         UpdateExpiry(); timer.Start(); DispatcherQueue.TryEnqueue(() => { if (!disposed) { scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, true); } });
     }
@@ -138,7 +141,7 @@ public sealed class SideChatPanel : Grid, IDisposable
             request["messages"] = new JsonArray(entries.Select(row => (JsonNode?)new JsonObject { ["role"] = row["role"]!.ToString(), ["content"] = row["content"]?.ToString() ?? "" }).ToArray());
             runId = Guid.NewGuid().ToString(); saved.IsEnabled = send.IsEnabled = false; stop.IsEnabled = true; status.Text = "Working independently…";
             await worker.Request(runId, "run", request);
-            if (!disposed && Available()) { workspace.AddMessage(chatId, "assistant", response.ToString()); status.Text = "Done"; }
+            if (!disposed && Available()) { workspace.AddMessage(chatId, "assistant", response.ToString(), request["modelId"]?.ToString()); status.Text = "Done"; }
         } catch (Exception error) { if (!disposed) status.Text = error.Message; }
         finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { saved.IsEnabled = true; stop.IsEnabled = false; if (Available()) RefreshList(); Render(); } }
     }

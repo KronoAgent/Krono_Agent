@@ -134,7 +134,22 @@ public sealed partial class MainPage
 
     void ChatRailDisclosureClicked(object sender, RoutedEventArgs args)
     {
-        if (sender is not Button { DataContext: RailEntry entry }) return;
+        if (sender is Button { DataContext: RailEntry entry }) ToggleRailDisclosure(entry);
+    }
+
+    void ProjectRailRowTapped(object sender, TappedRoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { DataContext: RailEntry { Project: true } entry } row) return;
+        for (var source = args.OriginalSource as DependencyObject; source is not null && source != row;
+            source = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source)) {
+            if (source is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return;
+        }
+        args.Handled = true;
+        ToggleRailDisclosure(entry);
+    }
+
+    void ToggleRailDisclosure(RailEntry entry)
+    {
         AfterOrderGesture(() => {
             if (entry.Archived) chatArchiveOpen = !chatArchiveOpen;
             else if (!collapsedChatProjects.Add(entry.Id)) collapsedChatProjects.Remove(entry.Id);

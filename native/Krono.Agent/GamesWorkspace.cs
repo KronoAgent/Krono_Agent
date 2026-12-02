@@ -145,7 +145,7 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
                 Grid.SetRow(footerScroll, wide ? 2 : 3);
             };
         }
-        ActualThemeChanged += (_, _) => { SetStagePalette(); status.Foreground = ReadableAccent; foreach (var label in saveLabels) label.Foreground = ReadableAccent; };
+        ActualThemeChanged += (_, _) => { SetStagePalette(); status.Foreground = ReadableAccent; };
     }
     void ResetLibraryScroll() => DispatcherQueue.TryEnqueue(() => {
         if (library?.Visibility == Visibility.Visible) libraryScroll?.ChangeView(null, 0, null, true);
@@ -178,15 +178,26 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
         for (var i = 0; i < names.Length; i++) {
             var index = i;
             const double difficultyHeight = 34;
-            var card = new StackPanel { Spacing = 8 };
-            card.Children.Add(new TextBlock { Text = names[i], FontFamily = (FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(14, 0, 14, 0) });
-            card.Children.Add(new TextBlock { Text = descriptions[i], FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Normal, Opacity = .72, TextWrapping = TextWrapping.Wrap, Height = 30, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(14, 0, 14, 0) });
+            var card = new StackPanel { Spacing = 8, Padding = new Thickness(14, 4, 14, 14) };
+            card.Children.Add(new TextBlock { Text = names[i], FontFamily = (FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = White });
+            card.Children.Add(new TextBlock { Text = descriptions[i], FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = White, Opacity = .85, TextWrapping = TextWrapping.Wrap, Height = 30, TextTrimming = TextTrimming.CharacterEllipsis });
             card.Children.Add(new Grid { Height = difficultyHeight });
-            var saveLabel = new TextBlock { Text = BestCaptionText(bestScores.GetValueOrDefault(names[i])), FontFamily = KronoDesign.CodeFont, FontSize = 10, CharacterSpacing = 85, Foreground = ReadableAccent, Margin = new Thickness(14, 0, 14, 14) }; saveLabels.Add(saveLabel); card.Children.Add(saveLabel);
-            var button = new Button { Style = (Style)Application.Current.Resources["KronoButton"], Content = card, Padding = new Thickness(0),
+            var saveLabel = new TextBlock { Text = BestCaptionText(bestScores.GetValueOrDefault(names[i])), FontFamily = KronoDesign.CodeFont, FontSize = 10, CharacterSpacing = 85, Foreground = White }; saveLabels.Add(saveLabel); card.Children.Add(saveLabel);
+            var cover = new Grid { Height = 292 };
+            var button = new Button { Style = (Style)Application.Current.Resources["KronoButton"], Content = new Border { CornerRadius = new CornerRadius(16), Child = cover }, Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(16), HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
-            card.Children.Insert(0, BoardPreview(i, button));
+            cover.Children.Add(BoardPreview(i, button));
+            var shade = Windows.UI.Color.FromArgb(255, 13, 19, 29);
+            var details = new Border { Child = card, CornerRadius = new CornerRadius(0, 0, 16, 16),
+                Background = new AcrylicBrush { TintColor = shade, TintOpacity = .8, FallbackColor = shade } };
+            var fade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1),
+                GradientStops = {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0, shade.R, shade.G, shade.B), Offset = 0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(204, shade.R, shade.G, shade.B), Offset = 1 }
+                } };
+            cover.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+                Children = { new Border { Height = 24, Background = fade }, details } });
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, "GameTile" + i);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, names[i]);
             button.Click += async (_, _) => await ChooseGame(index);

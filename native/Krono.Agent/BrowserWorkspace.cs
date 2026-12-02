@@ -289,7 +289,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         tab.SizeChanged += (_, args) => {
             var width = args.NewSize.Width;
             title.Visibility = width >= 56 ? Visibility.Visible : Visibility.Collapsed;
-            iconSlot.Width = Math.Max(0, Math.Min(20, width - 5));
+            iconSlot.Width = Math.Max(0, Math.Min(20, width - (tab.IsClosable ? 30 : 5)));
             iconSlot.Visibility = width >= 10 ? Visibility.Visible : Visibility.Collapsed;
             header.ColumnSpacing = width >= 56 ? 6 : 0;
         };

@@ -17,7 +17,7 @@ DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 SetupIconFile=..\native\Krono.Agent\Assets\AppIcon.ico
-UninstallDisplayIcon={userappdata}\krono-agent\CurrentAppIcon.ico
+UninstallDisplayIcon={app}\KronoAgent.exe
 AppModifyPath="{app}\Krono-Repair.exe" /SILENT /SP- /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /KRONOREPAIR=1
 SetupMutex=Local\KronoAgent.Setup
 OutputDir=..\release
@@ -55,7 +55,6 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "..\release\Krono-InstalledFiles.txt"; Flags: dontcopy
-Source: "..\native\Krono.Agent\Assets\AppIcon.ico"; DestDir: "{userappdata}\krono-agent"; DestName: "CurrentAppIcon.ico"; Flags: onlyifdoesntexist uninsneveruninstall
 #ifdef KronoOffline
 Source: "..\release\Krono-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension; Excludes: "*.pdb,*.map,*.test.js"
 #else
@@ -63,8 +62,8 @@ Source: "{#KronoPayloadUrl}"; DestName: "Krono-Agent-Payload-x64.zip"; DestDir: 
 #endif
 
 [Icons]
-Name: "{userprograms}\Krono Agent\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; IconFilename: "{userappdata}\krono-agent\CurrentAppIcon.ico"
-Name: "{userdesktop}\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; IconFilename: "{userappdata}\krono-agent\CurrentAppIcon.ico"; Tasks: desktopicon
+Name: "{userprograms}\Krono Agent\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Krono Agent"; Filename: "{app}\KronoAgent.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\KronoAgent.exe"; Description: "Launch Krono Agent"; Flags: nowait postinstall skipifsilent

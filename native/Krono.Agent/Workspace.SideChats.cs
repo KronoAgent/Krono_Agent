@@ -18,7 +18,7 @@ public sealed partial class Workspace
         try {
             var id = CreateChat(source["project_id"]?.ToString());
             Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Side · " + source["name"], id);
-            Execute("INSERT INTO messages(id,chat_id,role,content,created_at,version,deleted_at) SELECT lower(hex(randomblob(16))),$p0,role,content,created_at,version,deleted_at FROM messages WHERE chat_id=$p1 AND deleted_at IS NULL AND ($p2 IS NULL OR rowid<=(SELECT rowid FROM messages WHERE id=$p2 AND chat_id=$p1)) ORDER BY created_at,rowid", id, parent, throughMessage);
+            Execute("INSERT INTO messages(id,chat_id,role,content,created_at,version,deleted_at,model) SELECT lower(hex(randomblob(16))),$p0,role,content,created_at,version,deleted_at,model FROM messages WHERE chat_id=$p1 AND deleted_at IS NULL AND ($p2 IS NULL OR rowid<=(SELECT rowid FROM messages WHERE id=$p2 AND chat_id=$p1)) ORDER BY created_at,rowid", id, parent, throughMessage);
             if (throughMessage is null) context["copiedMessages"] = Query("SELECT COUNT(*) AS count FROM messages WHERE chat_id=$p0", id).First()["count"]!.GetValue<long>();
             Execute("INSERT INTO side_chats(chat_id,parent_chat_id,context,expires_at) VALUES($p0,$p1,$p2,$p3)", id, parent, context.ToJsonString(), Now + SideLifetime);
             Execute("COMMIT"); return id;

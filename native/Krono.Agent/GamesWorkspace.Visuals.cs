@@ -255,7 +255,7 @@ public sealed partial class GamesWorkspace
 
     FrameworkElement BoardPreview(int index, Button card)
     {
-        var surface = new Grid { Height = 155, Background = KronoDesign.ThemeBrush("KronoBorder", ActualTheme), IsHitTestVisible = false };
+        var surface = new Grid { Background = KronoDesign.ThemeBrush("KronoBorder", ActualTheme), IsHitTestVisible = false };
         surface.ActualThemeChanged += (_, _) => PaintBackdrop();
         KronoInputMotion.RegisterPaletteRefresh(surface, PaintBackdrop);
         void PaintBackdrop() => surface.Background = KronoDesign.ThemeBrush("KronoBorder", surface.ActualTheme);
@@ -276,7 +276,7 @@ public sealed partial class GamesWorkspace
             var next = pendingPreviews.FindIndex(item => {
                 if (!previewVisible[item.Index] || !item.Surface.IsLoaded || item.Surface.ActualWidth <= 0) return false;
                 var top = item.Surface.TransformToVisual(viewport).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                return top + item.Surface.Height >= 0 && top < viewport.ViewportHeight + 172;
+                return top + item.Surface.ActualHeight >= 0 && top < viewport.ViewportHeight + 172;
             });
             if (next < 0) return;
             var (index, surface, card) = pendingPreviews[next];
@@ -309,8 +309,7 @@ public sealed partial class GamesWorkspace
             await bitmap.RenderAsync(scene, 768, 768);
             if (disposed || bitmap.PixelWidth == 0 || !surface.IsLoaded) return;
             var picture = new Image {
-                Source = bitmap, MaxWidth = surface.Height, Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
+                Source = bitmap, Stretch = Stretch.UniformToFill, IsHitTestVisible = false
             };
             AutomationProperties.SetAutomationId(picture, "GamePreviewImage" + index);
             surface.Children[0] = picture;

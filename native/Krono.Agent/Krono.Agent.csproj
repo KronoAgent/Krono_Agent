@@ -30,7 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\AppIconHalloween.ico;Assets\KronoHalloween.svg" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\KronoHalloween.svg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Plugins\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\GameAudio\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

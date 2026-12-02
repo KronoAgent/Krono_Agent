@@ -411,21 +411,20 @@ public static class KronoDesign
         KronoInputMotion.RegisterPaletteRefresh(control, Refresh);
     }
 
-    internal static Grid ScrollPage(FrameworkElement content, string background = "KronoBackground")
+    internal static Grid ScrollPage(FrameworkElement content, string background = "KronoBackground", TranslateTransform? barMotion = null)
     {
         var root = new Grid();
         var scroll = content as ScrollViewer ?? new ScrollViewer { Content = content,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         root.Children.Add(scroll);
-        var top = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         var bottom = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
-        root.Children.Add(top);
         root.Children.Add(bottom);
         var bar = new ScrollBar {
             Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 8, 3, 8), IsTabStop = false, AllowFocusOnInteraction = false,
-            Style = (Style)Application.Current.Resources["KronoOverlayScrollBar"]
+            Style = (Style)Application.Current.Resources["KronoOverlayScrollBar"],
+            RenderTransform = barMotion
         };
         AutomationProperties.SetName(bar, "Vertical scroll bar");
         AutomationProperties.SetAutomationId(bar, "KronoPageScrollBar");
@@ -462,12 +461,10 @@ public static class KronoDesign
             var fill = ((SolidColorBrush)ThemeBrush(background, root.ActualTheme)).Color;
             var clear = fill;
             clear.A = 0;
-            top.Background = Fade(fill, clear);
             bottom.Background = Fade(clear, fill);
         }
         void RefreshEdges()
         {
-            top.Visibility = scroll.VerticalOffset > 1 ? Visibility.Visible : Visibility.Collapsed;
             bottom.Visibility = scroll.VerticalOffset + 1 < scroll.ScrollableHeight ? Visibility.Visible : Visibility.Collapsed;
             bar.Visibility = scroll.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
             updatingBar = true;
@@ -510,7 +507,7 @@ public static class KronoDesign
         tabs.TabWidthMode = fitAll ? TabViewWidthMode.SizeToContent : TabViewWidthMode.Equal;
         tabs.Resources["TabViewItemMinWidth"] = 12.0;
         tabs.Resources["TabViewItemMaxWidth"] = TabWidth;
-        tabs.CloseButtonOverlayMode = TabViewCloseButtonOverlayMode.OnPointerOver;
+        tabs.CloseButtonOverlayMode = fitAll ? TabViewCloseButtonOverlayMode.Always : TabViewCloseButtonOverlayMode.OnPointerOver;
         tabs.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
         tabs.AddTabButtonClick += (_, _) => addTab();
@@ -538,9 +535,9 @@ public static class KronoDesign
             if (!fitAll || fitQueued) return;
             fitQueued = tabs.DispatcherQueue.TryEnqueue(() => {
                 fitQueued = false;
-                if (viewport.ActualWidth <= 0 || tabs.TabItems.Count == 0) return;
+                if (header.ActualWidth <= 0 || tabs.TabItems.Count == 0) return;
                 // Only reserve the fixed add-button slot. Its parent can stretch when tabs are narrow.
-                var available = Math.Max(0, viewport.ActualWidth - TabButtonSize - 16);
+                var available = Math.Max(0, header.ActualWidth - footer.ActualWidth - TabButtonSize - 16);
                 var scale = viewport.XamlRoot?.RasterizationScale ?? 1;
                 var pixels = Math.Floor(available * scale);
                 var count = tabs.TabItems.Count;
@@ -550,12 +547,16 @@ public static class KronoDesign
                     item.MinWidth = 0;
                     item.Margin = new Thickness(0);
                     item.MaxWidth = item.Width = Math.Min(TabWidth, width);
-                    item.IsClosable = width >= 56;
+                    item.IsClosable = width >= 42;
                     index++;
                 }
             });
         }
         if (fitAll) tabs.TabItemsChanged += (_, _) => FitTabs();
+        if (fitAll) {
+            header.SizeChanged += (_, _) => FitTabs();
+            footer.SizeChanged += (_, _) => FitTabs();
+        }
         var clip = new RectangleGeometry();
         viewport.Clip = clip;
         viewport.SizeChanged += (_, args) => {
@@ -696,23 +697,27 @@ public static class KronoDesign
             IsThumbToolTipEnabled = false, MinHeight = 30, HorizontalAlignment = HorizontalAlignment.Stretch };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, name);
         if (automationId is not null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(slider, automationId);
-        void Palette()
+        void AddPalette(string name, ElementTheme theme)
         {
-            slider.Resources["SliderTrackFill"] = ThemeBrush("KronoInputFace", slider.ActualTheme);
+            var resources = new ResourceDictionary();
             foreach (var (suffix, color) in new[] { ("", "KronoAccentFill"), ("PointerOver", "KronoAccentHover"), ("Pressed", "KronoAccentPressed") }) {
-                var brush = ThemeBrush(color, slider.ActualTheme);
-                slider.Resources["SliderTrackValueFill" + suffix] = brush;
-                slider.Resources["SliderThumbBackground" + suffix] = brush;
+                resources["SliderTrackFill" + suffix] = ThemeBrush("KronoInputFace", theme);
+                resources["SliderTrackValueFill" + suffix] = ThemeBrush(color, theme);
+                resources["SliderThumbBackground" + suffix] = ThemeBrush(color, theme);
             }
-            slider.Resources["SliderOuterThumbBackground"] = ThemeBrush("KronoSurface", slider.ActualTheme);
-            slider.Resources["SliderThumbBorderBrush"] = ThemeBrush("KronoBorder", slider.ActualTheme);
+            resources["SliderOuterThumbBackground"] = ThemeBrush("KronoSurface", theme);
+            resources["SliderThumbBorderBrush"] = ThemeBrush("KronoBorder", theme);
+            resources["SliderTickBarFill"] = ThemeBrush("KronoMuted", theme);
+            slider.Resources.ThemeDictionaries[name] = resources;
         }
         void Refresh(int index) {
             title.Text = compact ? labels[index] : name + " · " + labels[index];
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(slider, labels[index]);
         }
-        Palette();
-        slider.ActualThemeChanged += (_, _) => Palette();
+        if (!new AccessibilitySettings().HighContrast) {
+            AddPalette("Default", ElementTheme.Dark);
+            AddPalette("Light", ElementTheme.Light);
+        }
         Refresh(selected);
         slider.ValueChanged += (_, args) => { var index = Math.Clamp((int)Math.Round(args.NewValue), 0, labels.Length - 1); Refresh(index); change(index); };
         var track = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 0, 12, 2),
@@ -720,7 +725,13 @@ public static class KronoDesign
         void PaintTrack() { track.Background = ThemeBrush("KronoButtonFace", track.ActualTheme); track.BorderBrush = ThemeBrush("KronoBorder", track.ActualTheme); }
         PaintTrack();
         track.ActualThemeChanged += (_, _) => PaintTrack();
-        KronoInputMotion.RegisterPaletteRefresh(track, () => { Palette(); PaintTrack(); });
+        KronoInputMotion.RegisterPaletteRefresh(track, PaintTrack);
+        slider.Loaded += (_, _) => {
+            slider.ApplyTemplate();
+            if (KronoInputMotion.Descendants(slider).OfType<Microsoft.UI.Xaml.Controls.Primitives.Thumb>()
+                .FirstOrDefault(part => part.Name == "HorizontalThumb") is { } thumb)
+                KronoPressSurface.AttachPulse(slider, thumb, 2);
+        };
         if (compact) {
             title.FontSize = 11;
             title.TextWrapping = TextWrapping.NoWrap;

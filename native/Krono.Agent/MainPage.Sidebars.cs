@@ -22,24 +22,13 @@ public sealed partial class MainPage
 
     void ShowContext(FrameworkElement? content)
     {
-        var replacing = content is not null && contextVisible && !ReferenceEquals(ContextBody.Content, content);
-        if (content is not null) ContextBody.Content = content;
+        if (content is not null && !ReferenceEquals(ContextBody.Content, content)) {
+            ContextBody.Content = content;
+            KronoDesign.RefreshTypography(content);
+        }
         ContextScroll.VerticalScrollBarVisibility = ReferenceEquals(content, chatHistory) && content is not null
             ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        if (content is not null) KronoDesign.RefreshTypography(content);
         RefreshContextVisibility(content is not null);
-        if (replacing && sidebarMotionSettings.AnimationsEnabled) AnimateContextContent();
-    }
-
-    void AnimateContextContent()
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(ContextScroll, true);
-        var visual = ElementCompositionPreview.GetElementVisual(ContextScroll);
-        var motion = visual.Compositor.CreateVector3KeyFrameAnimation();
-        motion.InsertKeyFrame(0, new(-25, 0, 0));
-        motion.InsertKeyFrame(1, System.Numerics.Vector3.Zero);
-        motion.Duration = TimeSpan.FromMilliseconds(155);
-        visual.StartAnimation("Translation", motion);
     }
 
     void RefreshContextVisibility(bool? hasContent = null)

@@ -978,6 +978,7 @@ public static class PluginFixture {
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
             $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
+            if ((Find 'ResponseModel').Current.Name -ne 'gpt-native-fixture-model') { throw 'The completed response did not show its model' }
             Find 'Changed files · 1   +2 −0' -ByName | Out-Null
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }

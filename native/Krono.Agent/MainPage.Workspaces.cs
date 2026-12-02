@@ -22,7 +22,7 @@ public sealed partial class MainPage
     string? thinkingEntry;
     readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly StackPanel conversationMap = new() { Spacing = 5, Margin = new Thickness(5) };
-    sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt);
+    sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt, string? Model);
     readonly List<ChatEntry> renderedEntries = [];
     string? renderedChatId;
     (string Text, double TextSize, string Code, double CodeSize, string Palette) renderedTypography;
@@ -55,9 +55,9 @@ public sealed partial class MainPage
             renderedChatId = id;
             renderedTypography = typography;
         }
-        var entries = workspace.Query("SELECT id,role,content,created_at FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", id)
+        var entries = workspace.Query("SELECT id,role,content,created_at,model FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", id)
             .Select(row => new ChatEntry(row["id"]!.ToString(), row["role"]!.ToString(), row["content"]?.ToString() ?? "",
-                row["created_at"]!.GetValue<long>())).ToArray();
+                row["created_at"]!.GetValue<long>(), row["model"]?.ToString())).ToArray();
         var matching = 0;
         var userMarks = 0;
         while (matching < entries.Length && matching < renderedEntries.Count && entries[matching] == renderedEntries[matching]) {
@@ -68,7 +68,7 @@ public sealed partial class MainPage
         while (conversationMap.Children.Count > userMarks) conversationMap.Children.RemoveAt(conversationMap.Children.Count - 1);
         renderedEntries.RemoveRange(matching, renderedEntries.Count - matching);
         foreach (var entry in entries.Skip(matching)) {
-            AddBubble(entry.Role, entry.Text, entry.Id, entry.CreatedAt);
+            AddBubble(entry.Role, entry.Text, entry.Id, entry.CreatedAt, entry.Model);
             renderedEntries.Add(entry);
         }
     }
@@ -232,7 +232,7 @@ public sealed partial class MainPage
         if (content.Parent is Panel parent) parent.Children.Remove(content);
         Grid.SetRow(content, 1);
         host.Children.Add(content);
-        KronoDesign.Present(SideBody, host);
+        SideBody.Content = host;
         SetSideChatVisible(true, animate: true);
     }
 
@@ -376,17 +376,30 @@ public sealed partial class MainPage
         fileText.Text = Path.GetFileName(change.Path) + "\n\n" + (start == before.Length && start == after.Length ? "No text difference available." : string.Join('\n', context.Concat(removed).Concat(added)));
     }
 
-    void AddResponseActions(StackPanel box, string text, long createdAt)
+    internal static Grid ResponseActions(string text, long createdAt, string? model)
     {
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var actions = new Grid { ColumnSpacing = 6 };
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.Children.Add(HistoryAction("Copy response", new SymbolIcon(Symbol.Copy), () => {
             var clipboard = new DataPackage();
             clipboard.SetText(text);
             Clipboard.SetContent(clipboard);
         }));
-        actions.Children.Add(MessageTimestamp(createdAt));
-        box.Children.Add(actions);
-        box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
+        var time = MessageTimestamp(createdAt);
+        Grid.SetColumn(time, 1);
+        actions.Children.Add(time);
+        if (!string.IsNullOrWhiteSpace(model)) {
+            actions.ColumnDefinitions.Add(new ColumnDefinition());
+            var label = new TextBlock { Text = model, FontSize = 11, Opacity = .66,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
+                FlowDirection = FlowDirection.LeftToRight, TextTrimming = TextTrimming.CharacterEllipsis };
+            AutomationProperties.SetAutomationId(label, "ResponseModel");
+            KronoToolTips.Set(label, model);
+            Grid.SetColumn(label, 2);
+            actions.Children.Add(label);
+        }
+        return actions;
     }
 
     internal static TextBlock MessageTimestamp(long createdAt)
