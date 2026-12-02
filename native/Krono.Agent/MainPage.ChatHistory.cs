@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Hosting;
 using System.Collections.ObjectModel;
+using System.Numerics;
 
 namespace Krono_Agent;
 
@@ -15,12 +17,16 @@ public sealed partial class MainPage
     KronoTextBox? chatSearchInput;
     bool loadingChatHistory, chatArchiveOpen;
     readonly ObservableCollection<RailEntry> chatRailEntries = [];
+    readonly Queue<RailEntry> disclosureQueue = new();
+    bool processingDisclosures;
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, object> railAnimations = new();
 
     enum RailKind { Heading, Disclosure, More, Chat }
 
     sealed record RailEntry(RailKind Kind, string Name, string Id = "", bool Indented = false,
         bool Pinned = false, bool Archived = false, bool Expanded = false, bool Project = false, string ProjectName = "", bool Working = false, string? ProjectId = null)
     {
+        public bool Expanded { get; set; } = Expanded;
         public Thickness Indent => new(Indented ? 16 : 0, 0, 0, 0);
         public string ActionLabel => Kind == RailKind.Disclosure
             ? (Expanded ? "Collapse " : "Expand ") + Name
@@ -51,6 +57,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(chatList, "ChatList");
         KronoDesign.StyleSidebarSelection(chatList);
         chatList.ItemTemplateSelector = new ChatRailTemplates(Resources);
+        chatList.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
         chatList.ItemsSource = chatRailEntries;
         chatList.SelectionChanged += (_, _) => {
             if (loadingChatHistory || runId is not null) return;
@@ -118,10 +125,19 @@ public sealed partial class MainPage
     void LoadChatRailButton(object sender, RoutedEventArgs args)
     {
         if (sender is not Button button) return;
-        if (button.Name == "RailDisclosureButton")
+        if (button.Name == "RailDisclosureButton") {
             button.Template = (ControlTemplate)Application.Current.Resources["KronoFlatIconTemplate"];
+            button.DataContextChanged -= UpdateRailDisclosureName;
+            button.DataContextChanged += UpdateRailDisclosureName;
+            if (button.DataContext is RailEntry entry) AutomationProperties.SetName(button, entry.ActionLabel);
+        }
         else if (button.Width == 28) KronoInputMotion.StyleButton(button);
         else KronoInputMotion.AttachFlatHover(button);
+    }
+
+    void UpdateRailDisclosureName(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (args.NewValue is RailEntry entry) AutomationProperties.SetName(sender, entry.ActionLabel);
     }
 
     void SelectVisibleChat()
@@ -136,11 +152,88 @@ public sealed partial class MainPage
     void ChatRailDisclosureClicked(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { DataContext: RailEntry entry }) return;
-        AfterOrderGesture(() => {
-            if (entry.Archived) chatArchiveOpen = !chatArchiveOpen;
-            else if (!collapsedChatProjects.Add(entry.Id)) collapsedChatProjects.Remove(entry.Id);
-            ReloadChats();
-        });
+        AfterOrderGesture(() => QueueDisclosure(entry));
+    }
+
+    async void QueueDisclosure(RailEntry entry)
+    {
+        disclosureQueue.Enqueue(entry);
+        if (processingDisclosures) return;
+        processingDisclosures = true;
+        var generation = sessionGeneration;
+        try {
+            while (generation == sessionGeneration && disclosureQueue.TryDequeue(out var next))
+                await ToggleDisclosure(next, generation);
+        } catch (Exception error) { if (generation == sessionGeneration) Error(error); }
+        finally { disclosureQueue.Clear(); processingDisclosures = false; }
+    }
+
+    async Task ToggleDisclosure(RailEntry entry, int generation)
+    {
+        bool HasChild(RailEntry row) => entry.Archived ? row.Kind == RailKind.Chat && row.Archived :
+            (row.Indented && row.ProjectId == entry.Id) || (row.Kind == RailKind.More && row.Id == entry.Id);
+        var collapsing = entry.Archived ? chatArchiveOpen : !collapsedChatProjects.Contains(entry.Id);
+        var animate = sidebarMotionSettings.AnimationsEnabled && chatList.IsLoaded;
+        var rows = new Dictionary<RailEntry, double>(ReferenceEqualityComparer.Instance);
+        if (animate) {
+            foreach (var row in chatRailEntries) {
+                if (chatList.ContainerFromItem(row) is not FrameworkElement { IsLoaded: true } element) continue;
+                rows[row] = element.TransformToVisual(chatList).TransformPoint(default).Y;
+                if (collapsing && HasChild(row)) AnimateRailRow(element, 0, -5, 1, 0, 95);
+            }
+            if (collapsing && rows.Keys.Any(HasChild)) await Task.Delay(95);
+        }
+        if (generation != sessionGeneration) return;
+        if (entry.Archived) chatArchiveOpen = !collapsing;
+        else if (collapsing) collapsedChatProjects.Add(entry.Id);
+        else collapsedChatProjects.Remove(entry.Id);
+        ReloadChats();
+        if (!animate || !chatList.IsLoaded) return;
+        chatList.UpdateLayout();
+        foreach (var row in chatRailEntries) {
+            if (chatList.ContainerFromItem(row) is not FrameworkElement { IsLoaded: true } element) continue;
+            if (!collapsing && HasChild(row)) AnimateRailRow(element, -9, 0, 0, 1, 145);
+            else if (rows.TryGetValue(row, out var before)) {
+                var offset = before - element.TransformToVisual(chatList).TransformPoint(default).Y;
+                if (Math.Abs(offset) > 1) AnimateRailRow(element, (float)offset, 0, 1, 1, 145);
+            }
+        }
+        await Task.Delay(145);
+    }
+
+    static void AnimateRailRow(FrameworkElement element, float fromY, float toY, float fromOpacity, float toOpacity, int milliseconds)
+    {
+        // Animate the template child so selection and container recycling keep their own state.
+        if (element is not ListViewItem { ContentTemplateRoot: UIElement content }) return;
+        var operation = new object();
+        railAnimations.Remove(content);
+        railAnimations.Add(content, operation);
+        ElementCompositionPreview.SetIsTranslationEnabled(content, true);
+        var visual = ElementCompositionPreview.GetElementVisual(content);
+        var offset = visual.Compositor.CreateVector3KeyFrameAnimation();
+        offset.Duration = TimeSpan.FromMilliseconds(milliseconds);
+        offset.InsertKeyFrame(0, new Vector3(0, fromY, 0));
+        offset.InsertKeyFrame(1, new Vector3(0, toY, 0));
+        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = offset.Duration;
+        fade.InsertKeyFrame(0, fromOpacity);
+        fade.InsertKeyFrame(1, toOpacity);
+        // Removed items may be recycled. Only the animation owns their temporary opacity.
+        fade.StopBehavior = Microsoft.UI.Composition.AnimationStopBehavior.SetToInitialValue;
+        var batch = visual.Compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+        visual.StartAnimation("Translation", offset);
+        visual.StartAnimation("Opacity", fade);
+        batch.Completed += (_, _) => {
+            if (railAnimations.TryGetValue(content, out var current) && ReferenceEquals(current, operation)) {
+                railAnimations.Remove(content);
+                visual.StopAnimation("Translation");
+                visual.StopAnimation("Opacity");
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                visual.Opacity = 1;
+            }
+            batch.Dispose();
+        };
+        batch.End();
     }
 
     void AfterOrderGesture(Action action)
@@ -264,7 +357,14 @@ public sealed partial class MainPage
                 if (existing == chatRailEntries.Count) chatRailEntries.Insert(i, entry);
                 else {
                     if (existing != i) chatRailEntries.Move(existing, i);
-                    if (chatRailEntries[i] != entry) chatRailEntries[i] = entry;
+                    var previous = chatRailEntries[i];
+                    if (previous.Kind == RailKind.Disclosure && previous.Name == entry.Name) {
+                        if (previous.Expanded == entry.Expanded) continue;
+                        previous.Expanded = entry.Expanded;
+                        if (chatList.ContainerFromItem(previous) is ListViewItem container &&
+                            KronoInputMotion.Descendants(container).OfType<Button>().FirstOrDefault(button => button.Name == "RailDisclosureButton") is { } disclosure)
+                            AutomationProperties.SetName(disclosure, previous.ActionLabel);
+                    } else if (previous != entry) chatRailEntries[i] = entry;
                 }
             }
         }

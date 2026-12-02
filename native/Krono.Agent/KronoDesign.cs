@@ -528,31 +528,38 @@ public static class KronoDesign
             Padding = new Thickness(4, 0, TabStripInset, 0), Spacing = 6
         };
         if (commands is not null) footer.Children.Add(commands);
-        var header = new Grid { Height = TabHeight + TabStripInset };
+        var header = new Grid { Height = TabHeight + TabStripInset,
+            Background = fitAll ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : null };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Clip the tab backgrounds at the shared edge without reserving a separator row.
         var viewport = new Grid();
         bool fitQueued = false;
+        bool pointerOverStrip = false;
+        double appliedTabWidth = TabWidth;
         void FitTabs()
         {
             if (!fitAll || fitQueued) return;
             fitQueued = tabs.DispatcherQueue.TryEnqueue(() => {
                 fitQueued = false;
                 if (header.ActualWidth <= 0 || tabs.TabItems.Count == 0) return;
-                // Only reserve the fixed add-button slot. Its parent can stretch when tabs are narrow.
-                var available = Math.Max(0, header.ActualWidth - footer.ActualWidth - TabButtonSize - 16);
+                // The add button has 3 DIP of padding on each side. Leave room for the native strip inset.
+                var available = Math.Max(0, header.ActualWidth - footer.ActualWidth - TabButtonSize - 10);
                 var scale = viewport.XamlRoot?.RasterizationScale ?? 1;
-                var pixels = Math.Floor(available * scale);
                 var count = tabs.TabItems.Count;
+                var cap = pointerOverStrip ? appliedTabWidth : TabWidth;
+                appliedTabWidth = Math.Min(cap, available / count);
+                var pixels = Math.Floor(appliedTabWidth * count * scale);
                 var index = 0;
                 foreach (var item in tabs.TabItems.OfType<TabViewItem>()) {
                     var width = (Math.Floor((index + 1) * pixels / count) - Math.Floor(index * pixels / count)) / scale;
-                    item.MinWidth = 0;
-                    item.Margin = new Thickness(0);
-                    item.MaxWidth = item.Width = Math.Min(TabWidth, width);
-                    item.IsClosable = width >= 42;
                     index++;
+                    if (item.Width != width || item.MinWidth != width) {
+                        item.MinWidth = 0;
+                        item.Margin = new Thickness(0);
+                        item.MaxWidth = item.MinWidth = item.Width = width;
+                    }
+                    item.IsClosable = width >= 42;
                 }
             });
         }
@@ -560,6 +567,15 @@ public static class KronoDesign
         if (fitAll) {
             header.SizeChanged += (_, _) => FitTabs();
             footer.SizeChanged += (_, _) => FitTabs();
+            header.PointerEntered += (_, args) =>
+                pointerOverStrip = args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse;
+            header.PointerExited += (_, args) => {
+                var point = args.GetCurrentPoint(header).Position;
+                if (point.X >= 0 && point.X < header.ActualWidth && point.Y >= 0 && point.Y < header.ActualHeight) return;
+                pointerOverStrip = false;
+                FitTabs();
+            };
+            header.Unloaded += (_, _) => pointerOverStrip = false;
         }
         var clip = new RectangleGeometry();
         viewport.Clip = clip;

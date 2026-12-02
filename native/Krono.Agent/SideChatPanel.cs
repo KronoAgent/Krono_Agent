@@ -39,6 +39,17 @@ public sealed class SideChatPanel : Grid, IDisposable
     bool disposed;
     record SavedSide(string Id, string Name);
     public string ParentChatId => parent;
+    internal sealed record ViewState(string Id, string Draft, double ScrollOffset);
+    internal ViewState CaptureView() => new(chatId, input.Text, scroll.VerticalOffset);
+    internal void RestoreView(ViewState view)
+    {
+        input.Text = view.Draft;
+        DispatcherQueue.TryEnqueue(() => {
+            if (disposed) return;
+            scroll.UpdateLayout();
+            scroll.ChangeView(null, view.ScrollOffset, null, true);
+        });
+    }
     public void FocusComposer() { if (!disposed) NativeMarkdown.Focus(input); }
 
     public SideChatPanel(Workspace workspace, string id, Func<JsonObject> providerConfig, Action close, Action<string> openChat, Action transferQueued)

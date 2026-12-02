@@ -29,6 +29,7 @@ public sealed partial class MainPage
     readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     readonly System.Text.StringBuilder responseBuffer = new();
     string? splitWorkspace;
+    Grid? browserSideHost, terminalSideHost;
     string? fileWorkspaceProject;
     StackPanel? fileChanges;
     TextBlock? fileText;
@@ -184,27 +185,42 @@ public sealed partial class MainPage
         }
     }
 
-    void OpenWorkspace(string kind, RunFileChange[]? review = null)
+    void OpenWorkspace(string kind, RunFileChange[]? review = null, bool animate = true)
     {
-        reviewedChanges = review;
-        if (kind == splitWorkspace && SideSurface.Visibility == Visibility.Visible) {
-            if (kind != "Files") return;
-            if (fileWorkspaceProject == ComposerProject) {
-                RefreshRunFiles();
-                return;
-            }
+        if (kind == splitWorkspace && SideBody.Content is Grid && (kind != "Files" || fileWorkspaceProject == ComposerProject)) {
+            if (kind == "Files" && review is not null) { reviewedChanges = review; RefreshRunFiles(); }
+            RememberSideWorkspace(kind, open: true);
+            SetSideChatVisible(true, animate);
+            return;
         }
+        RememberSideWorkspaceView();
+        var saved = CurrentSideWorkspace;
+        if (kind == "Files" && saved?.FilesHost is { } filesHost && saved.FileProject == ComposerProject) {
+            fileWorkspaceProject = saved.FileProject;
+            fileChanges = saved.Changes;
+            fileText = saved.Preview;
+            reviewedChanges = review ?? saved.Review;
+            splitWorkspace = kind;
+            SideBody.Content = filesHost;
+            RefreshRunFiles();
+            RememberSideWorkspace(kind, open: true);
+            SetSideChatVisible(true, animate);
+            return;
+        }
+        reviewedChanges = review;
         FrameworkElement content;
         switch (kind) {
             case "Browser":
                 browser ??= new BrowserWorkspace(workspace, this);
                 browser.SetBrowserHost(split: true);
+                browser.RestoreWorkspaceTab(saved?.BrowserTab);
                 content = browser;
                 break;
             case "Terminal":
                 if (worker is null) return;
                 terminal ??= new TerminalWorkspace(worker);
                 if ((runId ?? scheduledRun?.Id) is { } active) terminal.SelectAgentRun(active);
+                else terminal.RestoreWorkspaceTab(saved?.TerminalTab);
                 content = terminal;
                 break;
             case WorkspaceHome: content = BuildWorkspacePicker(); break;
@@ -229,21 +245,35 @@ public sealed partial class MainPage
             toolbar.Children.Add(switcher);
         }
         host.Children.Add(toolbar);
-        if (content.Parent is Panel parent) parent.Children.Remove(content);
+        TakeWorkspaceFromSideHost(content)?.Children.Remove(content);
         Grid.SetRow(content, 1);
         host.Children.Add(content);
+        if (ReferenceEquals(content, browser)) browserSideHost = host;
+        else if (ReferenceEquals(content, terminal)) terminalSideHost = host;
         SideBody.Content = host;
-        SetSideChatVisible(true, animate: true);
+        RememberSideWorkspace(kind, open: true);
+        SetSideChatVisible(true, animate);
     }
 
     void DetachWorkspace(FrameworkElement content)
     {
-        if (content.Parent is not Panel parent) return;
+        var parent = TakeWorkspaceFromSideHost(content);
+        if (parent is null) return;
+        if (ReferenceEquals(SideBody.Content, parent)) RememberSideWorkspaceView();
         parent.Children.Remove(content);
         if (!ReferenceEquals(SideBody.Content, parent)) return;
         SideBody.Content = null;
         splitWorkspace = null;
         SetSideChatVisible(false);
+    }
+
+    Panel? TakeWorkspaceFromSideHost(FrameworkElement content)
+    {
+        // An unloaded host retains its Children even when WinUI no longer reports a visual Parent.
+        var parent = content.Parent as Panel;
+        if (ReferenceEquals(content, browser)) { parent = browserSideHost ?? parent; browserSideHost = null; }
+        else if (ReferenceEquals(content, terminal)) { parent = terminalSideHost ?? parent; terminalSideHost = null; }
+        return parent;
     }
 
     FrameworkElement BuildFileWorkspace()

@@ -30,10 +30,16 @@ public sealed partial class MainPage
 
     void ToggleWorkspace()
     {
-        if (!sideOpen) { OpenWorkspace(WorkspaceHome); return; }
-        if (splitWorkspace is null) { CloseSideChat(animate: true); return; }
-        splitWorkspace = null;
-        SetSideChatVisible(false, animate: true, clearContent: true);
+        if (!sideOpen) {
+            var kind = CurrentSideWorkspace?.Kind ?? WorkspaceHome;
+            if (kind == SideConversation) OpenSideChat();
+            else OpenWorkspace(kind);
+            return;
+        }
+        if (splitWorkspace is null) { HideSideConversation(); return; }
+        RememberSideWorkspaceView();
+        RememberSideWorkspace(splitWorkspace, open: false);
+        SetSideChatVisible(false, animate: true);
     }
 
     StackPanel BuildWorkspacePicker()

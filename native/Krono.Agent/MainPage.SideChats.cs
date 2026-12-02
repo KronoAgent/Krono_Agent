@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Input;
@@ -11,6 +11,8 @@ namespace Krono_Agent;
 public sealed class SideResizeHandle : Grid
 {
     public SideResizeHandle() => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 }
 
 public sealed partial class MainPage
@@ -19,44 +21,63 @@ public sealed partial class MainPage
     bool sideOpen;
     int sideTransition;
     readonly TranslateTransform sideSlide = new();
+    readonly TranslateTransform gripSlide = new();
     readonly TranslateTransform transcriptBarSlide = new();
     Storyboard? sideMotion;
     RectangleGeometry? splitClip;
     double? resizePreview;
+    uint? resizePointer;
+    double resizeStartX, resizeStartWidth;
+    bool resizeQueued;
     double? preferredSideWidth;
 
-    void OpenSideChat()
+    void OpenSideChat(bool animate = true)
     {
         try {
             if (chatId is null) throw new InvalidOperationException("Start a conversation before opening a side chat.");
             if (sideChat?.ParentChatId == chatId) {
+                RememberSideWorkspaceView();
                 splitWorkspace = null;
-                KronoDesign.Present(SideBody, sideChat);
-                SetSideChatVisible(true, animate: true);
+                if (!ReferenceEquals(SideBody.Content, sideChat)) SideBody.Content = sideChat;
+                RememberSideWorkspace(SideConversation, open: true);
+                SetSideChatVisible(true, animate);
                 sideChat.FocusComposer();
                 return;
             }
-            var existing = workspace.Query("SELECT chat_id FROM side_chats WHERE parent_chat_id=$p0 AND expires_at>$p1 ORDER BY expires_at DESC LIMIT 1", chatId, Workspace.Now).FirstOrDefault()?["chat_id"]?.ToString();
+            var savedView = CurrentSideWorkspace?.Conversation;
+            var existing = workspace.Query("SELECT chat_id FROM side_chats WHERE parent_chat_id=$p0 AND expires_at>$p1 ORDER BY chat_id=$p2 DESC, expires_at DESC LIMIT 1",
+                chatId, Workspace.Now, savedView?.Id).FirstOrDefault()?["chat_id"]?.ToString();
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0", chatId).FirstOrDefault()?["project_id"]?.ToString();
             var id = existing ?? workspace.CreateSideChat(chatId);
+            RememberSideWorkspaceView();
             CloseSideChat();
             splitWorkspace = null;
             sideChat = new SideChatPanel(workspace, id, () => {
                 return new JsonObject { ["providerId"] = provider, ["apiKey"] = ConnectionKey(), ["modelId"] = model, ["endpoint"] = ProviderEndpoint, ["toolsEnabled"] = false, ["instructions"] = workspace.Instructions(project) };
-            }, () => CloseSideChat(animate: true), OpenNormalChat, () => { if (runId is null) { workspace.FlushSideTransfers(); ReloadChats(); LoadChat(); } });
-            KronoDesign.Present(SideBody, sideChat);
-            SetSideChatVisible(true, animate: true);
+            }, HideSideConversation, OpenNormalChat, () => { if (runId is null) { workspace.FlushSideTransfers(); ReloadChats(); LoadChat(); } });
+            SideBody.Content = sideChat;
+            if (savedView is { } view && view.Id == id) sideChat.RestoreView(view);
+            RememberSideWorkspace(SideConversation, open: true);
+            SetSideChatVisible(true, animate);
         } catch (Exception error) { Error(error); }
     }
-    void CloseSideChat(bool animate = false)
+    void HideSideConversation()
+    {
+        if (sideChat is null || splitWorkspace is not null) return;
+        RememberSideWorkspace(SideConversation, open: false);
+        SetSideChatVisible(false, animate: true);
+    }
+
+    void CloseSideChat()
     {
         var closingChat = sideChat;
+        if (closingChat is not null && CurrentSideWorkspace is { } state)
+            state.Conversation = closingChat.CaptureView();
         sideChat = null;
-        if (splitWorkspace is null) {
-            SetSideChatVisible(false, animate, clearContent: true, after: () => closingChat?.Dispose());
-        } else closingChat?.Dispose();
+        if (splitWorkspace is null) SetSideChatVisible(false, clearContent: true);
+        closingChat?.Dispose();
     }
-    async void SetSideChatVisible(bool visible, bool animate = false, bool clearContent = false, Action? after = null)
+    async void SetSideChatVisible(bool visible, bool animate = false, bool clearContent = false)
     {
         var changed = sideOpen != visible;
         sideOpen = visible;
@@ -67,10 +88,11 @@ public sealed partial class MainPage
         sideMotion?.Stop();
         sideMotion = null;
         SideSurface.RenderTransform = sideSlide;
+        SideGrip.RenderTransform = gripSlide;
         if (visible) {
             preferredSideWidth ??= double.TryParse(workspace.Setting("native.sideWidth"), out var saved) && double.IsFinite(saved) ? saved : 380;
             SideGrip.Visibility = SideSurface.Visibility = Visibility.Visible;
-            SideGrip.IsHitTestVisible = true;
+            SideGrip.IsHitTestVisible = false;
             SideSurface.IsHitTestVisible = true;
             FitSideWorkspace();
         } else {
@@ -80,8 +102,9 @@ public sealed partial class MainPage
         }
         SideSurface.Opacity = 1;
         sideSlide.X = 0;
+        gripSlide.X = 0;
         if (changed && animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) {
-            var distance = SideColumn.Width.Value;
+            var distance = SideColumn.Width.Value + SideGrip.Width;
             var duration = TimeSpan.FromMilliseconds(210);
             sideMotion = new Storyboard();
             void Slide(TranslateTransform transform, double offset)
@@ -95,21 +118,22 @@ public sealed partial class MainPage
                 sideMotion.Children.Add(slide);
             }
             Slide(sideSlide, distance);
-            Slide(transcriptBarSlide, distance + SideGrip.Width);
+            Slide(gripSlide, distance);
+            Slide(transcriptBarSlide, distance);
             var finished = new TaskCompletionSource();
             sideMotion.Completed += (_, _) => finished.TrySetResult();
             sideMotion.Begin();
             await Task.WhenAny(finished.Task, Task.Delay(duration + TimeSpan.FromMilliseconds(70)));
-            if (transition != sideTransition) { after?.Invoke(); return; }
+            if (transition != sideTransition) return;
             sideMotion?.Stop();
             sideMotion = null;
         }
-        if (transition != sideTransition || visible) return;
+        if (transition != sideTransition) return;
+        if (visible) { SideGrip.IsHitTestVisible = true; return; }
         SideSurface.Visibility = Visibility.Collapsed;
         SideGrip.Visibility = Visibility.Collapsed;
         SideColumn.Width = new GridLength(0);
         if (clearContent) SideBody.Content = null;
-        after?.Invoke();
     }
 
     void UpdateSplitControls()
@@ -139,36 +163,54 @@ public sealed partial class MainPage
         if (workspace.Query("SELECT id FROM chats WHERE id=$p0 AND deleted_at IS NULL", id).Count == 0) throw new InvalidOperationException("The parent conversation is no longer available.");
         ReloadChats();
         if (runId is not null && id != chatId) return; // Never replace a running parent's context.
-        chatId = id; if (sideChat?.ParentChatId != id) CloseSideChat(); ShowChats();
+        chatId = id; ShowChats();
     }
-    void ResizeSideChat(object sender, DragDeltaEventArgs args)
+    void ResizeSideChat(object sender, PointerRoutedEventArgs args)
     {
-        if (resizePreview is not double preview) return;
-        resizePreview = FitSideWidth(preview - args.HorizontalChange);
-        SideResizeGuide.Translation = new((float)(SideColumn.Width.Value - resizePreview.Value), 0, 0);
-    }
-
-    void StartSideResize(object sender, DragStartedEventArgs args)
-    {
-        resizePreview = SideColumn.Width.Value;
-        SideResizeGuide.Visibility = Visibility.Visible;
+        if (resizePointer != args.Pointer.PointerId) return;
+        resizePreview = FitSideWidth(resizeStartWidth + resizeStartX - args.GetCurrentPoint(SplitHost).Position.X);
+        if (!resizeQueued) resizeQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => {
+            resizeQueued = false;
+            if (resizePreview is double width) SideColumn.Width = new GridLength(width);
+        });
+        args.Handled = true;
     }
 
-    void FinishSideResize(object sender, DragCompletedEventArgs args)
+    void StartSideResize(object sender, PointerRoutedEventArgs args)
     {
-        var width = resizePreview;
+        var point = args.GetCurrentPoint(SplitHost);
+        var pressed = args.Pointer.PointerDeviceType == PointerDeviceType.Mouse ? point.Properties.IsLeftButtonPressed : args.Pointer.IsInContact;
+        if (!sideOpen || resizePointer.HasValue || !pressed || !SideGrip.CapturePointer(args.Pointer)) return;
+        resizePointer = args.Pointer.PointerId;
+        resizeStartX = point.Position.X;
+        resizePreview = resizeStartWidth = SideColumn.Width.Value;
+        args.Handled = true;
+    }
+
+    void FinishSideResize(object sender, PointerRoutedEventArgs args)
+    {
+        if (resizePointer != args.Pointer.PointerId) return;
+        var width = FitSideWidth(resizeStartWidth + resizeStartX - args.GetCurrentPoint(SplitHost).Position.X);
         ClearSideResize();
-        if (!args.Canceled && sideOpen && width is double finalWidth) {
-            preferredSideWidth = finalWidth;
-            workspace.SetSetting("native.sideWidth", finalWidth.ToString());
+        SideGrip.ReleasePointerCapture(args.Pointer);
+        if (sideOpen) {
+            preferredSideWidth = width;
+            workspace.SetSetting("native.sideWidth", width.ToString());
         }
+        FitSideWorkspace();
+        args.Handled = true;
+    }
+
+    void CancelSideResize(object sender, PointerRoutedEventArgs args)
+    {
+        if (resizePointer != args.Pointer.PointerId) return;
+        ClearSideResize();
         FitSideWorkspace();
     }
 
     void ClearSideResize()
     {
+        resizePointer = null;
         resizePreview = null;
-        SideResizeGuide.Visibility = Visibility.Collapsed;
-        SideResizeGuide.Translation = System.Numerics.Vector3.Zero;
     }
 }

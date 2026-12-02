@@ -22,6 +22,11 @@ public sealed class TerminalWorkspace : Grid, IDisposable
     bool disposed;
     bool backgroundMode;
     internal bool HasRunningCommands => terminals.Values.Any(terminal => terminal.CommandRunning);
+    internal TabViewItem? SelectedWorkspaceTab => tabs.SelectedItem as TabViewItem;
+    internal void RestoreWorkspaceTab(TabViewItem? tab)
+    {
+        if (tab is not null && tabs.TabItems.Contains(tab)) tabs.SelectedItem = tab;
+    }
 
     internal void SetBackgroundMode(bool hidden)
     {

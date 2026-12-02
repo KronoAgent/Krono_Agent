@@ -73,6 +73,11 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
     readonly HashSet<WebView2> queuedCloses = new();
     bool disposed;
     WebView2? Current => tabs.SelectedItem is TabViewItem tab ? views.GetValueOrDefault(tab) : null;
+    internal TabViewItem? SelectedWorkspaceTab => tabs.SelectedItem as TabViewItem;
+    internal void RestoreWorkspaceTab(TabViewItem? tab)
+    {
+        if (tab is not null && tabs.TabItems.Contains(tab)) tabs.SelectedItem = tab;
+    }
     const string DefaultHome = "https://www.google.com/?hl=en";
     public BrowserWorkspace(Workspace workspace, MainPage owner)
     {

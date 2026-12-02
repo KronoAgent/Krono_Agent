@@ -1,4 +1,4 @@
-<Page x:Class="Krono_Agent.MainPage" Language="en-US" FlowDirection="LeftToRight" FontFamily="{ThemeResource KronoTextFont}" FontSize="{ThemeResource KronoTextSize}" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Krono_Agent" xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
+<Page x:Class="Krono_Agent.MainPage" Language="en-US" FlowDirection="LeftToRight" FontFamily="{ThemeResource KronoTextFont}" FontSize="{ThemeResource KronoTextSize}" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Krono_Agent">
 <Page.Resources>
     <DataTemplate x:Key="ProjectFileTreeEntry" x:DataType="TreeViewNode">
         <TextBlock Text="{x:Bind ((local:ProjectFileEntry)Content).Name}"
@@ -13,8 +13,7 @@
         <Grid ColumnSpacing="3" Padding="0,3,6,3" Loaded="RailOrderRowLoaded" Background="Transparent">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Button x:Name="RailDisclosureButton" Grid.ColumnSpan="2" Loaded="LoadChatRailButton" Click="ChatRailDisclosureClicked"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="34" Padding="{Binding DisclosurePadding}"
-                    AutomationProperties.Name="{Binding ActionLabel}">
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="34" Padding="{Binding DisclosurePadding}">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <ContentPresenter Content="{Binding Icon}" VerticalAlignment="Center"/>
@@ -81,17 +80,19 @@
 <Border x:Name="WorkspaceSurface" Grid.Column="1" CornerRadius="14,0,0,0" Background="{ThemeResource KronoBackground}">
 <Grid Padding="28,12,28,12" RowSpacing="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 <Grid x:Name="WorkspacePattern" Grid.RowSpan="3" Margin="0,-12,0,0" IsHitTestVisible="False"/>
-<Viewbox x:Name="HalloweenCorner" Grid.RowSpan="3" Width="154" Height="116" Margin="0,-12,-28,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-<Canvas Width="184" Height="138">
-<Path Stroke="{ThemeResource KronoMuted}" StrokeThickness="1.25" Opacity=".42"
-      Data="M184,0 L45,0 M184,0 L67,43 M184,0 L100,76 M184,0 L140,102 M184,0 L184,110 M157,0 Q163,8 161,9 Q170,11 168,15 Q175,15 176,19 Q180,18 184,21 M128,0 Q141,15 137,17 Q152,20 150,31 Q165,29 166,42 Q176,38 184,47 M96,0 Q111,22 110,27 Q128,30 128,51 Q151,48 155,68 Q169,64 184,75 M64,0 Q82,25 81,38 Q104,44 103,73 Q132,66 144,93 Q162,84 184,101"/>
-</Canvas>
+<Viewbox x:Name="HalloweenCorner" Grid.RowSpan="3" Width="116" Height="84" Margin="0,-4,-18,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+    <Canvas Width="116" Height="84">
+        <Path Stroke="{ThemeResource KronoMuted}" StrokeThickness="1" Opacity=".44" Data="M42,0 V28 M85,0 V13 M108,0 V37"/>
+        <Path Fill="{ThemeResource KronoAccentFill}" Opacity=".68" Data="M46,26 A17,17 0 1 0 62,51 A15,15 0 0 1 46,26 Z M85,13 L87,19 L93,21 L87,23 L85,29 L83,23 L77,21 L83,19 Z"/>
+        <Path Fill="{ThemeResource KronoMuted}" Opacity=".7" Data="M108,36 L110,42 L115,44 L110,46 L108,52 L106,46 L101,44 L106,42 Z M70,62 L71,66 L75,67 L71,68 L70,72 L69,68 L65,67 L69,66 Z"/>
+    </Canvas>
 </Viewbox>
-<Viewbox x:Name="HalloweenPumpkin" Grid.RowSpan="3" Width="34" Height="30" Margin="0,0,-25,-3" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-<Canvas Width="30" Height="26">
-<Path Fill="{ThemeResource KronoAccentFill}" Opacity=".8"
-      Data="F0 M15,6 C10,0 2,5 2,13 C2,21 8,25 15,23 C22,25 28,21 28,13 C28,5 20,0 15,6 Z M8,11 L13,13 L8,15 Z M22,11 L17,13 L22,15 Z M10,18 L13,18 L14,20 L16,18 L20,18 Q15,23 10,18 Z M14,5 Q14,1 18,0 L18,2 Q16,3 16,6 Z"/>
-</Canvas>
+<Viewbox x:Name="HalloweenLantern" Grid.RowSpan="3" Width="35" Height="40" Margin="0,0,-24,-6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+    <Canvas Width="35" Height="40">
+        <Path Stroke="{ThemeResource KronoAccentFill}" StrokeThickness="1.5" Opacity=".72"
+              Data="M13,11 V8 A4.5,4.5 0 0 1 22,8 V11 M10,11 H25 L29,16 H6 Z M9,17 L11,33 H24 L26,17 M7,36 H28 M11,33 L8,36 M24,33 L27,36"/>
+        <Path Fill="{ThemeResource KronoAccentFill}" Opacity=".74" Data="M17.5,20 C18,24 21,25 21,28 A3.5,3.5 0 0 1 14,28 C14,25 17,24 17.5,20 Z"/>
+    </Canvas>
 </Viewbox>
 <StackPanel Spacing="8">
 <InfoBar x:Name="RunActivity" IsOpen="False" IsClosable="False" IsIconVisible="False" Background="{ThemeResource KronoSurface}" BorderBrush="{ThemeResource KronoBorder}" Closed="ActivityClosed"><InfoBar.ActionButton><Button Content="Open chat" Click="OpenActivityChat"/></InfoBar.ActionButton></InfoBar>
@@ -99,22 +100,12 @@
 <InfoBar x:Name="Approval" Grid.Row="1" IsOpen="False" IsClosable="False" Severity="Warning" Title="Agent action needs approval"><StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Review details" Click="ReviewApproval"/><Button Content="Allow once" Click="Approve"/><Button Content="Deny" Click="Deny"/></StackPanel></InfoBar>
 <Grid x:Name="SplitHost" Grid.Row="2" SizeChanged="FitSideWorkspace"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition x:Name="SideColumn" Width="0"/></Grid.ColumnDefinitions>
 <ContentControl x:Name="Body" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-<local:SideResizeHandle x:Name="SideGrip" Grid.Column="1" Width="16" Canvas.ZIndex="2" Visibility="Collapsed">
-<primitives:Thumb
-                  AutomationProperties.Name="Resize side pane" AutomationProperties.AutomationId="SideResizeGrip"
-                  DragStarted="StartSideResize" DragDelta="ResizeSideChat" DragCompleted="FinishSideResize">
-    <primitives:Thumb.Template>
-        <ControlTemplate TargetType="primitives:Thumb">
-            <Grid Background="Transparent">
-                <Border Width="2" Margin="0,8" HorizontalAlignment="Center"
-                        Background="{ThemeResource KronoOutlineHover}" CornerRadius="1"/>
-            </Grid>
-        </ControlTemplate>
-    </primitives:Thumb.Template>
-</primitives:Thumb>
+<local:SideResizeHandle x:Name="SideGrip" Grid.Column="1" Width="16" Canvas.ZIndex="2" Visibility="Collapsed" Background="Transparent"
+                        AutomationProperties.Name="Resize side pane" AutomationProperties.AutomationId="SideResizeGrip"
+                        PointerPressed="StartSideResize" PointerMoved="ResizeSideChat" PointerReleased="FinishSideResize"
+                        PointerCaptureLost="CancelSideResize" PointerCanceled="CancelSideResize">
+    <Border Width="2" Margin="0,8" HorizontalAlignment="Center" Background="{ThemeResource KronoOutlineHover}" CornerRadius="1"/>
 </local:SideResizeHandle>
-<Border x:Name="SideResizeGuide" Grid.Column="1" Width="2" Margin="0,8" HorizontalAlignment="Center" Canvas.ZIndex="3"
-        IsHitTestVisible="False" Visibility="Collapsed" CornerRadius="1" Background="{ThemeResource KronoAccentForeground}"/>
 <Border x:Name="SideSurface" Grid.Column="2" Visibility="Collapsed" CornerRadius="18" BorderThickness="1" BorderBrush="{ThemeResource KronoBorder}" Background="{ThemeResource KronoSidebar}" Padding="16"><ContentControl x:Name="SideBody" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/></Border>
 </Grid>
 </Grid></Border></Grid></NavigationView>

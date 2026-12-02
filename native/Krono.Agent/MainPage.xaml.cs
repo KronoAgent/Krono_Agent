@@ -400,6 +400,8 @@ public sealed partial class MainPage : Page
             UpdateToolsLauncher(false);
             streamTimer.Stop(); EndLiveWork(); responseBuffer.Clear(); streaming = null; model = ""; RefreshChatModelLabel();
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
+            sideWorkspaceChat = null; sideWorkspaceStates.Clear();
+            browserSideHost = terminalSideHost = null;
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear(); fileChanges = null; fileText = null;
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
@@ -597,10 +599,10 @@ public sealed partial class MainPage : Page
             Grid.SetRow(compactPermissions, 1);
             actions.Children.Add(compactPermissions);
             var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
-            void KeepClearOfPumpkin() =>
-                primaryActions.Margin = new Thickness(0, 0, HalloweenPumpkin.Visibility == Visibility.Visible ? 16 : 0, 0);
-            HalloweenPumpkin.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfPumpkin());
-            KeepClearOfPumpkin();
+            void KeepClearOfLantern() =>
+                primaryActions.Margin = new Thickness(0, 0, HalloweenLantern.Visibility == Visibility.Visible ? 16 : 0, 0);
+            HalloweenLantern.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfLantern());
+            KeepClearOfLantern();
             primaryActions.Children.Add(attach);
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
@@ -644,8 +646,7 @@ public sealed partial class MainPage : Page
         ShowContext(chatHistory);
         RefreshChatModelLabel();
         KronoDesign.Present(Body, chatView); ReloadChats(); if (runId is null) LoadChat();
-        SetSideChatVisible(splitWorkspace is not null ||
-            sideChat is not null && sideChat.ParentChatId == chatId && ReferenceEquals(SideBody.Content, sideChat));
+        RestoreSideWorkspaceForChat();
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag?.ToString() == "chats");
         UpdateActivityVisibility();
         _ = SelectInitialModel();
@@ -704,7 +705,7 @@ public sealed partial class MainPage : Page
             KronoToolTips.Set(chatProjectButton, label);
         }
         UpdateSplitControls();
-        if (sideChat is not null && sideChat.ParentChatId != chatId) CloseSideChat();
+        if (ReferenceEquals(Body.Content, chatView)) RestoreSideWorkspaceForChat();
         if (sideOpen && splitWorkspace == "Files" && fileWorkspaceProject != project) OpenWorkspace("Files");
         if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
@@ -907,7 +908,7 @@ public sealed partial class MainPage : Page
         KronoDesign.ApplyPalette(halloween);
         root.RequestedTheme = theme;
         if (welcomeLogo.Source is not null) welcomeLogo.Source = KronoDesign.LogoSource(halloween);
-        HalloweenPumpkin.Visibility = HalloweenCorner.Visibility = halloween ? Visibility.Visible : Visibility.Collapsed;
+        HalloweenLantern.Visibility = HalloweenCorner.Visibility = halloween ? Visibility.Visible : Visibility.Collapsed;
         foreach (var backdrop in WorkspacePattern.Children.OfType<GameBackdrop>().Concat(LoginPattern.Children.OfType<GameBackdrop>()))
             backdrop.SetHalloween(halloween);
         void Finish()

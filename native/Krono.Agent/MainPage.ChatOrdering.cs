@@ -331,8 +331,6 @@ public sealed partial class MainPage
     void OpenDraft(string? project)
     {
         draftVersion++;
-        splitWorkspace = null;
-        CloseSideChat();
         draftProject = project;
         chatId = loadedContext = null;
         composer.Text = "";
