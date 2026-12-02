@@ -190,7 +190,7 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
             cover.Children.Add(BoardPreview(i, button));
             var shade = Windows.UI.Color.FromArgb(255, 13, 19, 29);
             var details = new Border { Child = card, CornerRadius = new CornerRadius(0, 0, 16, 16),
-                Background = new AcrylicBrush { TintColor = shade, TintOpacity = .8, FallbackColor = shade } };
+                Background = new AcrylicBrush { TintColor = shade, TintOpacity = .78, FallbackColor = shade, Opacity = .88 } };
             var fade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1),
                 GradientStops = {
                     new GradientStop { Color = Windows.UI.Color.FromArgb(0, shade.R, shade.G, shade.B), Offset = 0 },

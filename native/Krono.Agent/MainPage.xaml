@@ -10,10 +10,10 @@
         <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </DataTemplate>
     <DataTemplate x:Key="ChatRailDisclosure">
-        <Grid ColumnSpacing="3" Padding="0,3,6,3" Loaded="RailOrderRowLoaded" Tapped="ProjectRailRowTapped" Background="Transparent">
+        <Grid ColumnSpacing="3" Padding="0,3,6,3" Loaded="RailOrderRowLoaded" Background="Transparent">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Button x:Name="RailDisclosureButton" Loaded="LoadChatRailButton" Click="ChatRailDisclosureClicked"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="34" Padding="13,0,6,0"
+            <Button x:Name="RailDisclosureButton" Grid.ColumnSpan="2" Loaded="LoadChatRailButton" Click="ChatRailDisclosureClicked"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="34" Padding="{Binding DisclosurePadding}"
                     AutomationProperties.Name="{Binding ActionLabel}">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
