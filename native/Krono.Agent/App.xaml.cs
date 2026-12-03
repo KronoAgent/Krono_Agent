@@ -70,8 +70,8 @@ public partial class App : Application
         }
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         activation.Activated += (_, _) => dispatcher.TryEnqueue(() => window?.RestoreFromTray());
-        window = new MainWindow();
-        window.Activate();
-        if (Environment.GetCommandLineArgs().Contains("--tray", StringComparer.Ordinal)) window.HideToTray();
+        var startInTray = Environment.GetCommandLineArgs().Contains("--tray", StringComparer.Ordinal);
+        window = new MainWindow(startInTray);
+        if (!startInTray || !window.TryStartInTray()) window.Activate();
     }
 }

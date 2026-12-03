@@ -10,7 +10,8 @@ public sealed partial class MainWindow : Window
     readonly UISettings systemColors = new();
     bool confirmingClose;
     bool closeApproved;
-    public MainWindow()
+    bool maximizeOnRestore;
+    public MainWindow(bool startInTray)
     {
         Instance = this;
         InitializeComponent();
@@ -27,7 +28,8 @@ public sealed partial class MainWindow : Window
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         AppWindow.SetIcon(iconPath);
         tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath, RestoreFromTray, CheckUpdatesFromTray, ExitFromTray);
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+        maximizeOnRestore = startInTray && tray.IsAvailable;
+        if (!maximizeOnRestore && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             presenter.Maximize();
 
         RootFrame.Navigate(typeof(MainPage));
@@ -54,9 +56,20 @@ public sealed partial class MainWindow : Window
         if (RootFrame.Content is MainPage page) page.RefreshSystemAppearance();
         if (!AppWindow.IsVisible) AppWindow.Show();
         if (RootFrame.Content is MainPage visiblePage) visiblePage.SetTrayMode(false);
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
-            presenter.Restore();
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter) {
+            if (maximizeOnRestore) presenter.Maximize();
+            else if (presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized) presenter.Restore();
+        }
+        maximizeOnRestore = false;
         Activate();
+    }
+
+    internal bool TryStartInTray()
+    {
+        if (!tray.IsAvailable) return false;
+        HideToTray();
+        if (RootFrame.Content is MainPage page) _ = page.StartSession();
+        return true;
     }
 
     internal void HideToTray()

@@ -93,13 +93,23 @@ public sealed partial class MainPage : Page
             catch (Exception error) { Error(error); }
             finally { refreshingSession = false; }
         };
-        Loaded += async (_, _) => {
-            ApplyTheme("system");
-            try { if (await workspace.Restore()) Enter(); }
-            catch (Exception error) { Error(error); }
-            finally { StartupProgress.IsActive = false; StartupProgress.Visibility = Visibility.Collapsed; if (Nav.Visibility != Visibility.Visible) SignIn.Visibility = Visibility.Visible; }
-        };
+        Loaded += async (_, _) => await StartSession();
         Unloaded += (_, _) => { HideError(); confirmationWait?.Cancel(); sessionGeneration++; sessionTimer.Stop(); modelDiscoveryTimer.Stop(); StopSync(); StopSchedules(); sideChat?.Dispose(); worker?.Dispose(); browser?.Dispose(); terminal?.Dispose(); games?.Dispose(); workspace.Dispose(); };
+    }
+    bool sessionStarted;
+    internal async Task StartSession()
+    {
+        if (sessionStarted) return;
+        sessionStarted = true;
+        ApplyTheme("system");
+        try { if (await workspace.Restore()) Enter(); }
+        catch (Exception error) { Error(error); }
+        finally {
+            StartupProgress.IsActive = false;
+            StartupProgress.Visibility = Visibility.Collapsed;
+            if (Nav.Visibility != Visibility.Visible) SignIn.Visibility = Visibility.Visible;
+            if (!updateLifetime.IsCancellationRequested) StartUpdateChecks();
+        }
     }
     async void Login(object sender, RoutedEventArgs e) => await Authenticate(false);
     async void SignInWithGoogle(object sender, RoutedEventArgs e)

@@ -26,13 +26,28 @@ public sealed partial class MainPage
     Task<(string Message, bool Success)>? updateCheck;
     bool updateInProgress;
     bool inTray, checkingFromTray;
-    long nextTrayCheck;
+    long nextTrayCheck, nextTrayInstall;
     static Version InstalledVersion => typeof(MainPage).Assembly.GetName().Version ?? new Version(0, 0);
     bool HasRunningWork => runId is not null || scheduledRun is not null || sideChat?.IsRunning == true;
     internal bool HasBackgroundWork => HasRunningWork || updateInProgress || terminal?.HasRunningCommands == true || browser?.HasActiveDownloads == true;
-    bool CanCheckFromTray => inTray && !HasBackgroundWork && worker?.HasPendingRequests != true &&
-        syncRun is null && !refreshingSession && !pickingAttachment && !Approval.IsOpen &&
+    bool CanUpdateFromTray => inTray && MainWindow.Instance?.AppWindow.IsVisible == false &&
+        !StartupProgress.IsActive && !updateLifetime.IsCancellationRequested &&
         (workspace.AccountId.Length == 0 || workspace.Setting("native.automaticUpdates") != "false");
+    bool CanInstallFromTray => CanUpdateFromTray && !HasBackgroundWork && worker?.HasPendingRequests != true &&
+        syncRun is null && !refreshingSession && !pickingAttachment && !Approval.IsOpen && CanUpdateInPlace.Value;
+    static readonly Lazy<bool> CanUpdateInPlace = new(IsInstalledApplication);
+
+    static bool IsInstalledApplication()
+    {
+        if (Environment.GetEnvironmentVariable("KRONO_USER_DATA") is not null) return false;
+        try {
+            using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64);
+            using var uninstall = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\KronoAgent_is1");
+            return uninstall?.GetValue("InstallLocation") is string installed &&
+                string.Equals(Path.TrimEndingDirectorySeparator(installed), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase);
+        } catch (System.Security.SecurityException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
 
     internal void SetTrayMode(bool hidden)
     {
@@ -57,31 +72,43 @@ public sealed partial class MainPage
 
     void InitializeUpdates()
     {
-        Loaded += async (_, _) => { updateTimer.Start(); await CheckUpdates(); };
         updateTimer.Tick += async (_, _) => { if (!inTray) await CheckUpdates(); };
         trayUpdateTimer.Tick += async (_, _) => await CheckAndDownloadFromTray();
         Unloaded += (_, _) => { updateTimer.Stop(); trayUpdateTimer.Stop(); updateLifetime.Cancel(); DeleteDownload(stagedInstaller?.Path); };
     }
 
+    void StartUpdateChecks()
+    {
+        updateTimer.Start();
+        _ = inTray ? CheckAndDownloadFromTray() : CheckUpdates();
+    }
+
     async Task CheckAndDownloadFromTray()
     {
-        if (checkingFromTray || updateLifetime.IsCancellationRequested || Stopwatch.GetTimestamp() < nextTrayCheck || !CanCheckFromTray) return;
+        if (checkingFromTray || updateInProgress || !CanUpdateFromTray) return;
         checkingFromTray = true;
-        nextTrayCheck = NextTrayCheck(TrayUpdateRetry);
         try {
-            var result = await CheckUpdates();
-            if (!result.Success) return;
-            if (availableUpdate is { } update && !IsStaged(update)) {
-                if (!CanCheckFromTray) { nextTrayCheck = 0; return; }
-                updateInProgress = true;
-                try { await StageInstaller(update); }
-                finally {
-                    updateInProgress = false;
-                    updateDownloadPercent = null;
-                    if (!inTray && !updateLifetime.IsCancellationRequested) RefreshUpdateButton();
+            if (Stopwatch.GetTimestamp() >= nextTrayCheck) {
+                nextTrayCheck = NextTrayCheck(TrayUpdateRetry);
+                var result = await CheckUpdates();
+                if (result.Success && CanUpdateFromTray && !updateInProgress) {
+                    if (availableUpdate is { } update && !IsStaged(update)) {
+                        updateInProgress = true;
+                        try { await StageInstaller(update); }
+                        finally {
+                            updateInProgress = false;
+                            updateDownloadPercent = null;
+                            if (!inTray && !updateLifetime.IsCancellationRequested) RefreshUpdateButton();
+                        }
+                    }
+                    nextTrayCheck = NextTrayCheck(updateTimer.Interval);
                 }
             }
-            nextTrayCheck = NextTrayCheck(updateTimer.Interval);
+            if (availableUpdate is { } stagedUpdate && IsStaged(stagedUpdate) && stagedInstaller is { } staged &&
+                Stopwatch.GetTimestamp() >= nextTrayInstall && CanInstallFromTray) {
+                nextTrayInstall = NextTrayCheck(TrayUpdateRetry);
+                LaunchUpdate(staged.Path, background: true);
+            }
         } catch (Exception error) {
             if (!updateLifetime.IsCancellationRequested) App.RecordFault("Background update", error);
         } finally { checkingFromTray = false; }
@@ -97,14 +124,14 @@ public sealed partial class MainPage
             var result = await CheckUpdates();
             if (!inTray && !updateLifetime.IsCancellationRequested) ShowNotice(result.Message, result.Success);
         }));
-        var automatic = KronoDesign.Toggle("Download updates in the tray", workspace.Setting("native.automaticUpdates") != "false");
+        var automatic = KronoDesign.Toggle("Automatically update in the tray", workspace.Setting("native.automaticUpdates") != "false");
         AutomationProperties.SetAutomationId(automatic, "AutomaticUpdates");
         automatic.Toggled += (_, _) => {
             workspace.SetSetting("native.automaticUpdates", automatic.IsOn ? "true" : "false");
             nextTrayCheck = 0;
         };
         panel.Children.Add(automatic);
-        panel.Children.Add(new TextBlock { Text = "While idle in the tray, Krono checks for updates right away and every four hours, and downloads any available update. Install it from this page.",
+        panel.Children.Add(new TextBlock { Text = "Krono checks for and downloads updates in the tray right away and every four hours. It installs when idle and restarts in the tray.",
             TextWrapping = TextWrapping.Wrap, Opacity = .75 });
         settingsUpdateButton = new Button { Style = (Style)Application.Current.Resources["KronoPrimaryButton"] };
         settingsUpdateButton.Click += (_, _) => UpdateAction();
@@ -208,18 +235,9 @@ public sealed partial class MainPage
             var installer = await StageInstaller(update);
             updateDownloadPercent = null;
             RefreshUpdateButton();
-            updateLifetime.Token.ThrowIfCancellationRequested();
-            var window = MainWindow.Instance ?? throw new InvalidOperationException("Krono Agent is closing.");
             installingUpdate = true;
             RefreshUpdateButton();
-            var setupInfo = new ProcessStartInfo(installer) { UseShellExecute = false };
-            foreach (var argument in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/SP-", "/NORESTART",
-                "/NORESTARTAPPLICATIONS", "/CLOSEAPPLICATIONS", "/KRONOUPDATE=1", $"/KRONOPID={Environment.ProcessId}" })
-                setupInfo.ArgumentList.Add(argument);
-            using var setup = Process.Start(setupInfo);
-            if (setup is null) throw new InvalidOperationException("The update installer could not be started.");
-            stagedInstaller = null; // The setup process still needs the file.
-            window.CloseApproved();
+            LaunchUpdate(installer, background: false);
         } catch (Exception error) {
             if (!updateLifetime.IsCancellationRequested) Error(error);
         } finally {
@@ -227,6 +245,21 @@ public sealed partial class MainPage
             updateDownloadPercent = null;
             RefreshUpdateButton();
         }
+    }
+
+    void LaunchUpdate(string installer, bool background)
+    {
+        updateLifetime.Token.ThrowIfCancellationRequested();
+        var window = MainWindow.Instance ?? throw new InvalidOperationException("Krono Agent is closing.");
+        var setupInfo = new ProcessStartInfo(installer) { UseShellExecute = false };
+        foreach (var argument in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/SP-", "/NORESTART",
+            "/NORESTARTAPPLICATIONS", "/CLOSEAPPLICATIONS", "/KRONOUPDATE=1", $"/KRONOPID={Environment.ProcessId}" })
+            setupInfo.ArgumentList.Add(argument);
+        if (background) setupInfo.ArgumentList.Add("/KRONOBACKGROUND=1");
+        using var setup = Process.Start(setupInfo);
+        if (setup is null) throw new InvalidOperationException("The update installer could not be started.");
+        stagedInstaller = null; // The setup process still needs the file.
+        window.CloseApproved();
     }
 
     async Task<string> StageInstaller(AvailableUpdate update)
