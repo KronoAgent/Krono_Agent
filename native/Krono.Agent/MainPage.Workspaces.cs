@@ -100,7 +100,6 @@ public sealed partial class MainPage
 
     void BeginRunSummary()
     {
-        trayIdleSince = 0;
         runCalls.Clear();
         runActivityOrder.Clear();
         thinkingEntry = null;
