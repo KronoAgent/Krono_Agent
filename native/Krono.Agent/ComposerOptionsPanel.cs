@@ -4,11 +4,10 @@ using Windows.Foundation;
 
 namespace Krono_Agent;
 
-// Reserve the same widths for both pickers, then shrink them evenly when space is tight.
+// Let the project and model labels set their preferred widths, then shrink them evenly.
 sealed class ComposerOptionsPanel : Panel
 {
     const double Spacing = 5;
-    const double PickerWidth = 160;
     const double PickerWidthFloor = 56;
     readonly List<(Control Control, double Width, bool IsPicker)> options = new(5);
 
@@ -17,8 +16,9 @@ sealed class ComposerOptionsPanel : Panel
         options.Clear();
         foreach (var control in Children.OfType<Control>()) {
             if (control.Visibility == Visibility.Collapsed) continue;
-            var isPicker = double.IsPositiveInfinity(control.MaxWidth);
-            options.Add((control, isPicker ? PickerWidth : control.MaxWidth, isPicker));
+            var isPicker = control is Button;
+            if (isPicker) control.Measure(new Size(double.PositiveInfinity, available.Height));
+            options.Add((control, isPicker ? control.DesiredSize.Width : control.MaxWidth, isPicker));
         }
 
         var width = 0d;
@@ -26,7 +26,8 @@ sealed class ComposerOptionsPanel : Panel
         var (gap, pickerReduction, scale) = Fit(available.Width);
         foreach (var (control, preferredWidth, isPicker) in options) {
             var slot = WidthFor(preferredWidth, isPicker, pickerReduction, scale);
-            control.Measure(new Size(slot, available.Height));
+            if (!isPicker || slot < preferredWidth)
+                control.Measure(new Size(slot, available.Height));
             width += slot;
             height = Math.Max(height, control.DesiredSize.Height);
         }
