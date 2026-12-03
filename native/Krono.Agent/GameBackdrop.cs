@@ -29,10 +29,11 @@ public sealed class GameBackdrop : Grid
         }
         void Oval(double x, double y, double rx, double ry) =>
             shape.Children.Add(new EllipseGeometry { Center = new Point(x, y), RadiusX = rx, RadiusY = ry });
-        void Curve(Point start, Point control, Point end)
+        void Curve(Point start, params (Point Control, Point End)[] segments)
         {
             var figure = new PathFigure { StartPoint = start, IsFilled = false };
-            figure.Segments.Add(new QuadraticBezierSegment { Point1 = control, Point2 = end });
+            foreach (var (control, end) in segments)
+                figure.Segments.Add(new QuadraticBezierSegment { Point1 = control, Point2 = end });
             var path = new PathGeometry();
             path.Figures.Add(figure);
             shape.Children.Add(path);
@@ -42,21 +43,27 @@ public sealed class GameBackdrop : Grid
                 Line(new(0, 2), new(7, 5), new(10, 3), new(13, 7), new(16, 3), new(19, 5), new(26, 2), new(22, 12), new(18, 10), new(13, 15), new(8, 10), new(4, 12), new(0, 2));
                 break;
             case 1:
-                Oval(12, 13, 11, 8);
-                Curve(new(10, 5.2), new(4, 13), new(10, 20.8));
-                Curve(new(14, 5.2), new(20, 13), new(14, 20.8));
-                Curve(new(12, 5), new(13, 1), new(17, 1));
+                // Lobes and a carved face that read at the size of a background tile.
+                Curve(new(13, 5), (new(3, 2), new(1.5, 11)), (new(0, 21), new(8.5, 21)),
+                    (new(13, 23), new(17.5, 21)), (new(26, 21), new(24.5, 11)), (new(23, 2), new(13, 5)));
+                Curve(new(12, 4.7), (new(11.5, 2), new(15, 1)));
+                Line(new(6.5, 11.5), new(8.5, 9.5), new(10.5, 11.5));
+                Line(new(15.5, 11.5), new(17.5, 9.5), new(19.5, 11.5));
+                Curve(new(7, 15), (new(13, 21), new(19, 15)));
                 break;
             case 2:
                 Line(new(1, 20), new(1, 9), new(4, 3), new(9, 0), new(14, 3), new(17, 9), new(17, 20), new(13, 17), new(9, 20), new(5, 17), new(1, 20));
                 Oval(6, 9, 1, 1.5); Oval(12, 9, 1, 1.5);
                 break;
             default:
-                Line(new(0, 0), new(20, 0), new(20, 20), new(0, 0), new(20, 9));
-                Curve(new(6, 0), new(7.5, 1), new(7, 3.15));
-                Curve(new(7, 3.15), new(6, 3.3), new(5, 5));
-                Curve(new(13, 0), new(15, 2), new(14, 6.3));
-                Curve(new(14, 6.3), new(11, 6.7), new(10, 10));
+                // Every strand meets a spoke, keeping the silhouette open and legible.
+                var corner = new Point(24, 1);
+                Line(new(1, 1), corner, new(24, 23));
+                Line(new(3, 11), corner, new(10, 19));
+                Curve(new(15.3, 1), (new(18, 2.1), new(16, 4.8)), (new(19, 5), new(18.7, 7.8)),
+                    (new(21.5, 7), new(24, 9.4)));
+                Curve(new(7.4, 1), (new(11.6, 3.5), new(8.9, 8.2)), (new(12.4, 9), new(13.9, 14)),
+                    (new(18.1, 13.3), new(24, 16.8)));
                 break;
         }
         return shape;
