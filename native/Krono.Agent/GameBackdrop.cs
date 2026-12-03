@@ -29,24 +29,34 @@ public sealed class GameBackdrop : Grid
         }
         void Oval(double x, double y, double rx, double ry) =>
             shape.Children.Add(new EllipseGeometry { Center = new Point(x, y), RadiusX = rx, RadiusY = ry });
+        void Curve(Point start, Point control, Point end)
+        {
+            var figure = new PathFigure { StartPoint = start, IsFilled = false };
+            figure.Segments.Add(new QuadraticBezierSegment { Point1 = control, Point2 = end });
+            var path = new PathGeometry();
+            path.Figures.Add(figure);
+            shape.Children.Add(path);
+        }
         switch (index % 4) {
             case 0:
                 Line(new(0, 2), new(7, 5), new(10, 3), new(13, 7), new(16, 3), new(19, 5), new(26, 2), new(22, 12), new(18, 10), new(13, 15), new(8, 10), new(4, 12), new(0, 2));
                 break;
             case 1:
-                Line(new(7, 5), new(10, 1), new(15, 1), new(18, 5), new(21, 8), new(4, 8), new(7, 5));
-                Line(new(6, 8), new(8, 19), new(17, 19), new(19, 8));
-                Line(new(5, 22), new(20, 22));
-                Line(new(12.5, 11), new(15, 15), new(12.5, 17), new(10, 15), new(12.5, 11));
+                Oval(12, 13, 11, 8);
+                Curve(new(10, 5.2), new(4, 13), new(10, 20.8));
+                Curve(new(14, 5.2), new(20, 13), new(14, 20.8));
+                Curve(new(12, 5), new(13, 1), new(17, 1));
                 break;
             case 2:
                 Line(new(1, 20), new(1, 9), new(4, 3), new(9, 0), new(14, 3), new(17, 9), new(17, 20), new(13, 17), new(9, 20), new(5, 17), new(1, 20));
                 Oval(6, 9, 1, 1.5); Oval(12, 9, 1, 1.5);
                 break;
             default:
-                Line(new(8, 1), new(10, 7), new(16, 9), new(10, 11), new(8, 17), new(6, 11), new(0, 9), new(6, 7), new(8, 1));
-                Line(new(20, 12), new(20, 20));
-                Line(new(16, 16), new(24, 16));
+                Line(new(0, 0), new(20, 0), new(20, 20), new(0, 0), new(20, 9));
+                Curve(new(6, 0), new(7.5, 1), new(7, 3.15));
+                Curve(new(7, 3.15), new(6, 3.3), new(5, 5));
+                Curve(new(13, 0), new(15, 2), new(14, 6.3));
+                Curve(new(14, 6.3), new(11, 6.7), new(10, 10));
                 break;
         }
         return shape;

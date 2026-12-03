@@ -610,10 +610,10 @@ public sealed partial class MainPage : Page
             Grid.SetRow(compactPermissions, 1);
             actions.Children.Add(compactPermissions);
             var primaryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
-            void KeepClearOfLantern() =>
-                primaryActions.Margin = new Thickness(0, 0, HalloweenLantern.Visibility == Visibility.Visible ? 16 : 0, 0);
-            HalloweenLantern.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfLantern());
-            KeepClearOfLantern();
+            void KeepClearOfPumpkin() =>
+                primaryActions.Margin = new Thickness(0, 0, HalloweenPumpkin.Visibility == Visibility.Visible ? 16 : 0, 0);
+            HalloweenPumpkin.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => KeepClearOfPumpkin());
+            KeepClearOfPumpkin();
             primaryActions.Children.Add(attach);
             primaryActions.Children.Add(send);
             Grid.SetColumn(primaryActions, 1);
@@ -919,7 +919,7 @@ public sealed partial class MainPage : Page
         KronoDesign.ApplyPalette(halloween);
         root.RequestedTheme = theme;
         if (welcomeLogo.Source is not null) welcomeLogo.Source = KronoDesign.LogoSource(halloween);
-        HalloweenLantern.Visibility = HalloweenCorner.Visibility = halloween ? Visibility.Visible : Visibility.Collapsed;
+        HalloweenPumpkin.Visibility = HalloweenCorner.Visibility = halloween ? Visibility.Visible : Visibility.Collapsed;
         foreach (var backdrop in WorkspacePattern.Children.OfType<GameBackdrop>().Concat(LoginPattern.Children.OfType<GameBackdrop>()))
             backdrop.SetHalloween(halloween);
         void Finish()
