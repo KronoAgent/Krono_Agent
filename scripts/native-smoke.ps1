@@ -1005,6 +1005,8 @@ public static class PluginFixture {
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
             $callout = Find 'MarkdownCallout'
             $codeBox = Find 'MarkdownCodeBox'
+            Find 'Copy callout' -ByName | Out-Null
+            Find 'Copy code' -ByName | Out-Null
             if ([Math]::Abs((WaitForBounds 'MarkdownCallout').Width - $liveCalloutWidth) -gt 2) {
                 throw 'The Markdown callout changed width when the streamed response finished'
             }

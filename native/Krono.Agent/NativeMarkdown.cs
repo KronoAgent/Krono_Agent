@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Krono_Agent;
 
@@ -24,6 +25,17 @@ public static partial class NativeMarkdown
 
     internal static MarkdownDocument Parse(string source) => Markdig.Markdown.Parse(source, Pipeline);
 
+    static string BoxText(RichTextBlock body) =>
+        string.Join("\n\n", body.Blocks.OfType<Paragraph>().Select(paragraph => InlineText(paragraph.Inlines)));
+
+    static string InlineText(InlineCollection inlines) => string.Concat(inlines.Select(inline => inline switch {
+        Run run => run.Text,
+        LineBreak => "\n",
+        Span span => InlineText(span.Inlines),
+        InlineUIContainer { Child: Border { Child: StackPanel contents } } when contents.Children.LastOrDefault() is RichTextBlock body => BoxText(body),
+        _ => ""
+    }));
+
     internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize,
         string palette, FrameworkElement widthSource, double inset = 0)
     {
@@ -38,11 +50,28 @@ public static partial class NativeMarkdown
         }
         var output = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, FontFamily = KronoDesign.ResolveFont(textFont), FontSize = textSize, LineHeight = textSize * 1.7 };
         var boxes = new List<(Border Box, double Inset)>();
-        void AddBox(RichTextBlock body, string title, string automationId, int depth, bool alert)
+        void AddBox(RichTextBlock body, string title, string automationId, int depth, bool alert, string? code = null)
         {
             var contents = new StackPanel { Spacing = 4 };
-            if (title.Length > 0)
-                contents.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var header = new Grid { ColumnSpacing = 6 };
+            header.ColumnDefinitions.Add(new ColumnDefinition());
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var heading = new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            header.Children.Add(heading);
+            var copy = new Button { Width = 28, Height = 28, Content = new SymbolIcon(Symbol.Copy) };
+            KronoInputMotion.StyleButton(copy);
+            var label = alert ? "Copy callout" : "Copy code";
+            AutomationProperties.SetName(copy, label);
+            KronoToolTips.Set(copy, label);
+            copy.Click += (_, _) => {
+                var data = new DataPackage();
+                data.SetText(code ?? BoxText(body));
+                Clipboard.SetContent(data);
+            };
+            Grid.SetColumn(copy, 1);
+            header.Children.Add(copy);
+            contents.Children.Add(header);
             contents.Children.Add(body);
             var box = new Border {
                 Child = contents, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 7, 12, 3),
@@ -54,8 +83,7 @@ public static partial class NativeMarkdown
             {
                 box.Background = KronoDesign.ThemeBrush("KronoSurface", box.ActualTheme);
                 box.BorderBrush = KronoDesign.ThemeBrush(alert ? "KronoAccentForeground" : "KronoBorder", box.ActualTheme);
-                if (contents.Children[0] is TextBlock heading)
-                    heading.Foreground = KronoDesign.ThemeBrush("KronoAssistantText", box.ActualTheme);
+                heading.Foreground = KronoDesign.ThemeBrush("KronoAssistantText", box.ActualTheme);
             }
             boxes.Add((box, inset + depth * 18 + 1));
             box.Loaded += (_, _) => Paint();
@@ -96,7 +124,7 @@ public static partial class NativeMarkdown
                         }
                         if (position < content.Length) paragraph.Inlines.Add(CodeRun(content[position..]));
                     }
-                    AddBox(body, (code as FencedCodeBlock)?.Info ?? "", "MarkdownCodeBox", depth, false);
+                    AddBox(body, (code as FencedCodeBlock)?.Info ?? "", "MarkdownCodeBox", depth, false, content);
                 } else if (block is LeafBlock leaf) {
                     var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 0, 0, 8) };
                     if (block.Parent is ListItemBlock) paragraph.Inlines.Add(new Run { Text = "• " });
