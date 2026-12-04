@@ -239,7 +239,6 @@ public sealed partial class MainPage
 
     void OpenRecentProjectChat(string project)
     {
-        if (runId is not null) return;
         var recent = workspace.Query("""
             SELECT c.id FROM chats c
             WHERE c.account_id=$p0 AND c.project_id=$p1 AND c.deleted_at IS NULL

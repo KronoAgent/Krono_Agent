@@ -322,7 +322,7 @@ public sealed partial class MainPage
 
     void NewProjectChat(string project)
     {
-        if (runId is not null || !OrderedProjects().Any(item => item.Id == project)) return;
+        if (!OrderedProjects().Any(item => item.Id == project)) return;
         RememberActiveProject(project);
         collapsedChatProjects.Remove(project);
         OpenDraft(project);

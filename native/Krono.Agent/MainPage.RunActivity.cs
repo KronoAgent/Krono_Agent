@@ -11,6 +11,7 @@ public sealed partial class MainPage
     sealed record LineChanges(int Added, int Removed, bool Partial = false);
     readonly DispatcherTimer workClock = new() { Interval = TimeSpan.FromSeconds(1) };
     long workStarted;
+    KronoSection? liveSection;
     TextBlock? liveDuration;
     TextBlock? liveChanges;
     WorkView? liveWork;
@@ -70,7 +71,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(liveDuration, "LiveWorkTime");
         liveDuration.Margin = new Thickness(0, 0, 8, 0);
         liveWork = new WorkView();
-        var section = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
+        var section = liveSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(section, "LiveWorkDetails");
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
@@ -85,6 +86,7 @@ public sealed partial class MainPage
         workClock.Stop();
         liveDuration = liveChanges = null;
         liveWork = null;
+        liveSection = null;
     }
 
     void RecordRunCall(RunCall call)

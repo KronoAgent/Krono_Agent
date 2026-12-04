@@ -163,7 +163,6 @@ public sealed partial class MainPage
     {
         if (workspace.Query("SELECT id FROM chats WHERE id=$p0 AND deleted_at IS NULL", id).Count == 0) throw new InvalidOperationException("The parent conversation is no longer available.");
         ReloadChats();
-        if (runId is not null && id != chatId) return; // Never replace a running parent's context.
         chatId = id; ShowChats();
     }
     void ResizeSideChat(object sender, PointerRoutedEventArgs args)

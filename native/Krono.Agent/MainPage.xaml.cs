@@ -491,7 +491,6 @@ public sealed partial class MainPage : Page
             header.Children.Add(chatSearchInput);
             history.Children.Add(header);
             header.Children.Add(Button("+ New chat", () => {
-                if (runId is not null) return;
                 OpenDraft(ResolveNewChatProject());
             }));
             InitializeChatRail();
@@ -658,13 +657,13 @@ public sealed partial class MainPage : Page
         if (backToChats is not null) backToChats.Visibility = Visibility.Collapsed;
         ShowContext(chatHistory);
         RefreshChatModelLabel();
-        KronoDesign.Present(Body, chatView); ReloadChats(); if (runId is null) LoadChat();
+        KronoDesign.Present(Body, chatView); ReloadChats(); LoadChat();
         RestoreSideWorkspaceForChat();
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag?.ToString() == "chats");
         UpdateActivityVisibility();
         _ = SelectInitialModel();
     }
-    bool ComposerCanStop => (runId is not null || scheduledRun is not null) && string.IsNullOrWhiteSpace(composer.Text);
+    bool ComposerCanStop => activityChatId == chatId && chatId is not null && (runId is not null || scheduledRun is not null) && string.IsNullOrWhiteSpace(composer.Text);
     void RefreshComposerAction()
     {
         var canStop = ComposerCanStop;
@@ -708,6 +707,8 @@ public sealed partial class MainPage : Page
 
     void LoadChat(bool animateTools = false)
     {
+        RefreshComposerAction();
+        UpdateActivityVisibility();
         var project = ComposerProject;
         if (ReferenceEquals(Body.Content, chatView)) RememberNavigation(new("chats", chatId, Project: chatId is null ? project : null));
         if (chatId is not null && project is not null) RememberActiveProject(project);
@@ -759,6 +760,12 @@ public sealed partial class MainPage : Page
             return;
         }
         RenderChatTranscript(chatId);
+        if (runId is not null && activityChatId == chatId && liveSection is { } section && liveChanges is { } changes && streaming is { } preview) {
+            messages.Children.Add(section);
+            messages.Children.Add(changes);
+            messages.Children.Add(preview);
+            streamDirty = true;
+        }
         UpdateToolsLauncher(renderedEntries.Count > 0, animateTools);
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -804,6 +811,7 @@ public sealed partial class MainPage : Page
     {
         if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0)) return;
         var generation = sessionGeneration;
+        string? runChat = null;
         var assistantSaved = false;
         var responseModel = model;
         try {
@@ -817,6 +825,7 @@ public sealed partial class MainPage : Page
             foreach (var file in files.Where(file => file.Text is null))
                 text += (text.Length == 0 ? "" : "\n\n") + "[Attached file: " + file.Name + "]";
             chatId ??= workspace.CreateChat(draftProject);
+            runChat = chatId;
             var reasoning = reasoningEffort;
             var context = workspace.Setting("native.chatContext");
             var fastMode = workspace.Setting(ChatFastModeKey) == "true";
@@ -836,8 +845,8 @@ public sealed partial class MainPage : Page
             streamTimer.Start();
             var dirs = project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project).Select(p => p["path"]!.ToString()).ToArray();
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(p => p["content"]!.ToString()).ToArray();
-            runId = Guid.NewGuid().ToString(); RefreshComposerAction(); chatList.IsEnabled = false;
-            activityChatId = chatId; RunActivity.Title = "Agent running"; RunActivity.Message = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString(); RunActivity.IsClosable = false; UpdateActivityVisibility();
+            runId = Guid.NewGuid().ToString();
+            activityChatId = runChat; RefreshComposerAction(); RunActivity.Title = "Agent running"; RunActivity.Message = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString(); RunActivity.IsClosable = false; UpdateActivityVisibility();
             ReloadChats();
             var history = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY id=$p1,created_at,rowid", chatId, messageId).Select(p => new { role = p["role"]!.ToString(), content = p["content"]!.ToString() }).ToArray();
             if (workspace.Setting("native.chatContext") == "Recent messages") history = history.TakeLast(20).ToArray();
@@ -849,21 +858,21 @@ public sealed partial class MainPage : Page
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
             await worker!.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
-            var answerId = workspace.AddMessage(chatId, "assistant", responseBuffer.ToString(), responseModel);
+            var answerId = workspace.AddMessage(runChat, "assistant", responseBuffer.ToString(), responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
-            RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView)) activityChatId = null; UpdateActivityVisibility();
+            RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
                 Error(error);
-                if (!assistantSaved && runId is not null && chatId is not null && (responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
+                if (!assistantSaved && runId is not null && runChat is not null && (responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
                     var partialAnswer = responseBuffer.Length > 0 ? responseBuffer + "\n\n_Run stopped._" : "_Run stopped._";
-                    SaveRunSummary(workspace.AddMessage(chatId, "assistant", partialAnswer, responseModel));
+                    SaveRunSummary(workspace.AddMessage(runChat, "assistant", partialAnswer, responseModel));
                 }
                 RunActivity.Title = "Agent stopped";
                 RunActivity.IsClosable = true;
-                if (ReferenceEquals(Body.Content, chatView)) activityChatId = null;
+                if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null;
                 UpdateActivityVisibility();
             }
         }

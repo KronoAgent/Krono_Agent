@@ -36,7 +36,6 @@ public sealed partial class MainPage
         var index = historyIndex + direction;
         if (workspace.AccountId.Length == 0 || index < 0 || index >= navigationHistory.Count) return false;
         var target = navigationHistory[index];
-        if (target.Section == "chats" && target.Item != chatId && runId is not null) return false;
         restoringNavigation = true;
         try {
             var section = target.Section == "projects" ? "chats" : target.Section;

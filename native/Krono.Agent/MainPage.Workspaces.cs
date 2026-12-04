@@ -150,7 +150,7 @@ public sealed partial class MainPage
     {
         if (type == "terminal-agent" && terminal is null && worker is not null) terminal = new TerminalWorkspace(worker);
         terminal?.Receive(id, type, data);
-        if (type == "terminal-agent" && activeSection == "chats" && id != shownAgentTerminal) {
+        if (type == "terminal-agent" && activeSection == "chats" && chatId == activityChatId && id != shownAgentTerminal) {
             shownAgentTerminal = id;
             OpenWorkspace("Terminal");
             terminal?.SelectAgentRun(id);

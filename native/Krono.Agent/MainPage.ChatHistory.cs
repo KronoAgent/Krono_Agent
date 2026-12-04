@@ -60,7 +60,7 @@ public sealed partial class MainPage
         chatList.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
         chatList.ItemsSource = chatRailEntries;
         chatList.SelectionChanged += (_, _) => {
-            if (loadingChatHistory || runId is not null) return;
+            if (loadingChatHistory) return;
             if (chatList.SelectedItem is not RailEntry { Kind: RailKind.Chat } chat) {
                 SelectVisibleChat();
                 return;
