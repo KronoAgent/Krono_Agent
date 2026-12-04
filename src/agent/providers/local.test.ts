@@ -98,3 +98,36 @@ it('continues an Ollama tool run after its next request exceeds the server conte
   expect(nativeRequests[1]).toMatchObject({ options: { num_ctx: 8192 } })
   expect(compatibleRequests).toBe(1)
 })
+
+it.each([
+  { initial: 2048, firstSize: 4096, limit: 8192 },
+  { initial: 8192, firstSize: 12288, limit: 16384 },
+  { initial: 16384, firstSize: 20480, limit: 32768 },
+])('keeps the Ollama growth limit fixed for a run starting at $initial tokens', async ({ initial, firstSize, limit }) => {
+  const requestedSizes: number[] = []
+  const overflow = (required: number, available: number) => Response.json({
+    error: { message: `request (${required} tokens) exceeds the available context size (${available} tokens), try increasing it` },
+  }, { status: 400 })
+  vi.stubGlobal('fetch', async (input: string, options?: RequestInit) => {
+    if (input.endsWith('/api/tags')) return Response.json({ models: [{ name: 'qwen:4b' }] })
+    if (input.endsWith('/v1/chat/completions')) return overflow(initial + 1, initial)
+    const size = JSON.parse(String(options?.body)).options.num_ctx
+    requestedSizes.push(size)
+    if (requestedSizes.length === 2) return overflow(limit - 100, size)
+    if (requestedSizes.length === 4) return overflow(limit + 100, size)
+    return new Response('{"message":{"content":"OK"},"done":true}')
+  })
+
+  const provider = new LocalProvider()
+  const messages: Message[] = [{ role: 'user', content: 'Test' }]
+  const run = async () => {
+    const chunks: CompletionChunk[] = []
+    for await (const chunk of provider.createCompletion({ model: 'qwen:4b · Ollama', messages })) chunks.push(chunk)
+    return chunks
+  }
+  const expected = [{ type: 'text', content: 'OK' }, { type: 'done' }]
+  expect(await run()).toEqual(expected)
+  expect(await run()).toEqual(expected)
+  await expect(run()).rejects.toThrow('context limit')
+  expect(requestedSizes).toEqual([firstSize, firstSize, limit, limit])
+})

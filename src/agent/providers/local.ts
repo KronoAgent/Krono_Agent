@@ -75,9 +75,11 @@ export function stopLocalRuntime() {
   ollama?.kill()
 }
 
+type OllamaRunContext = { size: number; limit: number }
+
 export class LocalProvider extends CompatibleProvider {
   private allowTools = false
-  private readonly ollamaContextByRun = new WeakMap<CompletionRequest['messages'], number>()
+  private readonly ollamaContextByRun = new WeakMap<CompletionRequest['messages'], OllamaRunContext>()
   constructor() { super('local') }
 
   override async configure(config: ProviderConfig) {
@@ -121,20 +123,26 @@ export class LocalProvider extends CompatibleProvider {
       yield* provider.createCompletion({ ...request, model })
     } catch (error) {
       if (!(error instanceof LocalContextOverflow) || source.name !== 'Ollama') throw error
-      yield* this.completeWithLargerContext(source.origin, { ...request, model }, 0, error)
+      const initial = error.available
+      const limit = initial * (initial < 8192 ? 4 : 2)
+      yield* this.completeWithLargerContext(source.origin, { ...request, model }, { size: initial, limit }, error)
     }
   }
 
-  private async *completeWithLargerContext(origin: string, request: CompletionRequest, context: number, overflow?: LocalContextOverflow): AsyncIterable<CompletionChunk> {
+  private async *completeWithLargerContext(
+    origin: string, request: CompletionRequest, context: OllamaRunContext, overflow?: LocalContextOverflow,
+  ): AsyncIterable<CompletionChunk> {
+    let { size } = context
+    const { limit } = context
     while (true) {
       if (overflow) {
-        const larger = Math.ceil((overflow.required + 1024) / 4096) * 4096
-        if (!Number.isFinite(larger) || larger > 16384 || larger <= Math.max(context, overflow.available)) throw overflow
-        context = larger
+        const larger = Math.min(limit, Math.ceil((overflow.required + 1024) / 4096) * 4096)
+        if (!Number.isSafeInteger(larger) || larger <= Math.max(size, overflow.available, overflow.required)) throw overflow
+        size = larger
       }
       try {
-        yield* completeWithOllamaContext(origin, request, context)
-        this.ollamaContextByRun.set(request.messages, context)
+        yield* completeWithOllamaContext(origin, request, size)
+        this.ollamaContextByRun.set(request.messages, { size, limit })
         return
       } catch (error) {
         if (!(error instanceof LocalContextOverflow)) throw error
