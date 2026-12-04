@@ -970,7 +970,7 @@ public static class PluginFixture {
             }
             $streamed = (Find 'StreamingMarkdownBlock').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($streamed -notmatch 'Streaming activity heading' -or $streamed -match '##') { throw 'The live response did not render Markdown' }
-            Find 'MarkdownCallout' | Out-Null
+            $liveCalloutWidth = (WaitForBounds 'MarkdownCallout').Width
             Find 'MarkdownCodeBox' | Out-Null
             $elapsed = Find 'LiveWorkTime'
             $initial = $elapsed.Current.Name
@@ -1005,6 +1005,9 @@ public static class PluginFixture {
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
             $callout = Find 'MarkdownCallout'
             $codeBox = Find 'MarkdownCodeBox'
+            if ([Math]::Abs((WaitForBounds 'MarkdownCallout').Width - $liveCalloutWidth) -gt 2) {
+                throw 'The Markdown callout changed width when the streamed response finished'
+            }
             function ReadMarkdownBox($box) {
                 $textPattern = $null
                 if ($box.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)) {

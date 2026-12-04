@@ -781,7 +781,9 @@ public sealed partial class MainPage : Page
         box.Children.Add(header);
         var summary = role == "user" ? null : ReadRunSummary(messageId);
         if (summary is not null) AddCompletedWork(box, messageId, summary);
-        var body = Markdown(text);
+        var body = NativeMarkdown.Render(text, KronoDesign.TextFont.Source, KronoDesign.TextSize,
+            KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette"),
+            messages, role == "user" ? 38 : 0);
         if (role != "user") {
             AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
             KronoDesign.ColorAssistantMessage(body);
@@ -807,9 +809,6 @@ public sealed partial class MainPage : Page
         messages.Children.Add(bubble);
         if (role == "user") AddMapMark(bubble, text);
     }
-    RichTextBlock Markdown(string text) => NativeMarkdown.Render(text,
-        KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize,
-        workspace.Setting("native.codePalette"));
     async Task SendMessage()
     {
         if (runId is not null || scheduledRun is not null || (string.IsNullOrWhiteSpace(composer.Text) && attachments.Count == 0)) return;
@@ -842,7 +841,7 @@ public sealed partial class MainPage : Page
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
-            streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
+            streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
             messages.Children.Add(streaming);
             ScrollToSentMessage(chatId);
             streamTimer.Start();

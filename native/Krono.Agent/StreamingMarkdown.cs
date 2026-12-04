@@ -9,12 +9,16 @@ internal sealed class StreamingMarkdown : Grid
     readonly StackPanel blocks = new();
     readonly ContentControl tail = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     readonly string palette;
+    readonly FrameworkElement widthSource;
+    readonly double inset;
     int renderedBlocks;
     bool rendering;
 
-    internal StreamingMarkdown(string palette)
+    internal StreamingMarkdown(string palette, FrameworkElement widthSource, double inset = 0)
     {
         this.palette = palette;
+        this.widthSource = widthSource;
+        this.inset = inset;
         blocks.Children.Add(tail);
         Children.Add(blocks);
     }
@@ -53,7 +57,7 @@ internal sealed class StreamingMarkdown : Grid
     FrameworkElement Render(IEnumerable<Markdig.Syntax.Block> source)
     {
         var rendered = NativeMarkdown.RenderBlocks(source, KronoDesign.TextFont.Source, KronoDesign.TextSize,
-            KronoDesign.CodeFont.Source, KronoDesign.CodeSize, palette);
+            KronoDesign.CodeFont.Source, KronoDesign.CodeSize, palette, widthSource, inset);
         KronoDesign.ColorAssistantMessage(rendered);
         AutomationProperties.SetAutomationId(rendered, "StreamingMarkdownBlock");
         return rendered;

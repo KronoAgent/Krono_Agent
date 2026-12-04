@@ -18,12 +18,14 @@ public static partial class NativeMarkdown
     static readonly Regex CodeTokens = new(
         """(?<comment>//[^\n]*|#[^\n]*)|(?<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?<keyword>\b(?:const|let|var|function|class|return|if|else|for|while|import|from|export|public|private|async|await|def|true|false|null|None|new|using|void|int|string)\b)|(?<number>\b\d+(?:\.\d+)?\b)""",
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
-    public static RichTextBlock Render(string source, string textFont, double textSize, string codeFont, double codeSize, string palette = "classic")
-        => RenderBlocks(Parse(source), textFont, textSize, codeFont, codeSize, palette);
+    public static RichTextBlock Render(string source, string textFont, double textSize, string codeFont, double codeSize,
+        string palette, FrameworkElement widthSource, double inset = 0)
+        => RenderBlocks(Parse(source), textFont, textSize, codeFont, codeSize, palette, widthSource, inset);
 
     internal static MarkdownDocument Parse(string source) => Markdig.Markdown.Parse(source, Pipeline);
 
-    internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize, string palette)
+    internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize,
+        string palette, FrameworkElement widthSource, double inset = 0)
     {
         var resolvedCodeFont = KronoDesign.ResolveFont(codeFont);
         SolidColorBrush? comment = null, literal = null, number = null, keyword = null;
@@ -35,6 +37,7 @@ public static partial class NativeMarkdown
             return run;
         }
         var output = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, FontFamily = KronoDesign.ResolveFont(textFont), FontSize = textSize, LineHeight = textSize * 1.7 };
+        var boxes = new List<(Border Box, double Inset)>();
         void AddBox(RichTextBlock body, string title, string automationId, int depth, bool alert)
         {
             var contents = new StackPanel { Spacing = 4 };
@@ -54,10 +57,9 @@ public static partial class NativeMarkdown
                 if (contents.Children[0] is TextBlock heading)
                     heading.Foreground = KronoDesign.ThemeBrush("KronoAssistantText", box.ActualTheme);
             }
-            void Fit(double width) => box.Width = Math.Max(0, width - depth * 18 - 1);
-            box.Loaded += (_, _) => { Paint(); Fit(output.ActualWidth); };
+            boxes.Add((box, inset + depth * 18 + 1));
+            box.Loaded += (_, _) => Paint();
             box.ActualThemeChanged += (_, _) => Paint();
-            output.SizeChanged += (_, args) => Fit(args.NewSize.Width);
             KronoDesign.ColorAssistantMessage(body);
             var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 8) };
             paragraph.Inlines.Add(new InlineUIContainer { Child = box });
@@ -70,7 +72,9 @@ public static partial class NativeMarkdown
                 if (block is AlertBlock alert) {
                     var kind = alert.Kind.ToString().ToLowerInvariant();
                     var title = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind);
-                    AddBox(RenderBlocks(alert, textFont, textSize, codeFont, codeSize, palette), title, "MarkdownCallout", depth, true);
+                    // The callout body starts inside the list indentation, padding and border.
+                    var body = RenderBlocks(alert, textFont, textSize, codeFont, codeSize, palette, widthSource, inset + depth * 18 + 29);
+                    AddBox(body, title, "MarkdownCallout", depth, true);
                 } else if (block is CodeBlock code) {
                     var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 4) };
                     var body = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
@@ -135,6 +139,24 @@ public static partial class NativeMarkdown
                 }
             }
         }
-        AddBlocks(blocks); return output;
+        AddBlocks(blocks);
+        if (boxes.Count > 0) {
+            void FitBoxes(double width)
+            {
+                foreach (var (box, boxInset) in boxes)
+                    box.Width = Math.Max(0, Math.Floor(width - boxInset));
+            }
+            void OnWidthChanged(object sender, SizeChangedEventArgs args)
+            {
+                if (args.PreviousSize.Width != args.NewSize.Width) FitBoxes(args.NewSize.Width);
+            }
+            FitBoxes(widthSource.ActualWidth);
+            output.Loaded += (_, _) => {
+                FitBoxes(widthSource.ActualWidth);
+                widthSource.SizeChanged += OnWidthChanged;
+            };
+            output.Unloaded += (_, _) => widthSource.SizeChanged -= OnWidthChanged;
+        }
+        return output;
     }
 }

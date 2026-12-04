@@ -8,6 +8,7 @@ namespace Krono_Agent;
 // Separate worker and run with the parent conversation supplied as context.
 public sealed class SideChatPanel : Grid, IDisposable
 {
+    const double TranscriptInset = 14;
     readonly Workspace workspace;
     readonly AgentWorker worker = new();
     readonly Func<JsonObject> providerConfig;
@@ -64,7 +65,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         actions.Children.Add(ActionButton("Parent chat", () => openChat(parent)));
         actions.Children.Add(ActionButton("Close side chat", close)); header.Children.Add(actions); header.Children.Add(saved); header.Children.Add(expiry);
         header.Children.Add(new TextBlock { Text = "Uses parent context · Chat only", FontSize = 12, Opacity = .6, TextWrapping = TextWrapping.Wrap }); Children.Add(header);
-        scroll = new ScrollViewer { Content = transcript, Padding = new Thickness(0, 0, 14, 0),
+        scroll = new ScrollViewer { Content = transcript, Padding = new Thickness(0, 0, TranscriptInset, 0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var scrollPage = KronoDesign.ScrollPage(scroll, "KronoSidebar");
         Grid.SetRow(scrollPage, 1);
@@ -110,7 +111,8 @@ public sealed class SideChatPanel : Grid, IDisposable
             var text = message["content"]?.ToString() ?? "";
             var createdAt = message["created_at"]!.GetValue<long>();
             transcript.Children.Add(new TextBlock { Text = user ? "You" : "Krono", Opacity = .6, FontSize = 12 });
-            var body = NativeMarkdown.Render(text, KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source, KronoDesign.CodeSize, workspace.Setting("native.codePalette"));
+            var body = NativeMarkdown.Render(text, KronoDesign.TextFont.Source, KronoDesign.TextSize, KronoDesign.CodeFont.Source,
+                KronoDesign.CodeSize, workspace.Setting("native.codePalette"), scroll, TranscriptInset);
             if (!user) KronoDesign.ColorAssistantMessage(body);
             transcript.Children.Add(body);
             transcript.Children.Add(user ? MainPage.MessageTimestamp(createdAt) : MainPage.ResponseActions(text, createdAt, message["model"]?.ToString()));
@@ -142,7 +144,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         try {
             var request = providerConfig(); var message = input.Text; workspace.AddMessage(chatId, "user", message); NativeMarkdown.Clear(input);
             workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Side · " + message[..Math.Min(32, message.Length)], chatId);
-            Render(animateScroll: true); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
+            Render(animateScroll: true); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), scroll, TranscriptInset);
             transcript.Children.Add(streaming); response.Clear(); previewDirty = false; previewClock.Start();
             var context = JsonNode.Parse(workspace.Query("SELECT context FROM side_chats WHERE chat_id=$p0", chatId).First()["context"]!.ToString())!;
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0 AND deleted_at IS NULL", parent).FirstOrDefault()?["project_id"]?.ToString();
