@@ -977,6 +977,22 @@ public static class PluginFixture {
             $deadline = (Get-Date).AddSeconds(3)
             while ($elapsed.Current.Name -eq $initial -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
             if ($elapsed.Current.Name -eq $initial) { throw 'The live work clock did not advance' }
+            $approvalButtonCenters = foreach ($label in 'Review details', 'Deny', 'Allow once') {
+                $bounds = (Find $label -ByName).Current.BoundingRectangle
+                $bounds.Top + $bounds.Height / 2
+            }
+            if (($approvalButtonCenters | Measure-Object -Maximum).Maximum - ($approvalButtonCenters | Measure-Object -Minimum).Minimum -gt 1) {
+                throw 'Approval buttons do not share a vertical center'
+            }
+            Invoke '+ New chat' -ByName
+            Find 'Open chat' -ByName | Out-Null
+            $allowName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Allow once')
+            if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $allowName)) {
+                throw 'An approval is visible in a different chat'
+            }
+            Start-Sleep -Milliseconds 5200
+            Invoke 'Open chat' -ByName
+            Find 'Allow once' -ByName | Out-Null
             Invoke 'Allow once' -ByName
             $deadline = (Get-Date).AddSeconds(3)
             do {

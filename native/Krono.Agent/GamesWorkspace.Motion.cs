@@ -14,11 +14,14 @@ public sealed partial class GamesWorkspace
     readonly List<Button> memoryTiles = [];
     readonly Queue<(double X, double Y)> ballTrail = new();
     int[] previousSnake = [];
+    (int X, int Y)? snakeTurn;
+    int snakeStepTicks;
     int botAt;
     Canvas? movingStack;
     int botDifficulty = 1;
     readonly DispatcherTimer scoreDeltaTimer = new() { Interval = TimeSpan.FromMilliseconds(780) };
-    int SnakeSlide => Math.Max(3, 7 - score / 60) * 30 - 5;
+    int SnakeStepLength => Math.Max(3, 7 - score / 60);
+    double SnakeSlide => SnakeStepLength * timer.Interval.TotalMilliseconds - 5;
     static readonly UISettings GameMotionSettings = new();
     static readonly string[] BotLevels = ["Easy", "Normal", "Hard"];
     sealed class GameDisplayTile : Grid
@@ -41,6 +44,8 @@ public sealed partial class GamesWorkspace
         effectVisual.StopAnimation("Opacity"); effectVisual.Opacity = 1;
         tileSources.Clear();
         previousSnake = [];
+        snakeTurn = null;
+        snakeStepTicks = 0;
         memoryTiles.Clear();
         ballTrail.Clear();
         scoreDeltaTimer.Stop();

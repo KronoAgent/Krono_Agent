@@ -908,11 +908,17 @@ public sealed partial class MainPage : Page
         approvalDetails = data["details"]?.DeepClone();
         var target = data["target"]?.ToString() ?? "";
         Approval.Message = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target);
-        Approval.IsOpen = true;
-        RunActivity.Title = "Approval needed";
+        UpdateActivityVisibility();
         if (newApproval) PlayAgentSound(AgentSound.Attention);
     }
-    void UpdateActivityVisibility() => RunActivity.IsOpen = activityChatId is not null && (!ReferenceEquals(Body.Content, chatView) || activityChatId != chatId);
+    void UpdateActivityVisibility()
+    {
+        var inActivityChat = activityChatId is not null && activityChatId == chatId && ReferenceEquals(Body.Content, chatView);
+        RunActivity.IsOpen = activityChatId is not null && !inActivityChat;
+        var showApproval = approvalId is not null && inActivityChat;
+        if (!showApproval) approvalDialog?.Hide();
+        Approval.IsOpen = showApproval;
+    }
     void ActivityClosed(InfoBar sender, InfoBarClosedEventArgs args) { if (runId is null && scheduledRun is null) activityChatId = null; }
     void OpenActivityChat(object sender, RoutedEventArgs args) {
         try { if (activityChatId is null) return; var id = activityChatId; games?.PauseForAgent(); OpenNormalChat(id); if (runId is null && scheduledRun is null) activityChatId = null; UpdateActivityVisibility(); }
@@ -920,10 +926,10 @@ public sealed partial class MainPage : Page
     }
     async void Approve(object sender, RoutedEventArgs args) { try { await AnswerApproval(true); } catch (Exception error) { Error(error); } }
     async void Deny(object sender, RoutedEventArgs args) { try { await AnswerApproval(false); } catch (Exception error) { Error(error); } }
-    async Task AnswerApproval(bool approved) { if (approvalId is not { } id) return; await (scheduledWorker ?? worker)!.Send(Guid.NewGuid().ToString(), "approve", new { id, approved }); if (approvalId != id) return; approvalId = null; ClearApprovalDetails(); Approval.IsOpen = false; }
+    async Task AnswerApproval(bool approved) { if (!Approval.IsOpen || approvalId is not { } id) return; await (scheduledWorker ?? worker)!.Send(Guid.NewGuid().ToString(), "approve", new { id, approved }); if (approvalId != id) return; approvalId = null; ClearApprovalDetails(); UpdateActivityVisibility(); }
     void ClearApprovalDetails() { if (approvalDialog?.Content is TextBox content) content.Text = ""; approvalDialog?.Hide(); approvalDialog = null; approvalDetails = null; }
     async void ReviewApproval(object sender, RoutedEventArgs args) {
-        if (approvalDetails is null || approvalDialog is not null) return;
+        if (!Approval.IsOpen || approvalDetails is null || approvalDialog is not null) return;
         var details = new KronoTextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 350, MaxHeight = 480, FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize, Text = approvalDetails.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) };
         AutomationProperties.SetAutomationId(details, "ToolApprovalDetails");
         var dialog = new KronoDialog { XamlRoot = XamlRoot, Title = "Action details", Content = details, CloseButtonText = "Close details" }; approvalDialog = dialog;

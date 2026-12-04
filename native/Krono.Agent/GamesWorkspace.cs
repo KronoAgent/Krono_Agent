@@ -329,7 +329,10 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
         UpdateArcade();
         UpdateBoardGames();
         if (game == 6 && second >= 0 && tick >= hideAt) { revealed[first] = revealed[second] = false; first = second = -1; Draw(); }
-        if (game == 0 && tick % Math.Max(3, 7 - score / 60) == 0) {
+        if (game == 0 && ++snakeStepTicks >= SnakeStepLength) {
+            snakeStepTicks = 0;
+            if (snakeTurn is { } turn) (dx, dy) = turn;
+            snakeTurn = null;
             turned = false;
             var x = snake[0] % 20 + dx; var y = snake[0] / 20 + dy; var next = y * 20 + x;
             if (x is < 0 or >= 20 || y is < 0 or >= 20 || snake.Take(snake.Count - (next == food ? 0 : 1)).Contains(next)) { End("Game over"); return; }
@@ -384,8 +387,11 @@ public sealed partial class GamesWorkspace : Grid, IDisposable
         if (ended || paused) return;
         if (game is FallingBlocks or SandBlocks) { MoveBlock(x, y); return; }
         if (game == 0) {
-            if (turned || dx == -x && dy == -y) return;
-            dx = x; dy = y; turned = true;
+            if (turned || (dx == -x && dy == -y) || (tick != 0 && dx == x && dy == y)) return;
+            snakeTurn = (x, y);
+            turned = true;
+            SaveCurrent();
+            return;
         }
         if (game == 2 && !MoveTiles(x, y)) return;
         if (game is 5 or 7) {

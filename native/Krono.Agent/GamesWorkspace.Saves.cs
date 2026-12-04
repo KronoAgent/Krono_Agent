@@ -80,7 +80,7 @@ public sealed partial class GamesWorkspace
         try {
             var state = new GameSave {
                 Version = 1, Game = names[game], Score = score, Tick = tick, Moves = moves,
-                Ended = ended, EndMessage = endMessage, Turned = turned, Dx = dx, Dy = dy,
+                Ended = ended, EndMessage = endMessage, Turned = turned, Dx = snakeTurn?.X ?? dx, Dy = snakeTurn?.Y ?? dy,
                 Board = board, Revealed = revealed, Flags = flags, Snake = snake.ToArray(), Food = food,
                 Paddle = paddle, Enemy = enemy, BallX = ballX, BallY = ballY, BallDx = ballDx, BallDy = ballDy,
                 Bricks = bricks.Select(brick => new[] { brick.X, brick.Y }).ToArray(),
