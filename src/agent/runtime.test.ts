@@ -98,8 +98,10 @@ describe('agent execution boundaries', () => {
       const fake = provider([[call], [{ type: 'text', content: 'Complete' }]])
       runtime.registerProvider(fake.adapter); runtime.registerTools([tool])
       const run = async () => { const chunks = []; for await (const chunk of runtime.execute([], { mode: 'agent', permissions: 'ask', modelId: 'test', providerId: 'test', requestApproval: async () => ({ approved }) })) chunks.push(chunk); return chunks }
-      if (!approved) await expect(run()).rejects.toThrow('approval')
-      else { await run(); expect(fake.requests[1].messages.at(-1)?.role).toBe('tool'); expect(fake.requests[0].tools?.find(t => t.name === 'write_test')?.inputSchema).toHaveProperty('properties.value') }
+      const chunks = await run()
+      expect(chunks).toContainEqual({ type: 'text', content: 'Complete' })
+      expect(fake.requests[1].messages.at(-1)).toMatchObject({ role: 'tool', content: expect.stringContaining(approved ? 'written' : 'declined approval') })
+      expect(fake.requests[0].tools?.find(t => t.name === 'write_test')?.inputSchema).toHaveProperty('properties.value')
     }
   })
 })

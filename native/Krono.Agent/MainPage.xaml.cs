@@ -460,6 +460,7 @@ public sealed partial class MainPage : Page
     Button? backToChats;
     void ShowChats()
     {
+        var reopening = !ReferenceEquals(Body.Content, chatView);
         if (chatView is null) {
             chatView = new Grid();
             var history = new Grid { RowSpacing = 14, Width = 220 };
@@ -657,7 +658,7 @@ public sealed partial class MainPage : Page
         if (backToChats is not null) backToChats.Visibility = Visibility.Collapsed;
         ShowContext(chatHistory);
         RefreshChatModelLabel();
-        KronoDesign.Present(Body, chatView); ReloadChats(); LoadChat();
+        KronoDesign.Present(Body, chatView); ReloadChats(); LoadChat(opening: reopening);
         RestoreSideWorkspaceForChat();
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag?.ToString() == "chats");
         UpdateActivityVisibility();
@@ -705,7 +706,7 @@ public sealed partial class MainPage : Page
             KronoDesign.SlideItemIn(launcher);
     }
 
-    void LoadChat(bool animateTools = false)
+    void LoadChat(bool animateTools = false, bool opening = false)
     {
         RefreshComposerAction();
         UpdateActivityVisibility();
@@ -759,6 +760,7 @@ public sealed partial class MainPage : Page
             welcome.Children.Add(welcomeTitle);
             return;
         }
+        opening |= renderedChatId != chatId;
         RenderChatTranscript(chatId);
         if (runId is not null && activityChatId == chatId && liveSection is { } section && liveChanges is { } changes && streaming is { } preview) {
             messages.Children.Add(section);
@@ -767,6 +769,7 @@ public sealed partial class MainPage : Page
             streamDirty = true;
         }
         UpdateToolsLauncher(renderedEntries.Count > 0, animateTools);
+        if (opening) ScrollToSentMessage(chatId);
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 

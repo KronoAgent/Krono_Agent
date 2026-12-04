@@ -136,7 +136,10 @@ describe('optional plugins', () => {
     await run('ask', true)
     expect(requests.at(-1)?.tools?.map(tool => tool.name)).not.toContain('github_list_repositories')
     runtime.registerTools(pluginTools([PluginConfig.parse({ id: 'github', token: credential })]))
-    await expect(run('ask', false)).rejects.toThrow(/approval/i)
+    await run('ask', false)
+    expect(requests.at(-1)?.messages.at(-1)).toMatchObject({
+      role: 'tool', content: expect.stringContaining('declined approval'),
+    })
     await run('project', true)
     expect(requests.at(-1)?.tools?.map(tool => tool.name)).not.toContain('github_list_repositories')
     expect(fetch).not.toHaveBeenCalled()

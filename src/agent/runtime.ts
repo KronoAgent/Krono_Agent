@@ -127,6 +127,7 @@ export class AgentRuntime {
     let calls = 0
     let invalidLocalCalls = 0
     const failures = new Map<string, number>()
+    const deniedActions = new Set<string>()
     const deadline = Date.now() + 30 * 60 * 1000
     while (true) {
       if (config.signal?.aborted) throw new Error('Run cancelled')
@@ -178,12 +179,18 @@ export class AgentRuntime {
         config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
           target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
         const permission = tool.capabilities.requiresPermission
+        const step = call.name + JSON.stringify(call.arguments)
         if (permission !== 'none' && permission !== 'read' && config.permissions === 'ask') {
           const details = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : call.arguments
-          const approval = await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? (call.name === 'capture_screenshot' ? 'Primary display' : '')), details })
-          if (!approval.approved) {
+          const approved = !deniedActions.has(step) && (await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? (call.name === 'capture_screenshot' ? 'Primary display' : '')), details })).approved
+          if (config.signal?.aborted) throw new Error('Run cancelled')
+          if (!approved) {
             config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
-            throw new Error(config.signal?.aborted ? 'Run cancelled' : 'Tool execution requires user approval')
+            deniedActions.add(step)
+            request.messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({
+              success: false, error: 'The user declined approval for this action. Continue with allowed work or explain what remains.',
+            }) })
+            continue
           }
           // Approval is bound to this one action, not future calls.
           context.requestApproval = async () => ({ approved: true })
@@ -195,7 +202,6 @@ export class AgentRuntime {
         })
         config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: raw.success })
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
-        const step = call.name + JSON.stringify(call.arguments, Object.keys(call.arguments).sort())
         if (!result.success) {
           const count = (failures.get(step) ?? 0) + 1; failures.set(step, count)
           if (count >= 3) throw new Error('Stopped after three failures of the same tool action')
@@ -228,7 +234,7 @@ export class AgentRuntime {
 
     if (config.mode !== 'chat') switch (config.permissions) {
       case 'ask':
-        prompt += ' Writes, command execution and desktop actions require explicit approval. Read-only tools may run within the authorized scope.'
+        prompt += ' Call the supplied tools when needed. The app presents the approval prompt for writes, commands and desktop actions when you call the tool. Use read-only tools directly within the authorized scope. Report actual tool errors if access fails.'
         break
       case 'project':
         prompt += ` You have permission to work within the project directory${
