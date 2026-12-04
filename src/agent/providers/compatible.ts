@@ -68,7 +68,7 @@ export class CompatibleProvider implements ProviderAdapter {
       }, { signal: request.signal, timeout: 30 * 60 * 1000 })
       let finished = false
       for await (const chunk of stream) {
-        const choice = chunk.choices[0]
+        const choice = chunk.choices?.[0]
         if (!choice) continue
         const delta = (choice.delta ?? {}) as Partial<typeof choice.delta> & { reasoning_content?: unknown; reasoning?: unknown }
         const reasoning = delta.reasoning_content ?? delta.reasoning
@@ -82,7 +82,10 @@ export class CompatibleProvider implements ProviderAdapter {
         if (choice.finish_reason) {
           if (choice.finish_reason === 'length' && local)
             throw new CompatibleStreamError('The local model hit its token limit before finishing. Start a shorter chat or increase the context limit in the model server.')
-          if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error('Incomplete response')
+          if (!['stop', 'tool_calls'].includes(choice.finish_reason)) {
+            if (local) throw new CompatibleStreamError('The local model ended the response with an unsupported completion status.')
+            throw new Error('Incomplete response')
+          }
           finished = true
         }
       }
@@ -117,8 +120,13 @@ export class CompatibleProvider implements ProviderAdapter {
           const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - Date.now()) / 1000
           throw new Error('Provider rate limit or quota reached.' + (Number.isFinite(seconds) && seconds > 0 ? ` Retry in ${Math.min(86400, Math.ceil(seconds))} seconds.` : ' Check your provider quota before retrying.'))
         }
+        if (local && error.status && error.status >= 500)
+          throw new Error(`The local model server failed during generation (HTTP ${error.status}).`)
+        if (local && error.status)
+          throw new Error(`The local model server rejected the generation request (HTTP ${error.status}).`)
         if (error.status && error.status >= 500) throw new Error('Provider is temporarily unavailable. Try again later.')
       }
+      if (local) throw new Error('The local model server returned a response that Krono could not decode.')
       throw new Error('Endpoint response failed or was incomplete. Check the server, model ID, model capabilities and credentials.')
     }
   }

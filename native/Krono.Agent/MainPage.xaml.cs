@@ -868,9 +868,21 @@ public sealed partial class MainPage : Page
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
+                var failure = FriendlyError(error);
+                // Persist only the application's local model diagnostics, never a raw server body.
+                var localDiagnostic = failure is "The local model server returned a response that Krono could not decode."
+                    or "The local model ended the response with an unsupported completion status."
+                    or "The local model hit its token limit before finishing. Start a shorter chat or increase the context limit in the model server."
+                    or "The local model disconnected before finishing. Check that its server is still running, then retry."
+                    or "The local model sent an incomplete tool call. Retry the task or choose a model with stronger tool support."
+                    or "The local model server timed out. Check whether the model is still loading or busy."
+                    or "Could not connect to the local model server. Start the server and verify the endpoint in Settings."
+                    || System.Text.RegularExpressions.Regex.IsMatch(failure,
+                        @"^The local model server (?:failed during generation|rejected the generation request) \(HTTP [45][0-9]{2}\)\.$");
                 Error(error);
-                if (!assistantSaved && runId is not null && runChat is not null && (responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
+                if (!assistantSaved && runId is not null && runChat is not null && (localDiagnostic || responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
                     var partialAnswer = responseBuffer.Length > 0 ? responseBuffer + "\n\n_Run stopped._" : "_Run stopped._";
+                    if (localDiagnostic) partialAnswer += "\n\n" + failure;
                     SaveRunSummary(workspace.AddMessage(runChat, "assistant", partialAnswer, responseModel));
                 }
                 RunActivity.Title = "Agent stopped";

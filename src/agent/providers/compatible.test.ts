@@ -112,4 +112,13 @@ describe('OpenAI-compatible providers over real HTTP', () => {
     reply = response => { response.writeHead(401, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'Sensitive error body' } })) }
     try { await collect(provider, { model: 'local-model', messages: [] }); throw new Error('Expected failure') } catch (error) { expect(String(error)).not.toContain('Sensitive error body') }
   })
+  it('reports an unclassified Ollama rejection without suggesting credentials or copying the server body', async () => {
+    const provider = new CompatibleProvider('ollama'); await provider.configure({ endpoint })
+    reply = response => {
+      response.writeHead(422, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: 'Private fixture detail' } }))
+    }
+    await expect(collect(provider, { model: 'local-model', messages: [] })).rejects.toThrow(
+      /^The local model server rejected the generation request \(HTTP 422\)\.$/)
+  })
 })
