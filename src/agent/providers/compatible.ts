@@ -9,6 +9,17 @@ export function isLocalProvider(id: string): boolean { return id === 'local' || 
 
 class CompatibleStreamError extends Error {}
 
+export class LocalContextOverflow extends Error {
+  constructor(readonly required: number, readonly available: number) {
+    super('The request exceeds the local model’s context limit. Start a shorter chat or increase the server’s context limit.')
+  }
+
+  static from(message: string): LocalContextOverflow | undefined {
+    const match = /request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/i.exec(message)
+    if (match) return new LocalContextOverflow(Number(match[1]), Number(match[2]))
+  }
+}
+
 // Keys must never be placed in URLs, redirects, command lines or error messages.
 export function compatibleEndpoint(value: string): URL {
   let url: URL
@@ -67,12 +78,16 @@ export class CompatibleProvider implements ProviderAdapter {
         ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
       }, { signal: request.signal, timeout: 30 * 60 * 1000 })
       let finished = false
+      let thinking = ''
       for await (const chunk of stream) {
         const choice = chunk.choices?.[0]
         if (!choice) continue
         const delta = (choice.delta ?? {}) as Partial<typeof choice.delta> & { reasoning_content?: unknown; reasoning?: unknown }
         const reasoning = delta.reasoning_content ?? delta.reasoning
-        if (typeof reasoning === 'string' && reasoning) yield { type: 'reasoning', content: reasoning }
+        if (typeof reasoning === 'string' && reasoning) {
+          if (this.id === 'local') thinking += reasoning
+          yield { type: 'reasoning', content: reasoning }
+        }
         if (delta.content) yield { type: 'text', content: delta.content }
         for (const fragment of delta.tool_calls || []) {
           const call = calls.get(fragment.index) || { id: '', name: '', arguments: '' }
@@ -90,6 +105,7 @@ export class CompatibleProvider implements ProviderAdapter {
         }
       }
       if (!finished) throw new CompatibleStreamError('The local model disconnected before finishing. Check that its server is still running, then retry.')
+      if (thinking && calls.size) yield { type: 'provider_state', providerState: { ollamaThinking: thinking } }
       for (const call of calls.values()) {
         let args: unknown
         try { args = JSON.parse(call.arguments || '{}') } catch { args = null }
@@ -109,6 +125,8 @@ export class CompatibleProvider implements ProviderAdapter {
         if (local && error.status === 404)
           throw new Error('The local model or API endpoint was not found. Check the model name and server URL in Settings.')
         if (local && error.status === 400) {
+          const overflow = LocalContextOverflow.from(error.message)
+          if (overflow) throw overflow
           if (/does not support tools|tool calling is not supported/i.test(error.message))
             throw new Error('The local model does not support tools. Switch to Chat mode or select a model with tool support.')
           if (/context.length|context window|too many tokens|input length.*(?:exceeds|limit)/i.test(error.message))

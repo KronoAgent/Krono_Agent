@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalProvider } from './local'
+import type { CompletionChunk, Message } from '../types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,4 +42,59 @@ it('routes the chosen model to its serving runtime and rejects a disappeared mod
   available = false
   await expect(run()).rejects.toThrow('unavailable')
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('continues an Ollama tool run after its next request exceeds the server context', async () => {
+  const nativeRequests: unknown[] = []
+  let compatibleRequests = 0
+  vi.stubGlobal('fetch', async (input: string, options?: RequestInit) => {
+    if (input.endsWith('/api/tags')) return Response.json({ models: [{ name: 'qwen:4b' }] })
+    if (input.endsWith('/v1/chat/completions')) {
+      compatibleRequests++
+      return Response.json(
+        { error: { message: 'request (4303 tokens) exceeds the available context size (4096 tokens), try increasing it' } },
+        { status: 400 },
+      )
+    }
+    expect(input).toBe('http://127.0.0.1:11434/api/chat')
+    nativeRequests.push(JSON.parse(String(options?.body)))
+    const payload = nativeRequests.length === 1
+      ? [{ message: { thinking: 'Need another file' } },
+        { message: { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'package.json' } } }] }, done: true }]
+      : [{ message: { content: 'Finished' }, done: true }]
+    return new Response(payload.map(item => JSON.stringify(item)).join('\n'))
+  })
+
+  const provider = new LocalProvider()
+  await provider.configure({ toolsEnabled: true })
+  const readme = { id: 'first-read', name: 'read_file', arguments: { path: 'README.md' } }
+  const messages: Message[] = [
+    { role: 'user', content: 'Read the project instructions' },
+    { role: 'assistant', content: '', toolCalls: [readme], providerState: { ollamaThinking: 'Read the README' } },
+    { role: 'tool', content: 'README contents', toolCallId: readme.id },
+  ]
+  const run = async () => {
+    const chunks: CompletionChunk[] = []
+    for await (const chunk of provider.createCompletion({ model: 'qwen:4b · Ollama', messages })) chunks.push(chunk)
+    return chunks
+  }
+  const first = await run()
+  expect(first.map(chunk => chunk.type)).toEqual(['reasoning', 'provider_state', 'tool_call', 'done'])
+  expect(nativeRequests[0]).toMatchObject({
+    options: { num_ctx: 8192 },
+    messages: [
+      { role: 'user' },
+      { role: 'assistant', thinking: 'Read the README', tool_calls: [{ function: { name: 'read_file', arguments: readme.arguments } }] },
+      { role: 'tool', content: 'README contents', tool_name: 'read_file' },
+    ],
+  })
+
+  const call = first[2].toolCall!
+  messages.push(
+    { role: 'assistant', content: '', toolCalls: [call], providerState: first[1].providerState },
+    { role: 'tool', content: 'Package contents', toolCallId: call.id },
+  )
+  expect(await run()).toEqual([{ type: 'text', content: 'Finished' }, { type: 'done' }])
+  expect(nativeRequests[1]).toMatchObject({ options: { num_ctx: 8192 } })
+  expect(compatibleRequests).toBe(1)
 })
