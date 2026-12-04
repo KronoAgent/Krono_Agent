@@ -70,7 +70,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         Grid.SetRow(scrollPage, 1);
         Children.Add(scrollPage);
         Grid.SetRow(status, 2); Children.Add(status);
-        var footer = new StackPanel { Spacing = 8 }; footer.Children.Add(NativeMarkdown.Editor(input, workspace));
+        var footer = new StackPanel { Spacing = 8 }; footer.Children.Add(NativeMarkdown.Editor(input, workspace, sendMessage: Send));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; buttons.Children.Add(send); buttons.Children.Add(stop); footer.Children.Add(buttons);
         footer.Children.Add(ActionButton("Keep as independent chat", Keep)); footer.Children.Add(ActionButton("Transfer latest reply…", Transfer)); Grid.SetRow(footer, 3); Children.Add(footer);
         AutomationProperties.SetAutomationId(input, "SideComposer"); AutomationProperties.SetAutomationId(send, "SideSend"); AutomationProperties.SetAutomationId(status, "SideStatus"); AutomationProperties.SetAutomationId(expiry, "SideExpiry"); AutomationProperties.SetAutomationId(saved, "SideChatSelector");

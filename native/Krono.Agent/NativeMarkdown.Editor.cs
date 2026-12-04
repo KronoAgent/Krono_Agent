@@ -8,16 +8,24 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 namespace Krono_Agent;
 
 public static partial class NativeMarkdown
 {
     internal const string LiveEditorSetting = "native.liveMarkdown";
+    internal const string SendShortcutSetting = "native.sendShortcut";
     static readonly ConditionalWeakTable<TextBox, LiveEditor> liveEditors = new();
 
-    internal static FrameworkElement Editor(TextBox input, Workspace workspace, Func<bool>? pasteImage = null)
-        => liveEditors.GetValue(input, field => new(field, workspace, pasteImage)).View;
+    internal static FrameworkElement Editor(TextBox input, Workspace workspace, Func<bool>? pasteImage = null, Func<Task>? sendMessage = null)
+        => liveEditors.GetValue(input, field => new(field, workspace, pasteImage, sendMessage)).View;
+
+    internal static string SendShortcut(Workspace workspace) => workspace.Setting(SendShortcutSetting) switch {
+        "Ctrl+Enter" => "Ctrl+Enter",
+        "None" => "None",
+        _ => "Enter"
+    };
 
     internal static void Focus(TextBox input)
     {
@@ -61,7 +69,7 @@ public static partial class NativeMarkdown
         public Grid View { get; } = new();
         public RichEditBox Rich { get; }
 
-        public LiveEditor(TextBox input, Workspace workspace, Func<bool>? pasteImage)
+        public LiveEditor(TextBox input, Workspace workspace, Func<bool>? pasteImage, Func<Task>? sendMessage)
         {
             source = input;
             Workspace = workspace;
@@ -133,6 +141,33 @@ public static partial class NativeMarkdown
                 history.Separate(CaptureEdit());
             };
             Rich.TextCompositionEnded += (_, _) => { composing = false; SyncSource(); };
+            if (sendMessage is not null) {
+                var sourceComposing = false;
+                source.TextCompositionStarted += (_, _) => sourceComposing = true;
+                source.TextCompositionEnded += (_, _) => sourceComposing = false;
+                source.LostFocus += (_, _) => sourceComposing = false;
+                View.PreviewKeyDown += async (_, args) => {
+                    if (args.Key != VirtualKey.Enter || KronoInputUndo.KeyDown(VirtualKey.Menu)) return;
+                    var rich = Rich.Visibility == Visibility.Visible;
+                    if (rich ? Rich.IsReadOnly || composing : source.IsReadOnly || sourceComposing) return;
+                    var shift = KronoInputUndo.KeyDown(VirtualKey.Shift);
+                    var control = KronoInputUndo.KeyDown(VirtualKey.Control);
+                    if (!shift && SendShortcut(workspace) == (control ? "Ctrl+Enter" : "Enter")) {
+                        args.Handled = true;
+                        if (!args.KeyStatus.WasKeyDown) await sendMessage();
+                    } else if (shift || control) {
+                        args.Handled = true;
+                        // WinUI's rich editor can produce a soft break for Shift+Enter.
+                        // Insert the same line break in the draft as an ordinary Enter.
+                        if (rich) ReplaceEdit(CaptureEdit(), "\r");
+                        else {
+                            var trailingLength = source.Text.Length - source.SelectionStart - source.SelectionLength;
+                            source.SelectedText = "\r\n";
+                            source.Select(source.Text.Length - trailingLength, 0);
+                        }
+                    }
+                };
+            }
             Rich.SelectionChanged += (_, _) => { if (!syncing) QueueFormat(); };
             Rich.GotFocus += (_, _) => {
                 if (showingSaved) {

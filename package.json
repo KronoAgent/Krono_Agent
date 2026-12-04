@@ -1,6 +1,6 @@
 {
   "name": "krono-agent",
-  "version": "0.2.75",
+  "version": "0.2.76",
   "description": "Native Windows agent workspace with project memory and games",
   "author": "Alon Tsur",
   "license": "MIT",

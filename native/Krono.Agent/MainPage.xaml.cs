@@ -580,7 +580,7 @@ public sealed partial class MainPage : Page
             Grid.SetRow(transcriptArea, 1); conversation.Children.Add(transcriptArea);
             var input = new StackPanel { Spacing = 4 };
             input.Children.Add(CreateAttachmentStrip());
-            input.Children.Add(NativeMarkdown.Editor(composer, workspace, TryPasteComposerImage));
+            input.Children.Add(NativeMarkdown.Editor(composer, workspace, TryPasteComposerImage, SendMessage));
             send.Click += async (_, _) => {
                 if (!ComposerCanStop) await SendMessage();
                 else if (scheduledRun is not null) await StopScheduledRun();
@@ -1225,6 +1225,8 @@ public sealed partial class MainPage : Page
         };
         panel.Children.Add(liveMarkdown);
         panel = AddCategory("Conversations");
+        panel.Children.Add(Choices("Send message shortcut", ["Enter", "Ctrl+Enter", "None"],
+            NativeMarkdown.SendShortcut(workspace), value => workspace.SetSetting(NativeMarkdown.SendShortcutSetting, value)));
         var projectOrder = Choices("Project conversation order", ["Recent activity", "Manual"],
             ManualProjectChats ? "Manual" : "Recent activity",
             choice => SetProjectChatOrder(choice == "Manual" ? "manual" : "activity"));
