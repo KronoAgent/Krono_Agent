@@ -85,7 +85,12 @@ public sealed class SideChatPanel : Grid, IDisposable
             var nearEnd = scroll.ScrollableHeight - scroll.VerticalOffset < 80;
             preview.Update(response.ToString(), () => { if (nearEnd && ReferenceEquals(streaming, preview)) scroll.ChangeView(null, scroll.ScrollableHeight, null, true); });
         };
-        saved.SelectionChanged += (_, _) => { if (runId is null && saved.SelectedItem is SavedSide side) { chatId = side.Id; Render(); } };
+        saved.SelectionChanged += (_, _) => {
+            if (runId is null && saved.SelectedItem is SavedSide side && side.Id != chatId) {
+                chatId = side.Id;
+                Render();
+            }
+        };
         Render(); RefreshList(); timer.Tick += (_, _) => UpdateExpiry(); timer.Start();
     }
     Button ActionButton(string text, Action action) { var button = new Button { Content = text }; button.Click += (_, _) => { try { action(); } catch (Exception error) { status.Text = error.Message; } }; return button; }
@@ -96,7 +101,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         var items = workspace.Query("SELECT c.id,c.name FROM chats c JOIN side_chats s ON s.chat_id=c.id WHERE s.parent_chat_id=$p0 AND s.expires_at>$p1 ORDER BY c.updated_at DESC", parent, Workspace.Now).Select(row => new SavedSide(row["id"]!.ToString(), row["name"]!.ToString())).ToArray();
         saved.ItemsSource = items; saved.SelectedItem = items.FirstOrDefault(item => item.Id == chatId);
     }
-    void Render()
+    void Render(bool animateScroll = false)
     {
         transcript.Children.Clear(); if (!Available()) { UpdateExpiry(); return; }
         parent = workspace.Query("SELECT parent_chat_id FROM side_chats WHERE chat_id=$p0", chatId).First()["parent_chat_id"]!.ToString();
@@ -110,7 +115,12 @@ public sealed class SideChatPanel : Grid, IDisposable
             transcript.Children.Add(body);
             transcript.Children.Add(user ? MainPage.MessageTimestamp(createdAt) : MainPage.ResponseActions(text, createdAt, message["model"]?.ToString()));
         }
-        UpdateExpiry(); timer.Start(); DispatcherQueue.TryEnqueue(() => { if (!disposed) { scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, true); } });
+        UpdateExpiry(); timer.Start(); DispatcherQueue.TryEnqueue(() => {
+            if (!disposed) {
+                scroll.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: !animateScroll);
+            }
+        });
     }
     void UpdateExpiry()
     {
@@ -132,7 +142,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         try {
             var request = providerConfig(); var message = input.Text; workspace.AddMessage(chatId, "user", message); NativeMarkdown.Clear(input);
             workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Side · " + message[..Math.Min(32, message.Length)], chatId);
-            Render(); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
+            Render(animateScroll: true); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
             transcript.Children.Add(streaming); response.Clear(); previewDirty = false; previewClock.Start();
             var context = JsonNode.Parse(workspace.Query("SELECT context FROM side_chats WHERE chat_id=$p0", chatId).First()["context"]!.ToString())!;
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0 AND deleted_at IS NULL", parent).FirstOrDefault()?["project_id"]?.ToString();
@@ -160,7 +170,7 @@ public sealed class SideChatPanel : Grid, IDisposable
                 responseCompleted();
             }
         } catch (Exception error) { if (!disposed) status.Text = error.Message; }
-        finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { saved.IsEnabled = true; stop.IsEnabled = false; if (Available()) RefreshList(); Render(); } }
+        finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { saved.IsEnabled = true; stop.IsEnabled = false; if (Available()) RefreshList(); Render(animateScroll: true); } }
     }
     void Keep() { if (runId is not null || !Available()) return; workspace.KeepSideChat(chatId); openChat(chatId); close(); }
     async Task Transfer()

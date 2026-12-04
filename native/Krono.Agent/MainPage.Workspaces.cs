@@ -21,7 +21,7 @@ public sealed partial class MainPage
     readonly List<string> runActivityOrder = [];
     string? thinkingEntry;
     readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
-    readonly StackPanel conversationMap = new() { Spacing = 5, Margin = new Thickness(5) };
+    readonly StackPanel conversationMap = new() { Spacing = 2, Margin = new Thickness(5) };
     sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt, string? Model);
     readonly List<ChatEntry> renderedEntries = [];
     string? renderedChatId;
@@ -82,6 +82,15 @@ public sealed partial class MainPage
             if (liveDuration is { } duration) duration.Text = WorkTime(WorkSeconds);
         };
         AutomationProperties.SetName(conversationMap, "Conversation map");
+    }
+
+    void ScrollToSentMessage(string conversation)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => {
+            if (inTray || chatId != conversation || !transcript.IsLoaded || !ReferenceEquals(Body.Content, chatView)) return;
+            transcript.UpdateLayout();
+            transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: false);
+        });
     }
 
     void FlushStream()
@@ -445,7 +454,7 @@ public sealed partial class MainPage
     {
         var preview = text.ReplaceLineEndings(" ").Trim();
         if (preview.Length > 110) preview = preview[..109] + "…";
-        var mark = new Button { Width = 20, Height = 16, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+        var mark = new Button { Width = 20, Height = 14, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
             CornerRadius = new CornerRadius(5),
             Content = new Border { Width = 13, Height = 3, CornerRadius = new CornerRadius(2),
                 Background = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme) } };

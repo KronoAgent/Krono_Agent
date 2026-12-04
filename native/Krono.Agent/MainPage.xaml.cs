@@ -59,6 +59,7 @@ public sealed partial class MainPage : Page
         UpdateButton.Icon = KronoDesign.NavigationIcon(Symbol.Download);
         UpdateButton.Icon.Foreground = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme);
         ActualThemeChanged += (_, _) => UpdateButton.Icon.Foreground = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme); transcript = new ScrollViewer { Content = messages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
+        AutomationProperties.SetAutomationId(transcript, "ChatTranscript");
         transcript.SizeChanged += (_, args) => messages.Width = Math.Min(messages.MaxWidth, Math.Max(0, args.NewSize.Width - 16));
         WorkspacePattern.Children.Add(new GameBackdrop());
         LoginPattern.Children.Add(new GameBackdrop());
@@ -831,6 +832,7 @@ public sealed partial class MainPage : Page
             AddLiveWork();
             streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"));
             messages.Children.Add(streaming);
+            ScrollToSentMessage(chatId);
             streamTimer.Start();
             var dirs = project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project).Select(p => p["path"]!.ToString()).ToArray();
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(p => p["content"]!.ToString()).ToArray();
