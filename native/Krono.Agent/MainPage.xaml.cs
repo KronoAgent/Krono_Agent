@@ -94,7 +94,7 @@ public sealed partial class MainPage : Page
             finally { refreshingSession = false; }
         };
         Loaded += async (_, _) => await StartSession();
-        Unloaded += (_, _) => { HideError(); confirmationWait?.Cancel(); sessionGeneration++; sessionTimer.Stop(); modelDiscoveryTimer.Stop(); StopSync(); StopSchedules(); sideChat?.Dispose(); worker?.Dispose(); browser?.Dispose(); terminal?.Dispose(); games?.Dispose(); workspace.Dispose(); };
+        Unloaded += (_, _) => { HideError(); StopAgentSound(); confirmationWait?.Cancel(); sessionGeneration++; sessionTimer.Stop(); modelDiscoveryTimer.Stop(); StopSync(); StopSchedules(); sideChat?.Dispose(); worker?.Dispose(); browser?.Dispose(); terminal?.Dispose(); games?.Dispose(); workspace.Dispose(); };
     }
     bool sessionStarted;
     internal async Task StartSession()
@@ -417,6 +417,7 @@ public sealed partial class MainPage : Page
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
             activityChatId = null; RunActivity.IsOpen = false; Approval.IsOpen = false;
+            StopAgentSound();
             HideError();
             discoveredModels.Clear();
             absentLocalModel = null;
@@ -850,6 +851,7 @@ public sealed partial class MainPage : Page
             assistantSaved = true;
             SaveRunSummary(answerId);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView)) activityChatId = null; UpdateActivityVisibility();
+            PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
                 Error(error);
@@ -872,7 +874,18 @@ public sealed partial class MainPage : Page
         if (type == "chunk" && data?["type"]?.ToString() == "text") { responseBuffer.Append(data["content"]?.ToString()); streamDirty = true; }
         if (type == "chunk" && data?["type"]?.ToString() == "tool_call") RunActivity.Title = "Using " + data["toolCall"]?["name"];
     }
-    void DisplayApproval(JsonNode data) { approvalId = data["id"]!.ToString(); approvalDetails = data["details"]?.DeepClone(); var target = data["target"]?.ToString() ?? ""; Approval.Message = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target); Approval.IsOpen = true; RunActivity.Title = "Approval needed"; }
+    void DisplayApproval(JsonNode data)
+    {
+        var id = data["id"]!.ToString();
+        var newApproval = approvalId != id;
+        approvalId = id;
+        approvalDetails = data["details"]?.DeepClone();
+        var target = data["target"]?.ToString() ?? "";
+        Approval.Message = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target);
+        Approval.IsOpen = true;
+        RunActivity.Title = "Approval needed";
+        if (newApproval) PlayAgentSound(AgentSound.Attention);
+    }
     void UpdateActivityVisibility() => RunActivity.IsOpen = activityChatId is not null && (!ReferenceEquals(Body.Content, chatView) || activityChatId != chatId);
     void ActivityClosed(InfoBar sender, InfoBarClosedEventArgs args) { if (runId is null && scheduledRun is null) activityChatId = null; }
     void OpenActivityChat(object sender, RoutedEventArgs args) {
@@ -1218,6 +1231,7 @@ public sealed partial class MainPage : Page
         panel.Children.Add(projectOrder);
         AddNewChatProjectSettings(panel);
         AddNewProjectDefaults(panel);
+        AddAgentSoundSettings(AddCategory("Notifications"));
         AddCategory("Plugins");
         AddUpdateSettings(AddCategory("Updates"));
         var names = pages.Keys.ToList();

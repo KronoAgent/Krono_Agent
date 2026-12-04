@@ -34,7 +34,7 @@ public sealed partial class MainPage
         !StartupProgress.IsActive && !updateLifetime.IsCancellationRequested &&
         (workspace.AccountId.Length == 0 || workspace.Setting("native.automaticUpdates") != "false");
     bool CanInstallFromTray => CanUpdateFromTray && !HasBackgroundWork && worker?.HasPendingRequests != true &&
-        syncRun is null && !refreshingSession && !pickingAttachment && !Approval.IsOpen && CanUpdateInPlace.Value;
+        syncRun is null && !refreshingSession && !pickingAttachment && !pickingAgentSound && !Approval.IsOpen && CanUpdateInPlace.Value;
     static readonly Lazy<bool> CanUpdateInPlace = new(IsInstalledApplication);
 
     static bool IsInstalledApplication()

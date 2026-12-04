@@ -1,7 +1,9 @@
 using Markdig;
+using Markdig.Extensions.Alerts;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -12,7 +14,7 @@ namespace Krono_Agent;
 
 public static partial class NativeMarkdown
 {
-    static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
+    static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().UseAlertBlocks().Build();
     static readonly Regex CodeTokens = new(
         """(?<comment>//[^\n]*|#[^\n]*)|(?<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?<keyword>\b(?:const|let|var|function|class|return|if|else|for|while|import|from|export|public|private|async|await|def|true|false|null|None|new|using|void|int|string)\b)|(?<number>\b\d+(?:\.\d+)?\b)""",
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
@@ -33,29 +35,64 @@ public static partial class NativeMarkdown
             return run;
         }
         var output = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, FontFamily = KronoDesign.ResolveFont(textFont), FontSize = textSize, LineHeight = textSize * 1.7 };
+        void AddBox(RichTextBlock body, string title, string automationId, int depth, bool alert)
+        {
+            var contents = new StackPanel { Spacing = 4 };
+            if (title.Length > 0)
+                contents.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            contents.Children.Add(body);
+            var box = new Border {
+                Child = contents, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 7, 12, 3),
+                BorderThickness = new Thickness(alert ? 3 : 1, 1, 1, 1)
+            };
+            AutomationProperties.SetAutomationId(body, automationId);
+            if (title.Length > 0) AutomationProperties.SetName(body, title);
+            void Paint()
+            {
+                box.Background = KronoDesign.ThemeBrush("KronoSurface", box.ActualTheme);
+                box.BorderBrush = KronoDesign.ThemeBrush(alert ? "KronoAccentForeground" : "KronoBorder", box.ActualTheme);
+                if (contents.Children[0] is TextBlock heading)
+                    heading.Foreground = KronoDesign.ThemeBrush("KronoAssistantText", box.ActualTheme);
+            }
+            void Fit(double width) => box.Width = Math.Max(0, width - depth * 18 - 1);
+            box.Loaded += (_, _) => { Paint(); Fit(output.ActualWidth); };
+            box.ActualThemeChanged += (_, _) => Paint();
+            output.SizeChanged += (_, args) => Fit(args.NewSize.Width);
+            KronoDesign.ColorAssistantMessage(body);
+            var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 8) };
+            paragraph.Inlines.Add(new InlineUIContainer { Child = box });
+            output.Blocks.Add(paragraph);
+        }
+
         void AddBlocks(IEnumerable<Markdig.Syntax.Block> children, int depth = 0)
         {
             foreach (var block in children) {
-                if (block is CodeBlock code) {
-                    var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 8, 0, 12) };
+                if (block is AlertBlock alert) {
+                    var kind = alert.Kind.ToString().ToLowerInvariant();
+                    var title = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind);
+                    AddBox(RenderBlocks(alert, textFont, textSize, codeFont, codeSize, palette), title, "MarkdownCallout", depth, true);
+                } else if (block is CodeBlock code) {
+                    var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 4) };
+                    var body = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
+                        FontFamily = resolvedCodeFont, FontSize = codeSize, LineHeight = codeSize * 1.5 };
+                    body.Blocks.Add(paragraph);
                     var content = code.Lines.ToString();
                     if (content.Length > 40_000) {
                         paragraph.Inlines.Add(CodeRun(content));
-                        output.Blocks.Add(paragraph);
-                        continue;
+                    } else {
+                        var position = 0;
+                        foreach (Match token in CodeTokens.Matches(content)) {
+                            if (token.Index > position) paragraph.Inlines.Add(CodeRun(content[position..token.Index]));
+                            var color = token.Groups["comment"].Success ? comment ??= Ink(126, 148, 137)
+                                : token.Groups["literal"].Success ? literal ??= Ink(143, 215, 199)
+                                : token.Groups["number"].Success ? number ??= Ink(225, 169, 112)
+                                : keyword ??= palette switch { "halloween" => Ink(245, 158, 80), "mint" => Ink(79, 183, 159), _ => Ink(161, 138, 215) };
+                            paragraph.Inlines.Add(CodeRun(token.Value, color));
+                            position = token.Index + token.Length;
+                        }
+                        if (position < content.Length) paragraph.Inlines.Add(CodeRun(content[position..]));
                     }
-                    var position = 0;
-                    foreach (Match token in CodeTokens.Matches(content)) {
-                        if (token.Index > position) paragraph.Inlines.Add(CodeRun(content[position..token.Index]));
-                        var color = token.Groups["comment"].Success ? comment ??= Ink(126, 148, 137)
-                            : token.Groups["literal"].Success ? literal ??= Ink(143, 215, 199)
-                            : token.Groups["number"].Success ? number ??= Ink(225, 169, 112)
-                            : keyword ??= palette switch { "halloween" => Ink(245, 158, 80), "mint" => Ink(79, 183, 159), _ => Ink(161, 138, 215) };
-                        paragraph.Inlines.Add(CodeRun(token.Value, color));
-                        position = token.Index + token.Length;
-                    }
-                    if (position < content.Length) paragraph.Inlines.Add(CodeRun(content[position..]));
-                    output.Blocks.Add(paragraph);
+                    AddBox(body, (code as FencedCodeBlock)?.Info ?? "", "MarkdownCodeBox", depth, false);
                 } else if (block is LeafBlock leaf) {
                     var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 0, 0, 8) };
                     if (block.Parent is ListItemBlock) paragraph.Inlines.Add(new Run { Text = "• " });

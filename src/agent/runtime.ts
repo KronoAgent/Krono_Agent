@@ -193,7 +193,7 @@ export class AgentRuntime {
   }
 
   private buildSystemPrompt(config: AgentConfig): string {
-    let prompt = 'You are Krono Agent, a helpful AI assistant.'
+    let prompt = 'You are Krono Agent, a helpful AI assistant. Use fenced Markdown blocks for code. When a note, tip, or warning needs emphasis, use a Markdown callout: place > [!NOTE], > [!TIP], or > [!WARNING] on its own line and prefix the body lines with >.'
 
     switch (config.mode) {
       case 'chat':

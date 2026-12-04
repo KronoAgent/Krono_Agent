@@ -259,7 +259,8 @@ const server = http.createServer((request, response) => {
           setTimeout(() => complete(response, '\n\n**Activity fixture completed.**'), 1600)
         } else {
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
-          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '## Streaming activity heading\n\n' }) + '\n\n')
+          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
+            delta: '## Streaming activity heading\n\n> [!NOTE]\n> Code for this check.\n\n```js\nconst checked = true;\n```\n\n' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: {
             type: 'function_call', call_id: 'native-activity-write', name: 'write_file',
             arguments: JSON.stringify({ path: path.join(home, 'activity-proof.txt'), content: 'first line\nsecond line\n' })

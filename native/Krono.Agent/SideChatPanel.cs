@@ -14,6 +14,7 @@ public sealed class SideChatPanel : Grid, IDisposable
     readonly Action close;
     readonly Action<string> openChat;
     readonly Action transferQueued;
+    readonly Action responseCompleted;
     readonly StackPanel transcript = new() { Spacing = 14 };
     readonly ComboBox saved = new KronoComboBox { Header = "Side chats", DisplayMemberPath = "Name" };
     readonly TextBlock expiry = new() { FontSize = 12, Opacity = .7, TextWrapping = TextWrapping.Wrap };
@@ -52,9 +53,10 @@ public sealed class SideChatPanel : Grid, IDisposable
     }
     public void FocusComposer() { if (!disposed) NativeMarkdown.Focus(input); }
 
-    public SideChatPanel(Workspace workspace, string id, Func<JsonObject> providerConfig, Action close, Action<string> openChat, Action transferQueued)
+    public SideChatPanel(Workspace workspace, string id, Func<JsonObject> providerConfig, Action close, Action<string> openChat, Action transferQueued, Action responseCompleted)
     {
         this.workspace = workspace; chatId = id; this.providerConfig = providerConfig; this.close = close; this.openChat = openChat; this.transferQueued = transferQueued;
+        this.responseCompleted = responseCompleted;
         RowSpacing = 12; foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) RowDefinitions.Add(new RowDefinition { Height = height });
         var header = new StackPanel { Spacing = 10 };
         header.Children.Add(new TextBlock { Text = "Side chat", FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 23, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -152,7 +154,11 @@ public sealed class SideChatPanel : Grid, IDisposable
             request["messages"] = new JsonArray(entries.Select(row => (JsonNode?)new JsonObject { ["role"] = row["role"]!.ToString(), ["content"] = row["content"]?.ToString() ?? "" }).ToArray());
             runId = Guid.NewGuid().ToString(); saved.IsEnabled = send.IsEnabled = false; stop.IsEnabled = true; status.Text = "Working independently…";
             await worker.Request(runId, "run", request);
-            if (!disposed && Available()) { workspace.AddMessage(chatId, "assistant", response.ToString(), request["modelId"]?.ToString()); status.Text = "Done"; }
+            if (!disposed && Available()) {
+                workspace.AddMessage(chatId, "assistant", response.ToString(), request["modelId"]?.ToString());
+                status.Text = "Done";
+                responseCompleted();
+            }
         } catch (Exception error) { if (!disposed) status.Text = error.Message; }
         finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { saved.IsEnabled = true; stop.IsEnabled = false; if (Available()) RefreshList(); Render(); } }
     }

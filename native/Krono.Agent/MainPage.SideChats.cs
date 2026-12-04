@@ -54,7 +54,8 @@ public sealed partial class MainPage
             splitWorkspace = null;
             sideChat = new SideChatPanel(workspace, id, () => {
                 return new JsonObject { ["providerId"] = provider, ["apiKey"] = ConnectionKey(), ["modelId"] = model, ["endpoint"] = ProviderEndpoint, ["toolsEnabled"] = false, ["instructions"] = workspace.Instructions(project) };
-            }, HideSideConversation, OpenNormalChat, () => { if (runId is null) { workspace.FlushSideTransfers(); ReloadChats(); LoadChat(); } });
+            }, HideSideConversation, OpenNormalChat, () => { if (runId is null) { workspace.FlushSideTransfers(); ReloadChats(); LoadChat(); } },
+                () => PlayAgentSound(AgentSound.Completion));
             SideBody.Content = sideChat;
             if (savedView is { } view && view.Id == id) sideChat.RestoreView(view);
             RememberSideWorkspace(SideConversation, open: true);

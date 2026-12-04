@@ -94,7 +94,12 @@ public sealed partial class MainPage
             await scheduledWorker.Request(run.Id, "run", request);
             if (generation != sessionGeneration) return;
             if (scheduleStopped) { workspace.FinishScheduledRun(run.Id, "cancelled"); RunActivity.Title = "Scheduled task stopped"; }
-            else { SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", answer.ToString(), task.Model)); workspace.FinishScheduledRun(run.Id, "completed"); RunActivity.Title = "Scheduled result ready"; }
+            else {
+                SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", answer.ToString(), task.Model));
+                workspace.FinishScheduledRun(run.Id, "completed");
+                RunActivity.Title = "Scheduled result ready";
+                PlayAgentSound(AgentSound.Completion);
+            }
         } catch (Exception error) {
             if (generation != sessionGeneration) return;
             var message = FriendlyError(error);

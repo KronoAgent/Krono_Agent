@@ -936,6 +936,13 @@ public static class PluginFixture {
         Find 'Sign out' -ByName | Out-Null
         if ($env:KRONO_SMOKE_SCOPE -eq 'chat-activity-ui') {
             SelectNav 'Settings'
+            SelectSettingsCategory 'Notifications'
+            SelectChoice 'AgentAttentionSound' 'Default'
+            SelectChoice 'AgentCompletionSound' 'Custom file'
+            Find 'Choose sound file for Agent finishes' -ByName | Out-Null
+            if ((Find 'Preview Agent finishes' -ByName).Current.IsEnabled) { throw 'Custom sound preview was enabled without a file' }
+            SelectChoice 'AgentCompletionSound' 'Default'
+            Find 'Preview Agent finishes' -ByName | Out-Null
             SelectSettingsCategory 'Models'
             SelectChoice 'Provider' 'OpenAI'
             SetValue 'ProviderKey' 'fixture-provider-key'
@@ -963,6 +970,8 @@ public static class PluginFixture {
             }
             $streamed = (Find 'StreamingMarkdownBlock').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($streamed -notmatch 'Streaming activity heading' -or $streamed -match '##') { throw 'The live response did not render Markdown' }
+            Find 'MarkdownCallout' | Out-Null
+            Find 'MarkdownCodeBox' | Out-Null
             $elapsed = Find 'LiveWorkTime'
             $initial = $elapsed.Current.Name
             $deadline = (Get-Date).AddSeconds(3)
@@ -978,6 +987,20 @@ public static class PluginFixture {
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
             $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
+            $callout = Find 'MarkdownCallout'
+            $codeBox = Find 'MarkdownCodeBox'
+            function ReadMarkdownBox($box) {
+                $textPattern = $null
+                if ($box.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)) {
+                    return $textPattern.DocumentRange.GetText(-1)
+                }
+                return ($box.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                    ForEach-Object { $_.Current.Name }) -join ' '
+            }
+            if ($callout.Current.Name -ne 'Note' -or $codeBox.Current.Name -ne 'js' -or
+                (ReadMarkdownBox $callout) -notlike '*Code for this check.*' -or (ReadMarkdownBox $codeBox) -notlike '*const checked = true;*') {
+                throw 'The assistant callout or code box did not render its content'
+            }
             if ((Find 'ResponseModel').Current.Name -ne 'gpt-native-fixture-model') { throw 'The completed response did not show its model' }
             Find 'Changed files · 1   +2 −0' -ByName | Out-Null
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
