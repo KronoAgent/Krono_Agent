@@ -22,7 +22,7 @@ public sealed partial class MainPage
     string? thinkingEntry;
     readonly Dictionary<string, LineChanges> lineChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly StackPanel conversationMap = new() { Spacing = 2, Margin = new Thickness(5) };
-    sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt, string? Model);
+    sealed record ChatEntry(string Id, string Role, string Text, long CreatedAt, string? Model, string? AttachmentDisplay);
     readonly List<ChatEntry> renderedEntries = [];
     string? renderedChatId;
     (string Text, double TextSize, string Code, double CodeSize, string Palette) renderedTypography;
@@ -57,9 +57,9 @@ public sealed partial class MainPage
             renderedChatId = id;
             renderedTypography = typography;
         }
-        var entries = workspace.Query("SELECT id,role,content,created_at,model FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", id)
+        var entries = workspace.Query("SELECT id,role,content,created_at,model,attachment_display FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", id)
             .Select(row => new ChatEntry(row["id"]!.ToString(), row["role"]!.ToString(), row["content"]?.ToString() ?? "",
-                row["created_at"]!.GetValue<long>(), row["model"]?.ToString())).ToArray();
+                row["created_at"]!.GetValue<long>(), row["model"]?.ToString(), row["attachment_display"]?.ToString())).ToArray();
         var matching = 0;
         var userMarks = 0;
         while (matching < entries.Length && matching < renderedEntries.Count && entries[matching] == renderedEntries[matching]) {
@@ -70,7 +70,7 @@ public sealed partial class MainPage
         while (conversationMap.Children.Count > userMarks) conversationMap.Children.RemoveAt(conversationMap.Children.Count - 1);
         renderedEntries.RemoveRange(matching, renderedEntries.Count - matching);
         foreach (var entry in entries.Skip(matching)) {
-            AddBubble(entry.Role, entry.Text, entry.Id, entry.CreatedAt, entry.Model);
+            AddBubble(entry.Role, entry.Text, entry.Id, entry.CreatedAt, entry.Model, entry.AttachmentDisplay);
             renderedEntries.Add(entry);
         }
     }

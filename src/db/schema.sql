@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS messages (
   role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
   content TEXT,
   model TEXT,
+  attachment_display TEXT,
   created_at INTEGER NOT NULL,
   version INTEGER NOT NULL DEFAULT 1,
   deleted_at INTEGER,

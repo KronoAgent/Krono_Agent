@@ -9,6 +9,8 @@ using Windows.Storage;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Krono_Agent;
 
@@ -21,7 +23,13 @@ public sealed partial class MainPage
     static readonly string[] ImageAttachmentExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
     const int AttachmentCountLimit = 24;
     const int AttachmentTotalLimit = 30_000_000;
-    sealed record DraftAttachment(string Name, byte[] Data, string? MediaType, TextAttachment? Text = null, BitmapImage? Preview = null);
+    sealed record DraftAttachment(string Name, byte[] Data, string? MediaType, TextAttachment? Text = null,
+        BitmapImage? Preview = null, byte[]? Thumbnail = null);
+    sealed record SentAttachment(string Name, byte[]? Thumbnail = null);
+    sealed record SentAttachments(string Prompt, SentAttachment[] Files);
+    static readonly Regex LegacyAttachment = new(
+        "\\n\\n(?:\\*\\*Attached text: `(?<name>[^`\\r\\n]+)`\\*\\*\\n\\n(?<fence>`{3,}|~{3,})\\n[\\s\\S]*?\\n\\k<fence>(?:\\n\\[Text preview shortened; the complete file is available in attachments\\.\\])?|\\[Attached file: (?<name>[^\\r\\n]+)\\])(?=\\n\\n|\\z)",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     static readonly Dictionary<string, string> DocumentMediaTypes = new(StringComparer.OrdinalIgnoreCase) {
         [".pdf"] = "application/pdf", [".doc"] = "application/msword",
         [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -36,21 +44,22 @@ public sealed partial class MainPage
     bool pickingAttachment;
     int draftVersion;
 
-    FrameworkElement CreateAttachmentStrip()
+    FrameworkElement CreateAttachmentStrip(StackPanel? cards = null)
     {
+        var tray = cards ?? attachmentTray;
         var scroll = new ScrollViewer {
-            Content = attachmentTray, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            Content = tray, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollMode = ScrollMode.Disabled
         };
-        AutomationProperties.SetAutomationId(scroll, "AttachmentScrollViewport");
+        AutomationProperties.SetAutomationId(scroll, cards is null ? "AttachmentScrollViewport" : "SentAttachmentScrollViewport");
         var bar = new ScrollBar {
             Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, IsTabStop = false,
             VerticalAlignment = VerticalAlignment.Bottom,
             AllowFocusOnInteraction = false, Style = (Style)Application.Current.Resources["KronoAttachmentScrollBar"]
         };
         AutomationProperties.SetName(bar, "Scroll attachments");
-        AutomationProperties.SetAutomationId(bar, "AttachmentScrollBar");
+        AutomationProperties.SetAutomationId(bar, cards is null ? "AttachmentScrollBar" : "SentAttachmentScrollBar");
         var strip = new Grid { Children = { scroll, bar } };
         Border? grip = null;
         var syncing = false;
@@ -114,7 +123,7 @@ public sealed partial class MainPage
         };
         scroll.ViewChanged += (_, _) => UpdateBar();
         scroll.SizeChanged += (_, _) => UpdateBar();
-        attachmentTray.SizeChanged += (_, _) => UpdateBar();
+        tray.SizeChanged += (_, _) => UpdateBar();
         bar.SizeChanged += (_, _) => UpdateBar();
         strip.Loaded += (_, _) => UpdateBar();
         return strip;
@@ -180,7 +189,7 @@ public sealed partial class MainPage
         output.Seek(0);
         var preview = new BitmapImage { DecodePixelWidth = 320 };
         await preview.SetSourceAsync(output);
-        return new(name, bytes, "image/png", Preview: preview);
+        return new(name, bytes, "image/png", Preview: preview, Thumbnail: await EncodeAttachmentThumbnail(output));
     }
 
     const string ProjectFileDragFormat = "Krono.ProjectFile";
@@ -305,7 +314,7 @@ public sealed partial class MainPage
                 ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg",
                 ".webp" => "image/webp", ".gif" => "image/gif", _ => null
             };
-            return new(name, data, mediaType, Preview: preview);
+            return new(name, data, mediaType, Preview: preview, Thumbnail: await EncodeAttachmentThumbnail(image));
         }
         if (TextAttachment.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase)) {
             try {
@@ -338,6 +347,84 @@ public sealed partial class MainPage
         attachmentTray.Visibility = Visibility.Collapsed;
     }
 
+    static async Task<byte[]> EncodeAttachmentThumbnail(IRandomAccessStream input)
+    {
+        input.Seek(0);
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        var scale = Math.Min(1, 192d / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+        var width = Math.Max(1u, (uint)(decoder.PixelWidth * scale));
+        var height = Math.Max(1u, (uint)(decoder.PixelHeight * scale));
+        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+            new BitmapTransform { ScaledWidth = width, ScaledHeight = height },
+            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+        using var output = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, width, height, 96, 96, pixels.DetachPixelData());
+        await encoder.FlushAsync();
+        using var reader = new DataReader(output.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)output.Size);
+        var thumbnail = new byte[(int)output.Size];
+        reader.ReadBytes(thumbnail);
+        return thumbnail;
+    }
+
+    static SentAttachments? ReadSentAttachments(string text, string? display)
+    {
+        if (display is not null) {
+            try { return JsonSerializer.Deserialize<SentAttachments>(display); }
+            catch (JsonException) { }
+        }
+        if (!text.Contains("\n\n**Attached text: ", StringComparison.Ordinal) &&
+            !text.Contains("\n\n[Attached file: ", StringComparison.Ordinal)) return null;
+        try {
+            var files = new List<SentAttachment>();
+            var start = text.Length;
+            var end = 0;
+            foreach (Match match in LegacyAttachment.Matches(text)) {
+                if (match.Index != end) { files.Clear(); start = match.Index; }
+                files.Add(new(match.Groups["name"].Value));
+                end = match.Index + match.Length;
+            }
+            if (end != text.Length || files.Count == 0 || files.Count > AttachmentCountLimit) return null;
+            var prompt = text[..start];
+            return new(prompt == "Review the attached files." ? "" : prompt, files.ToArray());
+        } catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    FrameworkElement CreateSentAttachmentStrip(SentAttachment[] files)
+    {
+        var tray = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var file in files) {
+            FrameworkElement leading = new SymbolIcon(Symbol.Document);
+            if (file.Thumbnail is { Length: > 0 } thumbnail) {
+                var preview = AttachmentPreview(file.Name);
+                AutomationProperties.SetAutomationId(preview, "SentAttachmentImagePreview");
+                preview.Loaded += DecodePreview;
+                async void DecodePreview(object sender, RoutedEventArgs args)
+                {
+                    preview.Loaded -= DecodePreview;
+                    try {
+                        using var stream = new MemoryStream(thumbnail).AsRandomAccessStream();
+                        var source = new BitmapImage();
+                        await source.SetSourceAsync(stream);
+                        preview.Source = source;
+                    } catch (Exception) { }
+                }
+                leading = preview;
+            }
+            tray.Children.Add(AttachmentCard(leading, AttachmentLabels(file.Name)));
+        }
+        return CreateAttachmentStrip(tray);
+    }
+
+    static Image AttachmentPreview(string name, BitmapImage? source = null)
+    {
+        var image = new Image { Source = source, Width = 88, Height = 56, Stretch = Stretch.Uniform };
+        AutomationProperties.SetName(image, name);
+        KronoToolTips.Set(image, name);
+        return image;
+    }
+
     void RenderAttachments()
     {
         attachmentTray.Visibility = attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -347,10 +434,7 @@ public sealed partial class MainPage
             var remove = AttachmentRemoveButton("Remove " + file.Name);
             FrameworkElement leading;
             if (file.Preview is not null) {
-                var preview = new Image { Source = file.Preview, Width = 88, Height = 56, Stretch = Stretch.Uniform };
-                AutomationProperties.SetName(preview, file.Name);
-                KronoToolTips.Set(preview, file.Name);
-                leading = preview;
+                leading = AttachmentPreview(file.Name, file.Preview);
             } else leading = new SymbolIcon(Symbol.Document);
             var card = AttachmentCard(leading, AttachmentLabels(file.Name), remove);
             card.Loaded += AnimateAttachmentIn;
@@ -397,17 +481,19 @@ public sealed partial class MainPage
         return labels;
     }
 
-    Border AttachmentCard(FrameworkElement leading, StackPanel labels, Button remove)
+    Border AttachmentCard(FrameworkElement leading, StackPanel labels, Button? remove = null)
     {
         var row = new Grid { ColumnSpacing = 8, MinHeight = 56 };
-        for (var column = 0; column < 3; column++)
+        for (var column = 0; column < (remove is null ? 2 : 3); column++)
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         leading.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(labels, 1);
-        Grid.SetColumn(remove, 2);
         row.Children.Add(leading);
         row.Children.Add(labels);
-        row.Children.Add(remove);
+        if (remove is not null) {
+            Grid.SetColumn(remove, 2);
+            row.Children.Add(remove);
+        }
         var card = new Border {
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8), VerticalAlignment = VerticalAlignment.Center, Child = row

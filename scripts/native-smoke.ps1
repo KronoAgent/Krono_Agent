@@ -2203,6 +2203,22 @@ public static class PluginFixture {
         $deadline = (Get-Date).AddSeconds(5)
         while ($scrollPattern.Current.HorizontalScrollPercent -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
         if ($scrollPattern.Current.HorizontalScrollPercent -gt 1) { throw 'Dragging the attachment scrollbar did not scroll back to the first file' }
+        Invoke '+ New chat' -ByName
+        Invoke 'Attach files…' -ByName
+        SetValue 'AttachmentPath' (@($attachment, $imagePath) -join [Environment]::NewLine)
+        InvokeAttachmentPath
+        Find 'Remove data.txt' -ByName | Out-Null
+        SelectChoice 'Mode' 'chat'
+        SetValue 'Composer' 'Use the selected fixture file'
+        Invoke 'Send' -ByName
+        WaitForRenderedReply 'Native attachment fixture result.'
+        Find 'SentAttachmentScrollViewport' | Out-Null
+        Find 'SentAttachmentImagePreview' | Out-Null
+        Find 'data.txt' -ByName | Out-Null
+        if (FindOptional 'MarkdownCodeBox') { throw 'Sent text attachment appeared as a code block in the message' }
+        SelectNav 'Settings'
+        SelectNav 'Chats'
+        Find 'SentAttachmentImagePreview' | Out-Null
         Write-Output 'NATIVE_SMOKE_PASS: image preview, typed file card, slim attachment scrollbar, and new-project defaults'
         return
     }

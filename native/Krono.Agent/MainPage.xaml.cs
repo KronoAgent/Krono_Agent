@@ -773,12 +773,16 @@ public sealed partial class MainPage : Page
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 
-    void AddBubble(string role, string text, string messageId, long createdAt, string? responseModel)
+    void AddBubble(string role, string text, string messageId, long createdAt, string? responseModel, string? attachmentDisplay)
     {
         var box = new StackPanel { Spacing = 8 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         header.Children.Add(new TextBlock { Text = role == "user" ? "You" : "Krono", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .6, VerticalAlignment = VerticalAlignment.Center });
         box.Children.Add(header);
+        if (role == "user" && ReadSentAttachments(text, attachmentDisplay) is { } sent) {
+            box.Children.Add(CreateSentAttachmentStrip(sent.Files));
+            text = sent.Prompt;
+        }
         var summary = role == "user" ? null : ReadRunSummary(messageId);
         if (summary is not null) AddCompletedWork(box, messageId, summary);
         var body = Markdown(text, messages, role == "user" ? 38 : 0);
@@ -786,7 +790,7 @@ public sealed partial class MainPage : Page
             AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
             KronoDesign.ColorAssistantMessage(body);
         }
-        box.Children.Add(body);
+        if (text.Length > 0 || role != "user") box.Children.Add(body);
         if (summary is not null) AddChangeSummary(box, summary);
         if (role != "user") {
             box.Children.Add(ResponseActions(text, createdAt, responseModel));
@@ -805,7 +809,7 @@ public sealed partial class MainPage : Page
             bubble = card;
         }
         messages.Children.Add(bubble);
-        if (role == "user") AddMapMark(bubble, text);
+        if (role == "user") AddMapMark(bubble, text.Length == 0 ? "Attached files" : text);
     }
     RichTextBlock Markdown(string text, FrameworkElement widthSource, double inset = 0) =>
         NativeMarkdown.Render(text, KronoDesign.TextFont.Source, KronoDesign.TextSize,
@@ -836,7 +840,9 @@ public sealed partial class MainPage : Page
             workspace.SaveChatOptions(chatId, new(provider, model, mode, permissions, reasoning, context, fastMode));
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0", chatId).First()["project_id"]?.ToString();
             workspace.SetSetting(ComposerDefaultsKey(project), JsonSerializer.Serialize(CurrentChatOptions()));
-            var messageId = workspace.AddMessage(chatId, "user", text);
+            var display = files.Length == 0 ? null : JsonSerializer.Serialize(new SentAttachments(composer.Text,
+                files.Select(file => new SentAttachment(file.Name, file.Thumbnail)).ToArray()));
+            var messageId = workspace.AddMessage(chatId, "user", text, attachmentDisplay: display);
             NativeMarkdown.Clear(composer); ClearAttachments();
             var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
             if (firstMessage) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", title[..Math.Min(42, title.Length)], chatId);
