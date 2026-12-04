@@ -179,7 +179,7 @@ public sealed partial class MainPage
                 var timing = task.State is "active" or "paused" ? $"  /  Next run {next.ToString(ScheduleDateFormat, CultureInfo.InvariantCulture)}" : "";
                 panel.Children.Add(new TextBlock { Text = $"{ScheduleState(task.State)}  /  {recurrence}{timing}", TextWrapping = TextWrapping.Wrap });
                 panel.Children.Add(new TextBlock { Text = ProviderCatalog.Name(task.Provider) + " / " + task.Model, TextWrapping = TextWrapping.Wrap });
-                panel.Children.Add(Markdown(task.Prompt));
+                panel.Children.Add(Markdown(task.Prompt, panel));
                 var taskActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 taskActions.Children.Add(Button("Edit task", () => ShowSchedules(task.Id, true)));
                 taskActions.Children.Add(Button("Run now", () => RunScheduleNow(task.Id)));
