@@ -5,6 +5,9 @@ import type { CompletionChunk, CompletionRequest, ConnectionTestResult, Model, M
 export const COMPATIBLE_PROFILES = profiles
 export type CompatibleId = keyof typeof profiles
 export function isCompatibleProvider(id: string): id is CompatibleId { return Object.hasOwn(profiles, id) }
+export function isLocalProvider(id: string): boolean { return id === 'local' || id === 'ollama' || id === 'lmstudio' }
+
+class CompatibleStreamError extends Error {}
 
 // Keys must never be placed in URLs, redirects, command lines or error messages.
 export function compatibleEndpoint(value: string): URL {
@@ -57,6 +60,7 @@ export class CompatibleProvider implements ProviderAdapter {
       return { role: message.role, content: message.content }
     })
     const calls = new Map<number, { id: string; name: string; arguments: string }>()
+    const local = isLocalProvider(this.id)
     try {
       const stream = await this.client.chat.completions.create({ model: request.model, messages, stream: true,
         ...(request.tools?.length ? { tools: request.tools.map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } })) } : {}),
@@ -66,30 +70,47 @@ export class CompatibleProvider implements ProviderAdapter {
       for await (const chunk of stream) {
         const choice = chunk.choices[0]
         if (!choice) continue
-        const delta = choice.delta as typeof choice.delta & { reasoning_content?: unknown; reasoning?: unknown }
+        const delta = (choice.delta ?? {}) as Partial<typeof choice.delta> & { reasoning_content?: unknown; reasoning?: unknown }
         const reasoning = delta.reasoning_content ?? delta.reasoning
         if (typeof reasoning === 'string' && reasoning) yield { type: 'reasoning', content: reasoning }
-        if (choice.delta.content) yield { type: 'text', content: choice.delta.content }
-        for (const delta of choice.delta.tool_calls || []) {
-          const call = calls.get(delta.index) || { id: '', name: '', arguments: '' }
-          if (delta.id) call.id = delta.id
-          call.name += delta.function?.name || ''; call.arguments += delta.function?.arguments || ''; calls.set(delta.index, call)
+        if (delta.content) yield { type: 'text', content: delta.content }
+        for (const fragment of delta.tool_calls || []) {
+          const call = calls.get(fragment.index) || { id: '', name: '', arguments: '' }
+          if (fragment.id) call.id = fragment.id
+          call.name += fragment.function?.name || ''; call.arguments += fragment.function?.arguments || ''; calls.set(fragment.index, call)
         }
         if (choice.finish_reason) {
+          if (choice.finish_reason === 'length' && local)
+            throw new CompatibleStreamError('The local model hit its token limit before finishing. Start a shorter chat or increase the context limit in the model server.')
           if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error('Incomplete response')
           finished = true
         }
       }
-      if (!finished) throw new Error('Stream ended before completion')
+      if (!finished) throw new CompatibleStreamError('The local model disconnected before finishing. Check that its server is still running, then retry.')
       for (const call of calls.values()) {
-        const args: unknown = JSON.parse(call.arguments || '{}')
-        if (!call.id || !call.name || !args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid tool call')
+        let args: unknown
+        try { args = JSON.parse(call.arguments || '{}') } catch { args = null }
+        if (!call.id || !call.name || !args || typeof args !== 'object' || Array.isArray(args))
+          throw new CompatibleStreamError('The local model sent an incomplete tool call. Retry the task or choose a model with stronger tool support.')
         yield { type: 'tool_call', toolCall: { id: call.id, name: call.name, arguments: args as Record<string, unknown>, rawArguments: call.arguments || '{}' } }
       }
       yield { type: 'done' }
     } catch (error) {
       if (request.signal?.aborted) throw new Error('Run cancelled')
+      if (local && error instanceof CompatibleStreamError) throw error
+      if (local && error instanceof OpenAI.APIConnectionTimeoutError)
+        throw new Error('The local model server timed out. Check whether the model is still loading or busy.')
+      if (local && error instanceof OpenAI.APIConnectionError && !error.status)
+        throw new Error('Could not connect to the local model server. Start the server and verify the endpoint in Settings.')
       if (error instanceof OpenAI.APIError) {
+        if (local && error.status === 404)
+          throw new Error('The local model or API endpoint was not found. Check the model name and server URL in Settings.')
+        if (local && error.status === 400) {
+          if (/does not support tools|tool calling is not supported/i.test(error.message))
+            throw new Error('The local model does not support tools. Switch to Chat mode or select a model with tool support.')
+          if (/context.length|context window|too many tokens|input length.*(?:exceeds|limit)/i.test(error.message))
+            throw new Error('The request exceeds the local model’s context limit. Start a shorter chat or increase the server’s context limit.')
+        }
         if (error.status === 401 || error.status === 403) throw new Error('Provider authentication or model access denied. Check the key and model permissions.')
         if (error.status === 429) {
           const retry = error.headers?.get('retry-after') || ''

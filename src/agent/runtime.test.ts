@@ -18,6 +18,25 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('lets a local model correct invalid tool parameters before execution', async () => {
+    const runtime = new AgentRuntime()
+    const fake = provider([
+      [{ type: 'tool_call', toolCall: { ...call.toolCall, id: 'invalid', arguments: { value: 42 } } }],
+      [call],
+      [{ type: 'done' }],
+    ])
+    runtime.registerProvider({ ...fake.adapter, id: 'ollama' })
+    const values: unknown[] = []
+    runtime.registerTools([{ name: 'write_test', description: '', inputSchema: z.object({ value: z.string() }),
+      capabilities: { requiresPermission: 'write', canCancel: false, longRunning: false },
+      execute: async input => { values.push(input); return { success: true } },
+    }])
+    for await (const _ of runtime.execute([], { mode: 'agent', permissions: 'project', modelId: 'test', providerId: 'ollama' })) void _
+    expect(values).toEqual([{ value: 'ok' }])
+    expect(fake.requests[1].messages.at(-1)).toMatchObject({
+      role: 'tool', toolCallId: 'invalid', content: expect.stringContaining('invalid parameters for write_test'),
+    })
+  })
   it('forwards reasoning effort only to a model that supports it', async () => {
     const runtime = new AgentRuntime()
     const fake = provider([])

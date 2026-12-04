@@ -10,6 +10,7 @@ import type {
   Message,
 } from './types'
 import { OpenAIProvider } from './providers/openai'
+import { isLocalProvider } from './providers/compatible'
 import { FILE_TOOLS } from './tools/files'
 import { runCommandTool, sensitiveVariable } from './tools/commands'
 
@@ -124,6 +125,7 @@ export class AgentRuntime {
       return changed ? sanitized : redact(original)!
     }
     let calls = 0
+    let invalidLocalCalls = 0
     const failures = new Map<string, number>()
     const deadline = Date.now() + 30 * 60 * 1000
     while (true) {
@@ -148,7 +150,18 @@ export class AgentRuntime {
         if (config.signal?.aborted) throw new Error('Run cancelled')
         const tool = availableTools.find(candidate => candidate.name === call.name)
         if (!tool) throw new Error('Model requested a tool unavailable in the current mode')
-        const parsed = (tool.inputSchema as ZodTypeAny).parse(call.arguments)
+        const validation = (tool.inputSchema as ZodTypeAny).safeParse(call.arguments)
+        if (!validation.success) {
+          if (!isLocalProvider(config.providerId)) throw validation.error
+          const explanation = `The local model sent invalid parameters for ${tool.name}.`
+          config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call), succeeded: false })
+          if (++invalidLocalCalls >= 3) throw new Error(explanation + ' Try a shorter task or select a model with stronger tool support.')
+          request.messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({
+            success: false, error: explanation + ' Retry using the parameter types in the tool definition.',
+          }) })
+          continue
+        }
+        const parsed = validation.data
         const context: ExecutionContext = {
           projectDirs: config.projectDirs ?? (config.projectPath ? [config.projectPath] : []),
           scratchDir: config.scratchDir,

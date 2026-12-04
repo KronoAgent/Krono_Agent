@@ -88,6 +88,22 @@ describe('OpenAI-compatible providers over real HTTP', () => {
     reply = response => { delta(response, { choices: [{ delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'read_file', arguments: '[]' } }] }, finish_reason: 'tool_calls' }] }); response.end() }
     await expect(collect(provider, { model: 'local-model', messages: [] })).rejects.toThrow('incomplete')
   })
+  it('accepts a local finish frame without a text delta and explains local token limits', async () => {
+    const provider = new CompatibleProvider('ollama'); await provider.configure({ endpoint })
+    reply = response => {
+      delta(response, { choices: [{ delta: { content: 'Local reply' } }] })
+      delta(response, { choices: [{ finish_reason: 'stop' }] })
+      response.end('data: [DONE]\n\n')
+    }
+    expect(await collect(provider, { model: 'local-model', messages: [] })).toEqual([{ type: 'text', content: 'Local reply' }, { type: 'done' }])
+    reply = response => { delta(response, { choices: [{ finish_reason: 'length' }] }); response.end('data: [DONE]\n\n') }
+    await expect(collect(provider, { model: 'local-model', messages: [] })).rejects.toThrow('hit its token limit')
+    reply = response => { response.writeHead(400, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({
+      error: { message: 'input length exceeds the context window: fixture detail' },
+    })) }
+    await expect(collect(provider, { model: 'local-model', messages: [] })).rejects.toThrow(
+      'The request exceeds the local model’s context limit.')
+  })
   it('refuses redirects and redacts remote error bodies', async () => {
     const provider = new CompatibleProvider('custom'); await provider.configure({ endpoint })
     reply = response => { response.writeHead(302, { location: endpoint + '/leaked' }); response.end('Sensitive error body') }
