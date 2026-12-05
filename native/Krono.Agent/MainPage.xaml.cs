@@ -850,7 +850,7 @@ public sealed partial class MainPage : Page
             messages.Children.Add(liveTranscript!);
             ScrollToSentMessage(chatId);
             streamTimer.Start();
-            var dirs = project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project).Select(p => p["path"]!.ToString()).ToArray();
+            var dirs = workspace.ProjectDirectories(project);
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(p => p["content"]!.ToString()).ToArray();
             runId = Guid.NewGuid().ToString();
             activityChatId = runChat; RefreshComposerAction(); RunActivity.Title = "Agent running"; RunActivity.Message = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString(); RunActivity.IsClosable = false; UpdateActivityVisibility();

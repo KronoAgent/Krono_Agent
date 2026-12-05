@@ -148,7 +148,8 @@ public sealed class SideChatPanel : Grid, IDisposable
             transcript.Children.Add(streaming); response.Clear(); previewDirty = false; previewClock.Start();
             var context = JsonNode.Parse(workspace.Query("SELECT context FROM side_chats WHERE chat_id=$p0", chatId).First()["context"]!.ToString())!;
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0 AND deleted_at IS NULL", parent).FirstOrDefault()?["project_id"]?.ToString();
-            request["mode"] = "chat"; request["permissions"] = "ask"; request["projectDirs"] = new JsonArray();
+            request["mode"] = "chat"; request["permissions"] = "ask";
+            request["projectDirs"] = new JsonArray(workspace.ProjectDirectories(project).Select(path => (JsonNode?)JsonValue.Create(path)).ToArray());
             request["instructions"] = workspace.Instructions(project) + "\nThis is a temporary side conversation with its parent's context. No tools or automatic memory updates are available.";
             var entries = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", chatId).AsEnumerable();
             var parentEntries = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", parent).AsEnumerable();

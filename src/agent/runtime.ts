@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { isAbsolute } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
 import type { ZodTypeAny } from 'zod'
 import type { ExecutionContext, ToolCall } from './types'
 import type {
@@ -80,6 +82,16 @@ export class AgentRuntime {
     if (!provider) {
       throw new Error(`Provider ${config.providerId} not found`)
     }
+
+    const projectDirs = new Set<string>()
+    for (const folder of config.projectDirs ?? (config.projectPath ? [config.projectPath] : [])) {
+      if (!isAbsolute(folder)) continue
+      try {
+        const path = await realpath(folder)
+        if ((await stat(path)).isDirectory()) projectDirs.add(path)
+      } catch { /* A deleted, offline or inaccessible folder cannot be used for this run. */ }
+    }
+    config = { ...config, projectDirs: [...projectDirs] }
 
     // Get available tools based on mode
     const availableTools = config.toolsEnabled === false ? [] : this.getToolsForMode(config.mode, config.permissions)
@@ -182,7 +194,7 @@ export class AgentRuntime {
         }
         const parsed = validation.data
         const context: ExecutionContext = {
-          projectDirs: config.projectDirs ?? (config.projectPath ? [config.projectPath] : []),
+          projectDirs: [...projectDirs],
           scratchDir: config.scratchDir,
           permissions: config.permissions,
           signal: config.signal,
@@ -252,9 +264,7 @@ export class AgentRuntime {
         prompt += ' Call the supplied tools when needed. The app presents the approval prompt for writes, commands and desktop actions when you call the tool. Use read-only tools directly within the authorized scope. Report actual tool errors if access fails.'
         break
       case 'project':
-        prompt += ` You have permission to work within the project directory${
-          config.projectPath ? ` at ${config.projectPath}` : ''
-        }.`
+        prompt += ' You have permission to work within the configured project folders.'
         prompt += ' Shell commands and desktop tools are unavailable in Project mode because no OS sandbox is configured. File tools enforce project-folder boundaries.'
         break
       case 'full':
@@ -262,7 +272,12 @@ export class AgentRuntime {
         break
     }
 
-    if (config.projectDirs?.length) prompt += '\nProject folders:\n' + config.projectDirs.join('\n')
+    if (config.projectDirs?.length) {
+      prompt += '\nProject folders on this device (absolute paths, first is the default):\n' + config.projectDirs.join('\n')
+      if (config.mode !== 'chat') prompt += '\nUse the default folder for relative file paths. To inspect the project, call list_directory with path ".". Use absolute paths for the other project folders.'
+    } else if (config.mode !== 'chat') {
+      prompt += '\nNo configured project folder is available on this device. If the task requires the project files, ask the user to attach a source folder to the project.'
+    }
     if (['agent','goal'].includes(config.mode) && config.permissions !== 'project') prompt += '\nExecution environment: ' + process.platform + '. Command shell: ' + (process.platform === 'win32' ? 'Windows PowerShell' : '/bin/sh') + '.'
     if (config.instructions) prompt += '\nUser project instructions:\n' + config.instructions
     if (config.memories?.length) prompt += '\nUser-saved memories:\n' + config.memories.join('\n')

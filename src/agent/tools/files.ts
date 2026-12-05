@@ -13,7 +13,10 @@ export async function authorizePath(target: string, context: ExecutionContext, w
   }
   const roots = context.scratchDir ? [context.scratchDir, ...context.projectDirs] : context.projectDirs
   for (const root of roots) {
-    const rel = relative(await realpath(root), canonical)
+    let canonicalRoot: string
+    try { canonicalRoot = await realpath(root) }
+    catch { continue }
+    const rel = relative(canonicalRoot, canonical)
     if (rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + requireSeparator()))) return
   }
   throw new Error('Path is outside project directories')

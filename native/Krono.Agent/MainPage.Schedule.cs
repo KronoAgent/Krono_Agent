@@ -78,7 +78,7 @@ public sealed partial class MainPage
                 throw new InvalidOperationException("Save the task provider's API key in Settings.");
             }
             var toolsEnabled = !compatible || workspace.Setting("native.tools." + task.Provider + "." + task.Model) != "false";
-            var dirs = task.Project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", task.Project).Select(row => row["path"]!.ToString()).ToArray();
+            var dirs = workspace.ProjectDirectories(task.Project);
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", task.Project).Select(row => row["content"]!.ToString()).ToArray();
             var instructions = workspace.Instructions(task.Project);
             scheduledWorker = new AgentWorker();

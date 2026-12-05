@@ -159,6 +159,9 @@ public sealed partial class Workspace : IDisposable
     }
     public void SetSetting(string name, string value) => Execute("INSERT INTO settings(key,value) VALUES($p0,$p1) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value IS NOT excluded.value", name, value);
     public JsonObject ProjectPreferences(string id) { var value = Setting("project." + id); if (value.Length == 0) return new(); try { return JsonNode.Parse(value) as JsonObject ?? new(); } catch (JsonException) { return new(); } }
+    internal string[] ProjectDirectories(string? project) => project is null ? [] : Query(
+        "SELECT path FROM project_directories WHERE project_id=$p0 ORDER BY rowid", project)
+        .Select(row => row["path"]!.ToString()).ToArray();
     internal string Instructions(string? project) => string.Join("\n\n", new[] {
         Setting("instructions.global").Trim(),
         project is null ? "" : ProjectPreferences(project)["instructions"]?.ToString().Trim() ?? ""

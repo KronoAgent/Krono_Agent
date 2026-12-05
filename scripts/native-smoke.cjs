@@ -276,6 +276,21 @@ const server = http.createServer((request, response) => {
         }
         return
       }
+      if (lastUser === 'NATIVE_PROJECT_FOLDER_PROOF') {
+        const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-read')
+        if (result) {
+          const output = JSON.parse(result.output)
+          complete(response, output.success && output.output.includes('File tree preview fixture')
+            ? 'Project folder read directly.' : 'Project folder read failed.')
+        } else if (input.tools?.some(tool => tool.name === 'read_file') && input.input.some(message =>
+          message.role === 'system' && typeof message.content === 'string' &&
+          message.content.toLowerCase().includes(path.join(home, 'native-tree-root').toLowerCase()))) {
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call',
+            call_id: 'native-project-read', name: 'read_file', arguments: JSON.stringify({ path: 'TreeAlpha.txt' }) } }) + '\n\n')
+          complete(response, '')
+        } else complete(response, 'Project folder context was missing.')
+        return
+      }
       if (lastUser === 'NATIVE_STOP_PROOF') {
         response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning retained before the stop.' }) + '\n\n')
         response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {

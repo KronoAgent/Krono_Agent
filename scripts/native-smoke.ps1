@@ -75,6 +75,8 @@ public static class KronoWindowCapture {
     public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr window);
     [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
     [DllImport("user32.dll")]
@@ -1247,10 +1249,11 @@ public static class PluginFixture {
             Invoke '+ New chat' -ByName
             Invoke 'ChatProjectButton'
             SelectChoice 'ChatProjectSelector' 'Tree pane fixture' -ClosesOwner
-            SelectChoice 'Mode' 'chat'
-            SetValue 'Composer' 'Tree pane proof'
+            SelectChoice 'Mode' 'agent'
+            SelectChoice 'Permissions' 'project'
+            SetValue 'Composer' 'NATIVE_PROJECT_FOLDER_PROOF'
             Invoke 'Send' -ByName
-            Find 'CompletedResponseBody' | Out-Null
+            WaitForRenderedReply 'Project folder read directly.'
             Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
             function ClickTreeLabel([string]$name) {
@@ -2415,7 +2418,8 @@ public static class PluginFixture {
         $bar = Find 'AttachmentScrollBar'
         $barBounds = WaitForBounds 'AttachmentScrollBar'
         $viewportBounds = $viewport.Current.BoundingRectangle
-        if ($barBounds.Height -gt 14 -or [Math]::Abs($barBounds.Bottom - $viewportBounds.Bottom) -gt 1) {
+        $dpiScale = [KronoWindowCapture]::GetDpiForWindow($script:process.MainWindowHandle) / 96.0
+        if ($barBounds.Height -gt [Math]::Ceiling(14 * $dpiScale) -or [Math]::Abs($barBounds.Bottom - $viewportBounds.Bottom) -gt 1) {
             throw "Attachment scrollbar exceeds the viewport height ($barBounds vs $viewportBounds)"
         }
         $scrollPattern = $viewport.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
@@ -2470,16 +2474,16 @@ public static class PluginFixture {
         }
         if (!$env:GITHUB_ACTIONS) {
             $reply = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
-            $target = $reply.DocumentRange.FindText('Native attachment', $false, $false).GetBoundingRectangles()[0]
+            $target = (Find 'CompletedResponseBody').Current.BoundingRectangle
             $shell = New-Object -ComObject WScript.Shell
             if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the window for text selection' }
-            $y = [int]($target.Top + $target.Height / 2)
+            $y = [int]($target.Top + 9)
             [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + 1), $y) | Out-Null
             Start-Sleep -Milliseconds 100
             [KronoWindowCapture]::MouseStep(2, 0) | Out-Null
             try {
                 Start-Sleep -Milliseconds 100
-                [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Right - 1), $y) | Out-Null
+                [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + 145), $y) | Out-Null
                 Start-Sleep -Milliseconds 150
             } finally { [KronoWindowCapture]::MouseStep(4, 0) | Out-Null }
             if ($reply.GetSelection()[0].GetText(-1) -notlike '*attachment*') { throw 'Could not select read-only response text with the pointer' }

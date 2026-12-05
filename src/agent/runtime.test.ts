@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { AgentRuntime } from './runtime'
 import type { CompletionRequest, ProviderAdapter, ToolDefinition } from './types'
 
@@ -18,6 +21,20 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('uses the first available configured folder for relative project reads', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'krono-project-test-'))
+    try {
+      await writeFile(join(folder, 'notes.txt'), 'Project notes')
+      const missing = join(folder, 'disconnected')
+      const fake = provider([[{ type: 'tool_call', toolCall: { id: 'read', name: 'read_file', arguments: { path: 'notes.txt' } } }], [{ type: 'done' }]])
+      const runtime = new AgentRuntime()
+      runtime.registerProvider(fake.adapter)
+      for await (const chunk of runtime.execute([], { mode: 'agent', permissions: 'project', providerId: 'test', modelId: 'test', projectDirs: [missing, folder] })) void chunk
+      expect(fake.requests[0].messages[0].content).toContain(await realpath(folder))
+      expect(fake.requests[0].messages[0].content).not.toContain(missing)
+      expect(JSON.parse(fake.requests[1].messages.at(-1)!.content)).toMatchObject({ success: true, output: 'Project notes' })
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
   it('reports a streamed call where it begins and updates the same call after its input and execution', async () => {
     const runtime = new AgentRuntime()
     runtime.registerProvider(provider([[
