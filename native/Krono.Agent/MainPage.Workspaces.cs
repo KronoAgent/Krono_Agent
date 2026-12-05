@@ -440,7 +440,7 @@ public sealed partial class MainPage
             var name = Path.GetFileName(change.Path);
             var count = CountLineChanges(change);
             var entry = Button(name, async () => await ToggleProjectFile(change.Path, change));
-            entry.Content = ColoredCounts($"{name}   {LineCaption(count)}", count);
+            SetChangeButtonContent(entry, name, count);
             AutomationProperties.SetName(entry, name);
             entry.HorizontalAlignment = HorizontalAlignment.Stretch;
             entry.CanDrag = File.Exists(change.Path);

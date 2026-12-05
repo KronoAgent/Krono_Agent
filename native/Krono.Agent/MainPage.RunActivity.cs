@@ -175,7 +175,7 @@ public sealed partial class MainPage
                     ShowChange(change);
                 });
                 var caption = $"{name}   {LineCaption(count)}";
-                button.Content = ColoredCounts(caption, count);
+                SetChangeButtonContent(button, name, count);
                 AutomationProperties.SetName(button, caption);
                 KronoToolTips.Set(button, change.Path);
                 contents.Children.Add(button);
@@ -191,6 +191,22 @@ public sealed partial class MainPage
         var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         PaintLineCounts(label, caption, count);
         return label;
+    }
+
+    static void SetChangeButtonContent(Button button, string name, LineChanges count)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center });
+        var totals = ColoredCounts(LineCaption(count), count);
+        totals.TextTrimming = TextTrimming.None;
+        AutomationProperties.SetAutomationId(totals, "FileChangeCounts");
+        Grid.SetColumn(totals, 1);
+        row.Children.Add(totals);
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Content = row;
     }
 
     static void PaintLineCounts(TextBlock label, string caption, LineChanges count)

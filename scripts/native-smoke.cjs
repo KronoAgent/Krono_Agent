@@ -261,6 +261,7 @@ const server = http.createServer((request, response) => {
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
           setTimeout(() => complete(response, '\n\n**Activity fixture completed.**'), 1600)
         } else {
+          fs.writeFileSync(path.join(home, 'activity-proof.txt'), 'old line\n')
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
             delta: '## Streaming activity heading\n\n> [!NOTE]\n> Code for this check.\n\n```js\nconst checked = true;\n```\n\n- Bullet item\n\n4. First numbered item\n4. Second numbered item\n\n' }) + '\n\n')

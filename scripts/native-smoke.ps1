@@ -1063,7 +1063,7 @@ public static class PluginFixture {
                 throw 'The assistant callout or code box did not render its content'
             }
             if ((Find 'ResponseModel').Current.Name -ne 'gpt-native-fixture-model') { throw 'The completed response did not show its model' }
-            Find 'Changed files · 1   +2 −0' -ByName | Out-Null
+            Find ('Changed files ' + [char]0x00B7 + ' 1   +2 ' + [char]0x2212 + '1') -ByName | Out-Null
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
             $work.Expand()
@@ -1111,8 +1111,10 @@ public static class PluginFixture {
             }
             Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
+            if ((Find 'FileChangeCounts').Current.Name -ne ('+2 ' + [char]0x2212 + '1')) { throw 'The sidebar did not show both file change counters' }
             Invoke 'activity-proof.txt' -ByName
             WaitForBounds 'SideFilePreview' | Out-Null
+            if ($env:KRONO_SMOKE_CAPTURE_DESKTOP -eq '1') { Capture 'native-file-diff.png' -Screen }
             Invoke 'ToggleFileTree'
             Find 'Show file tree' -ByName | Out-Null
             WaitForBounds 'SideFilePreview' | Out-Null
