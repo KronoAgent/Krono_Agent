@@ -115,7 +115,7 @@ public sealed class SideChatPanel : Grid, IDisposable
                 KronoDesign.CodeSize, workspace.Setting("native.codePalette"), scroll, TranscriptInset);
             if (!user) KronoDesign.ColorAssistantMessage(body);
             transcript.Children.Add(body);
-            transcript.Children.Add(user ? MainPage.MessageTimestamp(createdAt) : MainPage.ResponseActions(text, createdAt, message["model"]?.ToString()));
+            transcript.Children.Add(MainPage.MessageActions(text, createdAt, user ? null : message["model"]?.ToString(), user));
         }
         UpdateExpiry(); timer.Start(); DispatcherQueue.TryEnqueue(() => {
             if (!disposed) {

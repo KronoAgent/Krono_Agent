@@ -75,6 +75,22 @@ public static class KronoWindowCapture {
     public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
+    [DllImport("user32.dll")]
+    static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, [In, Out] int[] info, uint flags, uint timeout, out IntPtr result);
+    public static bool HasHalfScreenMinimumWidth(IntPtr window) {
+        var monitor = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (!GetMonitorInfo(MonitorFromWindow(window, 2), ref monitor)) return false;
+        var info = new int[10];
+        IntPtr result;
+        return SendMessageTimeout(window, 0x0024, IntPtr.Zero, info, 2, 2000, out result) != IntPtr.Zero &&
+            info[6] == (int)Math.Ceiling((monitor.Right - monitor.Left) / 2.0);
+    }
 }
 "@
 $script:process = $null
@@ -2436,6 +2452,38 @@ public static class PluginFixture {
         Invoke 'Send' -ByName
         WaitForRenderedReply 'Native attachment fixture result.'
         Find 'SentAttachmentScrollViewport' | Out-Null
+        if (![KronoWindowCapture]::HasHalfScreenMinimumWidth($script:process.MainWindowHandle)) { throw 'Window minimum width is not half the display' }
+        Add-Type -AssemblyName System.Windows.Forms
+        $clipboardBefore = [Windows.Forms.Clipboard]::GetDataObject()
+        try {
+            Invoke 'Copy message' -ByName
+            $deadline = (Get-Date).AddSeconds(2)
+            do {
+                $copied = Get-Clipboard -Raw
+                if ($copied -ceq 'Use the selected fixture file') { break }
+                Start-Sleep -Milliseconds 80
+            } while ((Get-Date) -lt $deadline)
+            if ($copied -cne 'Use the selected fixture file') { throw 'Copy message did not copy the visible sent text' }
+        } finally {
+            if ($clipboardBefore) { [Windows.Forms.Clipboard]::SetDataObject($clipboardBefore, $true) }
+            else { [Windows.Forms.Clipboard]::Clear() }
+        }
+        if (!$env:GITHUB_ACTIONS) {
+            $reply = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+            $target = $reply.DocumentRange.FindText('Native attachment', $false, $false).GetBoundingRectangles()[0]
+            $shell = New-Object -ComObject WScript.Shell
+            if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the window for text selection' }
+            $y = [int]($target.Top + $target.Height / 2)
+            [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + 1), $y) | Out-Null
+            Start-Sleep -Milliseconds 100
+            [KronoWindowCapture]::MouseStep(2, 0) | Out-Null
+            try {
+                Start-Sleep -Milliseconds 100
+                [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Right - 1), $y) | Out-Null
+                Start-Sleep -Milliseconds 150
+            } finally { [KronoWindowCapture]::MouseStep(4, 0) | Out-Null }
+            if ($reply.GetSelection()[0].GetText(-1) -notlike '*attachment*') { throw 'Could not select read-only response text with the pointer' }
+        }
         Find 'SentAttachmentImagePreview' | Out-Null
         Find 'data.txt' -ByName | Out-Null
         if (FindOptional 'MarkdownCodeBox') { throw 'Sent text attachment appeared as a code block in the message' }

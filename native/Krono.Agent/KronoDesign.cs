@@ -218,20 +218,25 @@ public static class KronoDesign
     {
         var text = TextFont; var code = CodeFont; var textSize = TextSize; var codeSize = CodeSize;
         Refresh(root);
-        void Refresh(DependencyObject element, bool codeContext = false)
+        void Refresh(DependencyObject element, bool codeContext = false, bool interactive = false)
         {
             if (element is IconElement) return;
             var codeLabel = element is FrameworkElement { Tag: "game-code" or "code" };
             var isCode = codeContext || codeLabel;
+            interactive |= element is ButtonBase or SelectorItem or TreeViewItem or NavigationViewItem or MenuFlyoutItemBase or
+                ComboBox or TextBox or PasswordBox or RichEditBox or NumberBox or Slider or ScrollBar or ToggleSwitch;
             if (element is Control control) {
                 var id = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(control);
                 isCode |= id is "TerminalInput" or "TerminalOutput" or "ToolApprovalDetails";
                 control.FontFamily = isCode ? code : text;
                 if (!codeLabel && !id.StartsWith("GameCell", StringComparison.Ordinal) && control is TextBox or PasswordBox or ComboBox or NumberBox or Button or AppBarButton) control.FontSize = isCode ? codeSize : control.Tag?.ToString() == "caption" ? Math.Max(11, textSize - 3) : textSize;
             }
-            if (element is TextBlock label) label.FontFamily = isCode ? code : text;
+            if (element is TextBlock label) {
+                label.FontFamily = isCode ? code : text;
+                if (!interactive && label.IsHitTestVisible) label.IsTextSelectionEnabled = true;
+            }
             if (element is RichTextBlock rich) rich.FontFamily = isCode ? code : text;
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++) Refresh(VisualTreeHelper.GetChild(element, i), isCode);
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++) Refresh(VisualTreeHelper.GetChild(element, i), isCode, interactive);
         }
     }
     public static void Present(ContentControl host, FrameworkElement content)

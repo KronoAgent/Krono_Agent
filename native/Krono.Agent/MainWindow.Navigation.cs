@@ -189,7 +189,7 @@ public sealed partial class MainWindow
             if (Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest) is { } display) {
                 var bounds = display.OuterBounds;
                 // MINMAXINFO.ptMinTrackSize is the fourth POINT.
-                Marshal.WriteInt32(lParam, 24, Math.Max(Marshal.ReadInt32(lParam, 24), (int)Math.Ceiling(bounds.Width * .6)));
+                Marshal.WriteInt32(lParam, 24, Math.Max(Marshal.ReadInt32(lParam, 24), (int)Math.Ceiling(bounds.Width * .5)));
                 Marshal.WriteInt32(lParam, 28, Math.Max(Marshal.ReadInt32(lParam, 28), (int)Math.Ceiling(bounds.Height * .5)));
             }
             return result;

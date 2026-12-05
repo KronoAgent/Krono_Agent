@@ -621,12 +621,12 @@ public sealed partial class MainPage
         return string.Join('\n', lines.Select((line, index) => (index + 1).ToString().PadLeft(width) + "  " + line));
     }
 
-    internal static Grid ResponseActions(string text, long createdAt, string? model)
+    internal static Grid MessageActions(string text, long createdAt, string? model = null, bool user = false)
     {
         var actions = new Grid { ColumnSpacing = 6 };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actions.Children.Add(HistoryAction("Copy response", new SymbolIcon(Symbol.Copy), () => {
+        actions.Children.Add(HistoryAction(user ? "Copy message" : "Copy response", new SymbolIcon(Symbol.Copy), () => {
             var clipboard = new DataPackage();
             clipboard.SetText(text);
             Clipboard.SetContent(clipboard);

@@ -200,7 +200,8 @@ public sealed partial class MainPage : Page
     {
         for (var source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
             if (source is TextBox or PasswordBox or RichEditBox or ComboBox or NumberBox or ButtonBase or
-                SelectorItem or NavigationViewItem or ScrollBar or Thumb or Slider or ToggleSwitch or FilePaneSplitter) return true;
+                SelectorItem or NavigationViewItem or ScrollBar or Thumb or Slider or ToggleSwitch or FilePaneSplitter or
+                TextBlock { IsTextSelectionEnabled: true } or RichTextBlock { IsTextSelectionEnabled: true }) return true;
         return false;
     }
 
@@ -790,10 +791,10 @@ public sealed partial class MainPage : Page
         if (text.Length > 0 || role != "user") box.Children.Add(body);
         if (summary is not null) AddChangeSummary(box, summary);
         if (role != "user") {
-            box.Children.Add(ResponseActions(text, createdAt, responseModel));
+            box.Children.Add(MessageActions(text, createdAt, responseModel));
             box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
         }
-        else box.Children.Add(MessageTimestamp(createdAt));
+        else box.Children.Add(MessageActions(text, createdAt, user: true));
         FrameworkElement bubble = box;
         if (role == "user") {
             var card = new Border { Child = box, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1) };
