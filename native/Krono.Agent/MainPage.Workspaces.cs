@@ -570,9 +570,10 @@ public sealed partial class MainPage
         var colors = ChangeColors(preview);
         colors.Added.Clear(); colors.Removed.Clear();
         preview.Inlines.Clear();
-        var width = Math.Max(before.Length, after.Length).ToString().Length;
-        void Line(string value, int number, string marker, List<Run>? paint = null) {
-            var run = new Run { Text = number.ToString().PadLeft(width) + "  " + marker + " " + value + "\n" };
+        var width = after.Length.ToString().Length;
+        void Line(string value, int? number, string marker, List<Run>? paint = null) {
+            var gutter = (number?.ToString() ?? "").PadLeft(width);
+            var run = new Run { Text = gutter + "  " + marker + " " + value + "\n" };
             preview.Inlines.Add(run);
             paint?.Add(run);
         }
@@ -582,7 +583,7 @@ public sealed partial class MainPage
         var oldIndex = start;
         var newIndex = start;
         void Hunk(int nextOld, int nextNew) {
-            for (; oldIndex < nextOld; oldIndex++) Line(before[oldIndex], oldIndex + 1, "−", colors.Removed);
+            for (; oldIndex < nextOld; oldIndex++) Line(before[oldIndex], null, "−", colors.Removed);
             for (; newIndex < nextNew; newIndex++) Line(after[newIndex], newIndex + 1, "+", colors.Added);
         }
         var oldCount = oldEnd - start;

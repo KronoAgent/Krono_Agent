@@ -1118,8 +1118,8 @@ public static class PluginFixture {
             Invoke 'activity-proof.txt' -ByName
             WaitForBounds 'SideFilePreview' | Out-Null
             $diff = (Find 'FilePreviewText').Current.Name
-            if ($diff -notmatch ('1\s+' + [char]0x2212 + '\s+old line\s+1\s+\+\s+first line\s+2\s+\+\s+second line')) {
-                throw 'The diff did not restart numbering for the replacement lines'
+            if ($diff -notmatch ('^ {3}' + [char]0x2212 + ' old line\s+1 {2}\+ first line\s+2 {2}\+ second line')) {
+                throw 'The diff did not leave an aligned, blank gutter for the removed line'
             }
             if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the file split test' }
             Start-Sleep -Milliseconds 400
