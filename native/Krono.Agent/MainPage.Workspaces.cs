@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -13,7 +12,7 @@ namespace Krono_Agent;
 
 public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
 
-public sealed class FilePaneSplitter : Grid
+public sealed class FilePaneSplitter : Control
 {
     public FilePaneSplitter() => ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth);
 }
@@ -391,12 +390,10 @@ public sealed partial class MainPage
         previewPane.Children.Add(content);
         Grid.SetRow(previewPane, 3);
         layout.Children.Add(previewPane);
-        var divider = new FilePaneSplitter { Height = 10 };
-        var thumb = new Thumb { HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = true,
+        var divider = new FilePaneSplitter { Height = 10, HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = true,
             Template = (ControlTemplate)Resources["FilePaneSplitterTemplate"] };
-        divider.Children.Add(thumb);
-        AutomationProperties.SetAutomationId(thumb, "FilePaneDivider");
-        AutomationProperties.SetName(thumb, "Resize file tree and preview");
+        AutomationProperties.SetAutomationId(divider, "FilePaneDivider");
+        AutomationProperties.SetName(divider, "Resize file tree and preview");
         Grid.SetRow(divider, 2);
         layout.Children.Add(divider);
         void Resize(double delta) {
@@ -406,8 +403,31 @@ public sealed partial class MainPage
             treeFraction = Math.Clamp(treeFraction + delta / height, minimum, 1 - minimum);
             files.UpdatePanes();
         }
-        thumb.DragDelta += (_, args) => Resize(args.VerticalChange);
-        thumb.KeyDown += (_, args) => {
+        uint? dragPointer = null;
+        var previousY = 0d;
+        divider.PointerPressed += (_, args) => {
+            var point = args.GetCurrentPoint(layout);
+            if (dragPointer is not null || !point.Properties.IsLeftButtonPressed || !divider.CapturePointer(args.Pointer)) return;
+            dragPointer = args.Pointer.PointerId;
+            previousY = point.Position.Y;
+            args.Handled = true;
+        };
+        divider.PointerMoved += (_, args) => {
+            if (dragPointer != args.Pointer.PointerId) return;
+            var y = args.GetCurrentPoint(layout).Position.Y;
+            Resize(y - previousY);
+            previousY = y;
+            args.Handled = true;
+        };
+        divider.PointerReleased += (_, args) => {
+            if (dragPointer != args.Pointer.PointerId) return;
+            divider.ReleasePointerCapture(args.Pointer);
+            dragPointer = null;
+            args.Handled = true;
+        };
+        divider.PointerCaptureLost += (_, _) => dragPointer = null;
+        divider.PointerCanceled += (_, _) => dragPointer = null;
+        divider.KeyDown += (_, args) => {
             if (args.Key is not (Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)) return;
             Resize(args.Key == Windows.System.VirtualKey.Up ? -16 : 16);
             args.Handled = true;

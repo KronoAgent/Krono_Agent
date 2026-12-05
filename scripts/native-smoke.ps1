@@ -1123,6 +1123,7 @@ public static class PluginFixture {
             $x = [int]($split.Left + $split.Width / 2)
             $y = [int]($split.Top + $split.Height / 2)
             [KronoWindowCapture]::SetCursorPos($x, $y) | Out-Null
+            Start-Sleep -Milliseconds 100
             [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
             try {
                 foreach ($delta in 12, 24, 36, 48) {
@@ -1130,7 +1131,9 @@ public static class PluginFixture {
                     Start-Sleep -Milliseconds 40
                 }
             } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
-            if ((WaitForBounds 'FilePaneDivider').Top -le $split.Top + 15) { throw 'Dragging did not resize the file tree' }
+            Start-Sleep -Milliseconds 200
+            $moved = (WaitForBounds 'FilePaneDivider').Top
+            if ($moved -le $split.Top + 15) { throw "Dragging did not resize the file tree ($($split.Top) to $moved)" }
             if ($env:KRONO_SMOKE_CAPTURE_DESKTOP -eq '1') { Capture 'native-file-diff.png' -Screen }
             Invoke 'ToggleFileTree'
             Find 'Show file tree' -ByName | Out-Null
@@ -1216,8 +1219,13 @@ public static class PluginFixture {
             function ClickTreeLabel([string]$name) {
                 if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the file tree' }
                 $tree = Find 'Project files' -ByName
-                $entry = $tree.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name))
+                $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
+                $deadline = (Get-Date).AddSeconds(5)
+                do {
+                    $entry = $tree.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+                    if ($entry -and !$entry.Current.BoundingRectangle.IsEmpty) { break }
+                    Start-Sleep -Milliseconds 80
+                } while ((Get-Date) -lt $deadline)
                 if (!$entry) { throw "Missing label $name under the project tree" }
                 $rect = $entry.Current.BoundingRectangle
                 if ($rect.IsEmpty -or $rect.Width -le 0) { throw "No clickable bounds for project file $name" }
@@ -1225,6 +1233,7 @@ public static class PluginFixture {
                 [KronoWindowCapture]::ClickMouse(2, 4, 0) | Out-Null
                 Start-Sleep -Milliseconds 650
             }
+            Start-Sleep -Milliseconds 350
             ClickTreeLabel 'native-tree-root'
             ClickTreeLabel 'TreeAlpha.txt'
             WaitForBounds 'SideFilePreview' | Out-Null
