@@ -255,14 +255,8 @@ public sealed partial class MainPage
     static LineChanges CountLineChanges(RunFileChange change)
     {
         if (change.Before == change.After) return new(0, 0, change.Partial || change.Before.Length >= 24_000);
-        static string[] Lines(string text)
-        {
-            if (text.Length == 0) return [];
-            var normalized = text.ReplaceLineEndings("\n");
-            return (normalized.EndsWith('\n') ? normalized[..^1] : normalized).Split('\n');
-        }
-        var before = Lines(change.Before);
-        var after = Lines(change.After);
+        var before = FileLines(change.Before);
+        var after = FileLines(change.After);
         var first = 0;
         while (first < Math.Min(before.Length, after.Length) && before[first] == after[first]) first++;
         var beforeEnd = before.Length;

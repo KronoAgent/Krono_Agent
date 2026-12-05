@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -11,6 +12,11 @@ using System.Diagnostics;
 namespace Krono_Agent;
 
 public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
+
+public sealed class FilePaneSplitter : Grid
+{
+    public FilePaneSplitter() => ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth);
+}
 
 public sealed partial class MainPage
 {
@@ -305,8 +311,23 @@ public sealed partial class MainPage
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition());
+        layout.RowDefinitions.Add(new RowDefinition());
         var treeVisible = true;
-        var toggleTree = Button("Hide file tree", () => { treeVisible = !treeVisible; files.UpdatePanes(); });
+        var treeFraction = .5;
+        var visibility = 1d;
+        var animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        var started = 0L;
+        var from = 1d;
+        var toggleTree = Button("Hide file tree", () => {
+            treeVisible = !treeVisible;
+            from = visibility;
+            animation.Stop();
+            if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) {
+                started = Stopwatch.GetTimestamp();
+                animation.Start();
+            } else visibility = treeVisible ? 1 : 0;
+            files.UpdatePanes();
+        });
         AutomationProperties.SetAutomationId(toggleTree, "ToggleFileTree");
         layout.Children.Add(toggleTree);
         var browser = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 14, 0) };
@@ -361,23 +382,62 @@ public sealed partial class MainPage
         layout.Children.Add(fileList);
         var previewPane = new Grid { RowSpacing = 8 };
         AutomationProperties.SetAutomationId(files.Title, "SideFilePreview");
+        AutomationProperties.SetAutomationId(files.Text, "FilePreviewText");
         previewPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         previewPane.RowDefinitions.Add(new RowDefinition());
         previewPane.Children.Add(files.Title);
         var content = KronoDesign.ScrollPage(new ScrollViewer { Content = files.Text, Padding = new Thickness(0, 0, 14, 0) }, "KronoSidebar");
         Grid.SetRow(content, 1);
         previewPane.Children.Add(content);
-        Grid.SetRow(previewPane, 2);
+        Grid.SetRow(previewPane, 3);
         layout.Children.Add(previewPane);
+        var divider = new FilePaneSplitter { Height = 10 };
+        var thumb = new Thumb { HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = true,
+            Template = (ControlTemplate)Resources["FilePaneSplitterTemplate"] };
+        divider.Children.Add(thumb);
+        AutomationProperties.SetAutomationId(thumb, "FilePaneDivider");
+        AutomationProperties.SetName(thumb, "Resize file tree and preview");
+        Grid.SetRow(divider, 2);
+        layout.Children.Add(divider);
+        void Resize(double delta) {
+            var height = layout.RowDefinitions[1].ActualHeight + layout.RowDefinitions[3].ActualHeight;
+            if (height <= 0) return;
+            var minimum = Math.Min(.35, 56 / height);
+            treeFraction = Math.Clamp(treeFraction + delta / height, minimum, 1 - minimum);
+            files.UpdatePanes();
+        }
+        thumb.DragDelta += (_, args) => Resize(args.VerticalChange);
+        thumb.KeyDown += (_, args) => {
+            if (args.Key is not (Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)) return;
+            Resize(args.Key == Windows.System.VirtualKey.Up ? -16 : 16);
+            args.Handled = true;
+        };
         files.UpdatePanes = () => {
             var showPreview = files.Path is not null;
             var label = treeVisible ? "Hide file tree" : "Show file tree";
             toggleTree.Content = label;
             AutomationProperties.SetName(toggleTree, label);
-            fileList.Visibility = treeVisible ? Visibility.Visible : Visibility.Collapsed;
+            fileList.Visibility = visibility > 0 || treeVisible ? Visibility.Visible : Visibility.Collapsed;
+            fileList.Opacity = visibility;
+            fileList.IsHitTestVisible = treeVisible;
             previewPane.Visibility = showPreview ? Visibility.Visible : Visibility.Collapsed;
-            layout.RowDefinitions[1].Height = treeVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            layout.RowDefinitions[2].Height = showPreview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            var share = visibility * (showPreview ? treeFraction : 1);
+            var showDivider = showPreview && treeVisible && !animation.IsEnabled;
+            divider.Visibility = showDivider ? Visibility.Visible : Visibility.Collapsed;
+            layout.RowDefinitions[1].Height = new GridLength(share, GridUnitType.Star);
+            layout.RowDefinitions[2].Height = new GridLength(showDivider ? divider.Height : 0);
+            layout.RowDefinitions[3].Height = new GridLength(1 - share, GridUnitType.Star);
+        };
+        animation.Tick += (_, _) => {
+            var progress = Math.Min(1, Stopwatch.GetElapsedTime(started).TotalMilliseconds / 180);
+            visibility = from + ((treeVisible ? 1 : 0) - from) * (1 - Math.Pow(1 - progress, 3));
+            if (progress == 1) animation.Stop();
+            files.UpdatePanes();
+        };
+        layout.Unloaded += (_, _) => {
+            animation.Stop();
+            visibility = treeVisible ? 1 : 0;
+            files.UpdatePanes();
         };
         files.UpdatePanes();
         RefreshRunFiles();
@@ -419,7 +479,7 @@ public sealed partial class MainPage
             var count = await reader.ReadBlockAsync(chars);
             var value = new string(chars, 0, count);
             if (generation == files.Generation)
-                preview.Text = value.Contains('\0') ? "Preview unavailable for binary files." : value;
+                preview.Text = value.Contains('\0') ? "Preview unavailable for binary files." : NumberFile(value);
         } catch (Exception error) {
             if (generation == files.Generation) preview.Text = FriendlyError(error);
         }
@@ -468,30 +528,65 @@ public sealed partial class MainPage
         if (fileBrowser is not { } files) return;
         SelectPreview(files, change.Path);
         files.DisplayedChange = change;
-        var before = change.Before.ReplaceLineEndings("\n").Split('\n');
-        var after = change.After.ReplaceLineEndings("\n").Split('\n');
+        var before = FileLines(change.Before);
+        var after = FileLines(change.After);
         var start = 0;
         while (start < Math.Min(before.Length, after.Length) && before[start] == after[start]) start++;
         var end = 0;
         while (end < Math.Min(before.Length, after.Length) - start && before[^(end + 1)] == after[^(end + 1)]) end++;
-        var context = before.Skip(Math.Max(0, start - 2)).Take(Math.Min(start, 2)).Select(line => "  " + line);
-        var removed = before.Skip(start).Take(before.Length - start - end).Where(line => change.Before.Length > 0).Select(line => "− " + line);
-        var added = after.Skip(start).Take(after.Length - start - end).Where(line => change.After.Length > 0).Select(line => "+ " + line);
         var preview = files.Text;
         if (start == before.Length && start == after.Length) { preview.Text = "No text difference available."; return; }
         var colors = ChangeColors(preview);
         colors.Added.Clear(); colors.Removed.Clear();
         preview.Inlines.Clear();
-        foreach (var line in context) preview.Inlines.Add(new Run { Text = line + "\n" });
-        foreach (var line in removed) {
-            var run = new Run { Text = line + "\n" };
-            colors.Removed.Add(run); preview.Inlines.Add(run);
+        var width = Math.Max(before.Length, after.Length).ToString().Length;
+        void Line(string value, int number, string marker, List<Run>? paint = null) {
+            var run = new Run { Text = number.ToString().PadLeft(width) + "  " + marker + " " + value + "\n" };
+            preview.Inlines.Add(run);
+            paint?.Add(run);
         }
-        foreach (var line in added) {
-            var run = new Run { Text = line + "\n" };
-            colors.Added.Add(run); preview.Inlines.Add(run);
+        for (var index = 0; index < start; index++) Line(after[index], index + 1, " ");
+        var oldEnd = before.Length - end;
+        var newEnd = after.Length - end;
+        var oldIndex = start;
+        var newIndex = start;
+        void Hunk(int nextOld, int nextNew) {
+            for (; oldIndex < nextOld; oldIndex++) Line(before[oldIndex], oldIndex + 1, "−", colors.Removed);
+            for (; newIndex < nextNew; newIndex++) Line(after[newIndex], newIndex + 1, "+", colors.Added);
         }
+        var oldCount = oldEnd - start;
+        var newCount = newEnd - start;
+        if (oldCount > 0 && newCount > 0 && (long)oldCount * newCount <= 120_000) {
+            var matches = new int[oldCount + 1, newCount + 1];
+            for (var i = oldCount - 1; i >= 0; i--)
+                for (var j = newCount - 1; j >= 0; j--)
+                    matches[i, j] = before[start + i] == after[start + j] ? 1 + matches[i + 1, j + 1] : Math.Max(matches[i + 1, j], matches[i, j + 1]);
+            for (int i = 0, j = 0; i < oldCount && j < newCount;) {
+                if (before[start + i] == after[start + j]) {
+                    Hunk(start + i, start + j);
+                    Line(after[newIndex], newIndex + 1, " ");
+                    oldIndex++; newIndex++; i++; j++;
+                } else if (matches[i + 1, j] >= matches[i, j + 1]) i++;
+                else j++;
+            }
+        }
+        Hunk(oldEnd, newEnd);
+        for (var index = newEnd; index < after.Length; index++) Line(after[index], index + 1, " ");
         colors.Paint(preview);
+    }
+
+    static string[] FileLines(string text)
+    {
+        if (text.Length == 0) return [];
+        var normalized = text.ReplaceLineEndings("\n");
+        return (normalized.EndsWith('\n') ? normalized[..^1] : normalized).Split('\n');
+    }
+
+    static string NumberFile(string text)
+    {
+        var lines = FileLines(text);
+        var width = lines.Length.ToString().Length;
+        return string.Join('\n', lines.Select((line, index) => (index + 1).ToString().PadLeft(width) + "  " + line));
     }
 
     internal static Grid ResponseActions(string text, long createdAt, string? model)

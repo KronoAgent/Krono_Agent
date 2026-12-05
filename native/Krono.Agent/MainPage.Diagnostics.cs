@@ -11,7 +11,7 @@ public sealed partial class MainPage
     {
         panel.Children.Add(Heading("Diagnostic logs"));
         panel.Children.Add(new TextBlock { Text = "Review agent runs, provider connection failures, and app errors.", TextWrapping = TextWrapping.Wrap });
-        var files = new ComboBox { Header = "Log file", ItemsSource = new[] {
+        var files = new KronoComboBox { Header = "Log file", ItemsSource = new[] {
             "Agent activity", "Previous agent activity", "App errors", "Previous app errors"
         } };
         var contents = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,

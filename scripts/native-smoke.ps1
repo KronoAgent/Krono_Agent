@@ -1114,11 +1114,31 @@ public static class PluginFixture {
             if ((Find 'FileChangeCounts').Current.Name -ne ('+2 ' + [char]0x2212 + '1')) { throw 'The sidebar did not show both file change counters' }
             Invoke 'activity-proof.txt' -ByName
             WaitForBounds 'SideFilePreview' | Out-Null
+            $diff = (Find 'FilePreviewText').Current.Name
+            if ($diff -notmatch ('1\s+' + [char]0x2212 + '\s+old line\s+1\s+\+\s+first line\s+2\s+\+\s+second line')) {
+                throw 'The diff did not restart numbering for the replacement lines'
+            }
+            $split = WaitForBounds 'FilePaneDivider'
+            if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the file split test' }
+            $x = [int]($split.Left + $split.Width / 2)
+            $y = [int]($split.Top + $split.Height / 2)
+            [KronoWindowCapture]::SetCursorPos($x, $y) | Out-Null
+            [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            try {
+                foreach ($delta in 12, 24, 36, 48) {
+                    [KronoWindowCapture]::SetCursorPos($x, $y + $delta) | Out-Null
+                    Start-Sleep -Milliseconds 40
+                }
+            } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+            if ((WaitForBounds 'FilePaneDivider').Top -le $split.Top + 15) { throw 'Dragging did not resize the file tree' }
             if ($env:KRONO_SMOKE_CAPTURE_DESKTOP -eq '1') { Capture 'native-file-diff.png' -Screen }
             Invoke 'ToggleFileTree'
             Find 'Show file tree' -ByName | Out-Null
+            Start-Sleep -Milliseconds 300
+            if ((FindOptional 'FilePaneDivider').Current.BoundingRectangle.Height -gt 0) { throw 'The divider remained visible after the tree collapsed' }
             WaitForBounds 'SideFilePreview' | Out-Null
             Invoke 'ToggleFileTree'
+            WaitForBounds 'FilePaneDivider' | Out-Null
             Invoke 'activity-proof.txt' -ByName
             if ((FindOptional 'SideFilePreview').Current.BoundingRectangle.Height -gt 0) { throw 'Selecting the same file again did not hide its preview' }
             Invoke 'activity-proof.txt' -ByName
@@ -1208,6 +1228,7 @@ public static class PluginFixture {
             ClickTreeLabel 'native-tree-root'
             ClickTreeLabel 'TreeAlpha.txt'
             WaitForBounds 'SideFilePreview' | Out-Null
+            if ((Find 'FilePreviewText').Current.Name -notmatch '^1\s+File tree preview fixture') { throw 'The file preview did not number its first line' }
             ClickTreeLabel 'TreeAlpha.txt'
             if ((FindOptional 'SideFilePreview').Current.BoundingRectangle.Height -gt 0) { throw 'Clicking the project tree file again did not close it' }
             ClickTreeLabel 'TreeAlpha.txt'
@@ -1843,6 +1864,10 @@ public static class PluginFixture {
             Find 'Search Google or enter an address' -ByName | Out-Null
             Find 'Add new tab' -ByName | Out-Null
             Capture 'native-browser-search.png'
+            Invoke 'BrowserMoreOptions'
+            Find 'BrowserMenuFind' | Out-Null
+            ClickNavigationButton 'Nav-chats'
+            WaitForBounds 'Composer' | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: a single outside click navigates and the browser opens its built-in search page'
             return
         }

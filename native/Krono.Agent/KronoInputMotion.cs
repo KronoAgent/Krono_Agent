@@ -188,6 +188,11 @@ public sealed class KronoComboBox : ComboBox
         ScrollViewer.SetHorizontalScrollBarVisibility(this, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollMode(this, ScrollMode.Disabled);
         outsidePress = (_, args) => {
+            if (GetTemplateChild("PopupBorder") is FrameworkElement surface &&
+                surface.ActualWidth > 0 && surface.ActualHeight > 0) {
+                for (var source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
+                    if (ReferenceEquals(source, surface)) return;
+            }
             var point = args.GetCurrentPoint(this).Position;
             if (point.X < 0 || point.Y < 0 || point.X >= ActualWidth || point.Y >= ActualHeight)
                 IsDropDownOpen = false;
@@ -202,8 +207,7 @@ public sealed class KronoComboBox : ComboBox
                 return;
             }
             if (GetTemplateChild("Popup") is not Popup dropdown) return;
-            // WinUI inserts a canvas in front of the page to eat the first outside click.
-            // Let the page receive that click and close the dropdown from the same event.
+            // Let the underlying pointer event dismiss the ComboBox and reach its original target.
             if (dropdown.Child is Canvas canvas)
                 foreach (var dismissLayer in canvas.Children.OfType<Canvas>()) dismissLayer.IsHitTestVisible = false;
             DependencyObject? scope = this;
@@ -296,6 +300,7 @@ public sealed class KronoComboBox : ComboBox
                 Content = emptySurface, Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
                 FlyoutPresenterStyle = (Style)Application.Current.Resources["KronoEmptyDropdownPresenter"]
             };
+            KronoDesign.PassThroughOutsidePress(emptyMenu);
         }
         emptySurface!.Width = ActualWidth;
         emptyMessage!.FontFamily = FontFamily;

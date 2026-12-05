@@ -92,6 +92,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         }));
         address.PreviewKeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Go(); } };
         var menu = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        KronoDesign.PassThroughOutsidePress(menu);
         var actions = new StackPanel { MinWidth = 180, Spacing = 3 };
         menu.Content = actions;
         menu.Opening += (_, _) => KronoDesign.RefreshTypography(actions);

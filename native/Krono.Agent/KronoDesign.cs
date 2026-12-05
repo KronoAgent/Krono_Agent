@@ -256,6 +256,7 @@ public static class KronoDesign
         var menu = new MenuFlyout {
             MenuFlyoutPresenterStyle = (Style)Application.Current.Resources["KronoMenuPresenter"]
         };
+        PassThroughOutsidePress(menu);
         menu.Closed += (_, _) => ResetItems(menu.Items);
         return menu;
 
@@ -267,6 +268,9 @@ public static class KronoDesign
             }
         }
     }
+
+    internal static void PassThroughOutsidePress(FlyoutBase flyout) => flyout.Opening += (_, _) =>
+        flyout.OverlayInputPassThroughElement = flyout.Target?.XamlRoot?.Content;
 
     internal static Task BeginThemeChange(FrameworkElement surface)
     {
