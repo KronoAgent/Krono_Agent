@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
@@ -87,6 +88,33 @@ internal sealed class KronoInputUndo
     internal static bool KeyDown(VirtualKey key) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    internal static bool IsVerticalCaretKey(VirtualKey key) => key is VirtualKey.Up or VirtualKey.Down &&
+        !KeyDown(VirtualKey.Shift) && !KeyDown(VirtualKey.Control) && !KeyDown(VirtualKey.Menu);
+
+    internal static void BindVerticalCaret(TextBox field)
+    {
+        var composing = false;
+        field.TextCompositionStarted += (_, _) => composing = true;
+        field.TextCompositionEnded += (_, _) => composing = false;
+        field.LostFocus += (_, _) => composing = false;
+        field.PreviewKeyDown += (_, args) => {
+            if (composing || !IsVerticalCaretKey(args.Key) || field.SelectionLength != 0 || field.Text.Length == 0 || field.IsReadOnly) return;
+            var up = args.Key == VirtualKey.Up;
+            var end = field.Text.Length;
+            var destination = up ? 0 : end;
+            var caret = field.SelectionStart;
+            if (caret != destination && (field.AcceptsReturn || field.TextWrapping != TextWrapping.NoWrap)) {
+                // The final empty line has no character rectangle. Let the native editor move into it.
+                if (!up && field.Text[^1] is '\r' or '\n') return;
+                var current = field.GetRectFromCharacterIndex(Math.Min(caret, end - 1), caret == end);
+                var edge = field.GetRectFromCharacterIndex(up ? 0 : end - 1, !up);
+                if (current.Height <= 0 || edge.Height <= 0 || Math.Abs(current.Y - edge.Y) > 1) return;
+            }
+            field.Select(destination, 0);
+            args.Handled = true;
+        };
+    }
+
     internal static void Attach(TextBox field, bool sensitive = false)
     {
         if (attached.TryGetValue(field, out _)) return;
@@ -147,7 +175,15 @@ internal sealed class KronoInputUndo
         var previous = field.Password;
         var restoring = false;
         State Capture() => new(field.Password, field.Password.Length, field.Password.Length);
-        field.PreviewKeyDown += (_, args) => history.PrepareKey(Capture(), args.Key);
+        field.PreviewKeyDown += (_, args) => {
+            if (IsVerticalCaretKey(args.Key) && field.FocusState != FocusState.Unfocused &&
+                MoveMaskedCaret(args.Key == VirtualKey.Up ? VirtualKey.Home : VirtualKey.End)) {
+                args.Handled = true;
+                history.BreakGroup();
+                return;
+            }
+            history.PrepareKey(Capture(), args.Key);
+        };
         field.Paste += (_, _) => history.Separate(Capture());
         field.PointerPressed += (_, _) => history.BreakGroup();
         field.LostFocus += (_, _) => history.Clear();
@@ -164,6 +200,41 @@ internal sealed class KronoInputUndo
             finally { restoring = false; }
         });
     }
+
+    // PasswordBox exposes no caret setter. Let its native Home and End handling move the masked caret.
+    static bool MoveMaskedCaret(VirtualKey key)
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == 0 || GetWindowThreadProcessId(foreground, out var owner) == 0 || owner != Environment.ProcessId) return false;
+        const uint extended = 1, keyUp = 2;
+        var events = new[] { new InputEvent(key, extended), new InputEvent(key, extended | keyUp) };
+        return SendInput((uint)events.Length, events, Marshal.SizeOf<InputEvent>()) == events.Length;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct InputEvent
+    {
+        public uint Type;
+        public InputData Data;
+        public InputEvent(VirtualKey key, uint flags)
+        {
+            Type = 1; // INPUT_KEYBOARD
+            Data = new InputData { Keyboard = new KeyboardData { Key = (ushort)key, Flags = flags } };
+        }
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputData
+    {
+        [FieldOffset(0)] public KeyboardData Keyboard;
+        [FieldOffset(0)] public MouseData Mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct KeyboardData { public ushort Key, Scan; public uint Flags, Time; public nuint ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseData { public int X, Y; public uint Data, Flags, Time; public nuint ExtraInfo; }
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, [In] InputEvent[] inputs, int size);
 
     internal static bool TryReadClipboard(out DataPackageView view)
     {

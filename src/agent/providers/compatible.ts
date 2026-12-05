@@ -49,13 +49,13 @@ export class CompatibleProvider implements ProviderAdapter {
 
   async testConnection(): Promise<ConnectionTestResult> {
     try { const start = Date.now(); await this.listModels(); return { success: true, latencyMs: Date.now() - start } }
-    catch { return { success: false, error: 'Connection failed. Check the endpoint, server and credentials; you can also enter a model ID manually.' } }
+    catch (error) { return { success: false, diagnostic: describeFailure(error, 'test') } }
   }
 
   async listModels(): Promise<Model[]> {
     if (!this.client) throw new Error('Provider not configured')
     try { const result = await this.client.models.list({ timeout: 15_000 }); return result.data.map(model => ({ id: model.id, name: model.id, providerId: this.id, createdAt: model.created > 0 ? model.created * 1000 : undefined, capabilities: this.getModelCapabilities(model.id) })) }
-    catch { throw new Error('Could not discover models. Check the server and credentials, or enter a model ID manually.') }
+    catch (error) { throw new Error('Could not discover models. Check the server and credentials, or enter a model ID manually.', { cause: error }) }
   }
 
   getModelCapabilities(_modelId: string): ModelCapabilities {
@@ -79,6 +79,7 @@ export class CompatibleProvider implements ProviderAdapter {
       }, { signal: request.signal, timeout: 30 * 60 * 1000 })
       let finished = false
       let thinking = ''
+      const announced = new Set<number>()
       for await (const chunk of stream) {
         const choice = chunk.choices?.[0]
         if (!choice) continue
@@ -93,10 +94,15 @@ export class CompatibleProvider implements ProviderAdapter {
           const call = calls.get(fragment.index) || { id: '', name: '', arguments: '' }
           if (fragment.id) call.id = fragment.id
           call.name += fragment.function?.name || ''; call.arguments += fragment.function?.arguments || ''; calls.set(fragment.index, call)
+          if (call.id && call.name && !announced.has(fragment.index)) {
+            announced.add(fragment.index)
+            yield { type: 'tool_call_start', toolStart: { id: call.id, name: call.name } }
+          }
         }
         if (choice.finish_reason) {
           if (choice.finish_reason === 'length' && local)
             throw new CompatibleStreamError('The local model hit its token limit before finishing. Start a shorter chat or increase the context limit in the model server.')
+          if (choice.finish_reason === 'length') throw new CompatibleStreamError('The model reached its output token limit.')
           if (!['stop', 'tool_calls'].includes(choice.finish_reason)) {
             if (local) throw new CompatibleStreamError('The local model ended the response with an unsupported completion status.')
             throw new Error('Incomplete response')
@@ -104,7 +110,9 @@ export class CompatibleProvider implements ProviderAdapter {
           finished = true
         }
       }
-      if (!finished) throw new CompatibleStreamError('The local model disconnected before finishing. Check that its server is still running, then retry.')
+      if (!finished) throw new CompatibleStreamError(local
+        ? 'The local model disconnected before finishing. Check that its server is still running, then retry.'
+        : 'The endpoint returned an incomplete response and disconnected.')
       if (thinking && calls.size) yield { type: 'provider_state', providerState: { ollamaThinking: thinking } }
       for (const call of calls.values()) {
         let args: unknown
@@ -116,7 +124,7 @@ export class CompatibleProvider implements ProviderAdapter {
       yield { type: 'done' }
     } catch (error) {
       if (request.signal?.aborted) throw new Error('Run cancelled')
-      if (local && error instanceof CompatibleStreamError) throw error
+      if (error instanceof CompatibleStreamError) throw error
       if (local && error instanceof OpenAI.APIConnectionTimeoutError)
         throw new Error('The local model server timed out. Check whether the model is still loading or busy.')
       if (local && error instanceof OpenAI.APIConnectionError && !error.status)
@@ -133,6 +141,8 @@ export class CompatibleProvider implements ProviderAdapter {
             throw new Error('The request exceeds the local model’s context limit. Start a shorter chat or increase the server’s context limit.')
         }
         if (error.status === 401 || error.status === 403) throw new Error('Provider authentication or model access denied. Check the key and model permissions.')
+        if (error.status === 400 && /context.length|context window|too many tokens|input length.*(?:exceeds|limit)/i.test(error.message))
+          throw new Error('The request exceeded the model context window.')
         if (error.status === 429) {
           const retry = error.headers?.get('retry-after') || ''
           const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - Date.now()) / 1000
@@ -151,3 +161,4 @@ export class CompatibleProvider implements ProviderAdapter {
 
   async cancelCompletion(_requestId: string): Promise<void> { /* Requests use AbortSignal. */ }
 }
+import { describeFailure } from '../diagnostics'

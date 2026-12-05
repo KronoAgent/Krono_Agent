@@ -117,7 +117,6 @@ public sealed partial class MainPage : Page
     {
         if (authenticating) return;
         authenticating = true;
-        HideError();
         try {
             if (!await AuthorizeGoogle(false)) return;
             PasswordInput.Password = "";
@@ -163,7 +162,6 @@ public sealed partial class MainPage : Page
         AuthSubtitle.Text = register ? "Sign up to start your Krono workspace." : "Sign in to your workspace.";
         LoginButton.Visibility = NewAccountPrompt.Visibility = register ? Visibility.Collapsed : Visibility.Visible;
         CreateAccountButton.Visibility = ExistingAccountPrompt.Visibility = register ? Visibility.Visible : Visibility.Collapsed;
-        HideError();
         EmailInput.Focus(FocusState.Programmatic);
     }
     uint? outsideInputPointer;
@@ -225,7 +223,6 @@ public sealed partial class MainPage : Page
         submit.Content = new ProgressRing { Width = 18, Height = 18, IsActive = true, Foreground = submit.Foreground };
         submit.IsHitTestVisible = false;
         RegisterButton.IsEnabled = BackToSignInButton.IsEnabled = false;
-        HideError();
         var email = EmailInput.Text.Trim();
         var password = PasswordInput.Password;
         try {
@@ -413,8 +410,8 @@ public sealed partial class MainPage : Page
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
             sideWorkspaceChat = null; sideWorkspaceStates.Clear();
             browserSideHost = terminalSideHost = null;
-            fileChanges = null; fileText = null; fileChangesChat = null; reviewedChanges = null;
-            runCalls.Clear(); runChanges.Clear(); lineChanges.Clear(); fileChanges = null; fileText = null;
+            fileBrowser = null; fileChangesChat = null; reviewedChanges = null;
+            runCalls.Clear(); runChanges.Clear(); lineChanges.Clear();
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
             activityChatId = null; RunActivity.IsOpen = false; Approval.IsOpen = false;
@@ -721,7 +718,7 @@ public sealed partial class MainPage : Page
         }
         UpdateSplitControls();
         if (ReferenceEquals(Body.Content, chatView)) RestoreSideWorkspaceForChat();
-        if (sideOpen && splitWorkspace == "Files" && fileWorkspaceProject != project) OpenWorkspace("Files");
+        if (sideOpen && splitWorkspace == "Files" && fileBrowser?.Project != project) OpenWorkspace("Files");
         if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
         var contextKey = (chatId ?? "draft") + ":" + project;
@@ -762,7 +759,7 @@ public sealed partial class MainPage : Page
         }
         opening |= renderedChatId != chatId;
         RenderChatTranscript(chatId);
-        if (runId is not null && activityChatId == chatId && liveSection is { } section && liveChanges is { } changes && streaming is { } preview) {
+        if (activityChatId == chatId && liveSection is { } section && liveChanges is { } changes && streaming is { } preview) {
             messages.Children.Add(section);
             messages.Children.Add(changes);
             messages.Children.Add(preview);
@@ -849,6 +846,8 @@ public sealed partial class MainPage : Page
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
+            messages.Children.Add(liveSection!);
+            messages.Children.Add(liveChanges!);
             streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
             messages.Children.Add(streaming);
             ScrollToSentMessage(chatId);
@@ -875,23 +874,15 @@ public sealed partial class MainPage : Page
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
-                var failure = FriendlyError(error);
-                // Persist only the application's local model diagnostics, never a raw server body.
-                var localDiagnostic = failure is "The local model server returned a response that Krono could not decode."
-                    or "The local model ended the response with an unsupported completion status."
-                    or "The local model hit its token limit before finishing. Start a shorter chat or increase the context limit in the model server."
-                    or "The local model disconnected before finishing. Check that its server is still running, then retry."
-                    or "The local model sent an incomplete tool call. Retry the task or choose a model with stronger tool support."
-                    or "The local model server timed out. Check whether the model is still loading or busy."
-                    or "Could not connect to the local model server. Start the server and verify the endpoint in Settings."
-                    || System.Text.RegularExpressions.Regex.IsMatch(failure,
-                        @"^The local model server (?:failed during generation|rejected the generation request) \(HTTP [45][0-9]{2}\)\.$");
-                Error(error);
-                if (!assistantSaved && runId is not null && runChat is not null && (localDiagnostic || responseBuffer.Length > 0 || runCalls.Count > 0 || runChanges.Count > 0)) {
-                    var partialAnswer = responseBuffer.Length > 0 ? responseBuffer + "\n\n_Run stopped._" : "_Run stopped._";
-                    if (localDiagnostic) partialAnswer += "\n\n" + failure;
-                    SaveRunSummary(workspace.AddMessage(runChat, "assistant", partialAnswer, responseModel));
+                var failure = FriendlyError(error, truncate: false);
+                if (runId is { } interrupted)
+                    ShowNotice(failure, success: false,
+                        details: $"Run ID {interrupted}\nOpen Settings → Diagnostics to review the run log.");
+                else {
+                    App.RecordFault("Agent run setup", error);
+                    Error(error);
                 }
+                if (!assistantSaved && runId is not null && runChat is not null) SaveStoppedRun(runChat, responseModel, failure);
                 RunActivity.Title = "Agent stopped";
                 RunActivity.IsClosable = true;
                 if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null;
@@ -993,7 +984,10 @@ public sealed partial class MainPage : Page
         if (ProviderCatalog.AutomaticLocal(provider)) return "";
         var endpoint = CompatibleEndpoint ? ProviderCatalog.ParseEndpoint(ProviderEndpoint) : null;
         var key = workspace.Key(provider);
-        if (key.Length == 0 && ProviderCatalog.RequiresKey(provider, endpoint?.AbsoluteUri ?? "")) throw new InvalidOperationException("Save this provider's API key in Settings first.");
+        if (key.Length == 0 && ProviderCatalog.RequiresKey(provider, endpoint?.AbsoluteUri ?? "")) {
+            App.RecordAgentDiagnostic("connection preflight failed reason=missing-api-key");
+            throw new InvalidOperationException("Save this provider's API key in Settings first.");
+        }
         return key;
     }
     string? nextSettingsCategory;
@@ -1104,20 +1098,24 @@ public sealed partial class MainPage : Page
             var apiKey = secret.Password.Trim();
             if (apiKey.Length == 0) apiKey = workspace.Key(id);
             if (apiKey.Length == 0 && ProviderCatalog.RequiresKey(id, endpoint)) {
+                App.RecordAgentDiagnostic($"test provider={id} failed reason=missing-api-key");
                 ShowNotice("Enter an API key to test the connection.", success: false);
                 return;
             }
             var generation = sessionGeneration;
+            var requestId = Guid.NewGuid().ToString();
             testConnection.IsEnabled = false;
             try {
-                var result = await activeWorker.Request(Guid.NewGuid().ToString(), "test", new { providerId = id, endpoint, apiKey, toolsEnabled = false });
+                var result = await activeWorker.Request(requestId, "test", new { providerId = id, endpoint, apiKey, toolsEnabled = false });
                 if (generation != sessionGeneration || catalogProvider != id || !testConnection.IsLoaded) return;
                 var success = result?["success"]?.GetValue<bool>() == true;
-                ShowNotice(success ? ProviderCatalog.Name(id) + " connection successful."
-                    : "Could not connect to " + ProviderCatalog.Name(id) + ". Check the server or API key.", success);
-            } catch (Exception) {
+                if (success) ShowNotice(ProviderCatalog.Name(id) + " connection successful.");
+                else ShowNotice(result?["diagnostic"]?["message"]?.ToString() ?? "Could not connect to " + ProviderCatalog.Name(id) + ".",
+                    success: false, details: $"Connection test ID {requestId}\nOpen Settings → Diagnostics for the connection log.");
+            } catch (Exception error) {
                 if (generation == sessionGeneration && catalogProvider == id && testConnection.IsLoaded)
-                    ShowNotice("Could not connect to " + ProviderCatalog.Name(id) + ".", success: false);
+                    ShowNotice(FriendlyError(error, truncate: false), success: false,
+                        details: $"Connection test ID {requestId}\nOpen Settings → Diagnostics for the connection log.");
             } finally { testConnection.IsEnabled = true; }
         }
         void SaveKey()
@@ -1275,6 +1273,7 @@ public sealed partial class MainPage : Page
         AddAgentSoundSettings(AddCategory("Notifications"));
         AddCategory("Plugins");
         AddUpdateSettings(AddCategory("Updates"));
+        AddDiagnosticsSettings(AddCategory("Diagnostics"));
         var names = pages.Keys.ToList();
         names.Insert(names.IndexOf("Plugins"), "Instructions");
         var categories = new ListView {

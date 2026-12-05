@@ -60,7 +60,13 @@ public sealed partial class MainPage
         RefreshComposerAction();
         activityChatId = run.Chat; RunActivity.Title = "Scheduled task running"; RunActivity.Message = task.Name; RunActivity.IsClosable = false; UpdateActivityVisibility();
         ReloadChats();
-        var answer = new System.Text.StringBuilder(); var credential = "";
+        responseBuffer.Clear(); streamDirty = false;
+        AddLiveWork();
+        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
+        if (ReferenceEquals(Body.Content, chatView) && chatId == run.Chat) LoadChat();
+        if (!inTray) streamTimer.Start();
+        var credential = "";
+        var transcriptSaved = false;
         try {
             if (!ProviderCatalog.Ids.Contains(task.Provider)) throw new InvalidOperationException("This task's provider is no longer available.");
             var compatible = ProviderCatalog.Compatible(task.Provider);
@@ -68,7 +74,10 @@ public sealed partial class MainPage
             var automatic = ProviderCatalog.AutomaticLocal(task.Provider);
             var address = compatible && !automatic ? ProviderCatalog.ParseEndpoint(endpoint) : null;
             credential = automatic ? "" : workspace.Key(task.Provider);
-            if (credential.Length == 0 && ProviderCatalog.RequiresKey(task.Provider, address?.AbsoluteUri ?? "")) throw new InvalidOperationException("Save the task provider's API key in Settings.");
+            if (credential.Length == 0 && ProviderCatalog.RequiresKey(task.Provider, address?.AbsoluteUri ?? "")) {
+                App.RecordAgentDiagnostic($"run {run.Id} failed stage=setup reason=missing-api-key");
+                throw new InvalidOperationException("Save the task provider's API key in Settings.");
+            }
             var toolsEnabled = !compatible || workspace.Setting("native.tools." + task.Provider + "." + task.Model) != "false";
             var dirs = task.Project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", task.Project).Select(row => row["path"]!.ToString()).ToArray();
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", task.Project).Select(row => row["content"]!.ToString()).ToArray();
@@ -78,7 +87,10 @@ public sealed partial class MainPage
                 if (generation != sessionGeneration || scheduledRun?.Id != id) return;
                 ReceiveAgentWorkspace(id, type, data);
                 if (type == "approval" && data is not null) DisplayApproval(data);
-                if (type == "chunk" && data?["type"]?.ToString() == "text") answer.Append(data["content"]?.ToString());
+                if (type == "chunk" && data?["type"]?.ToString() == "text") {
+                    responseBuffer.Append(data["content"]?.ToString());
+                    streamDirty = true;
+                }
                 if (type == "chunk" && data?["type"]?.ToString() == "tool_call") RunActivity.Title = "Scheduled task using " + data["toolCall"]?["name"];
             };
             var options = task.Chat is null ? null : workspace.GetChatOptions(run.Chat);
@@ -93,21 +105,30 @@ public sealed partial class MainPage
             if (effort is not null) request["reasoningEffort"] = effort;
             await scheduledWorker.Request(run.Id, "run", request);
             if (generation != sessionGeneration) return;
-            if (scheduleStopped) { workspace.FinishScheduledRun(run.Id, "cancelled"); RunActivity.Title = "Scheduled task stopped"; }
+            if (scheduleStopped) {
+                SaveStoppedRun(run.Chat, task.Model, "Run cancelled.");
+                transcriptSaved = true;
+                workspace.FinishScheduledRun(run.Id, "cancelled");
+                RunActivity.Title = "Scheduled task stopped";
+            }
             else {
-                SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", answer.ToString(), task.Model));
+                SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", responseBuffer.ToString(), task.Model));
+                transcriptSaved = true;
                 workspace.FinishScheduledRun(run.Id, "completed");
                 RunActivity.Title = "Scheduled result ready";
                 PlayAgentSound(AgentSound.Completion);
             }
         } catch (Exception error) {
             if (generation != sessionGeneration) return;
-            var message = FriendlyError(error);
+            var message = FriendlyError(error, truncate: false);
             if (credential.Length > 0) message = message.Replace(credential, "[redacted]", StringComparison.Ordinal);
+            if (!transcriptSaved) SaveStoppedRun(run.Chat, task.Model, message);
+            if (!scheduleStopped) Error(error);
             workspace.FinishScheduledRun(run.Id, scheduleStopped ? "cancelled" : "failed", scheduleStopped ? null : message[..Math.Min(1000, message.Length)]);
             RunActivity.Title = scheduleStopped ? "Scheduled task stopped" : "Scheduled task failed";
         } finally {
             if (generation == sessionGeneration) {
+                streamTimer.Stop(); EndLiveWork(); streaming = null;
                 scheduledWorker?.Dispose(); scheduledWorker = null; scheduledRun = null;
                 RefreshComposerAction(); approvalId = null; Approval.IsOpen = false; ClearApprovalDetails();
                 RunActivity.IsClosable = true; UpdateActivityVisibility();

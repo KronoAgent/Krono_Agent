@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using System.Diagnostics;
@@ -14,7 +15,7 @@ public sealed record ProjectFileEntry(string Name, string Path, bool IsFile);
 public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
-    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null);
+    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null, bool Stopped = false);
     sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
@@ -30,11 +31,8 @@ public sealed partial class MainPage
     readonly System.Text.StringBuilder responseBuffer = new();
     string? splitWorkspace;
     Grid? browserSideHost, terminalSideHost;
-    string? fileWorkspaceProject;
-    StackPanel? fileChanges;
-    TextBlock? fileText;
+    FileBrowserView? fileBrowser;
     string? fileChangesChat;
-    int filePreviewGeneration;
     RunFileChange[]? reviewedChanges;
     bool streamDirty;
     bool filesDirty;
@@ -160,23 +158,25 @@ public sealed partial class MainPage
             var kind = data?["type"]?.ToString();
             if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
-                    var existing = priorReasoning.Reasoning ?? "";
-                    var remaining = 32000 - existing.Length;
-                    if (remaining > 0) RecordRunCall(priorReasoning with { Reasoning = existing + delta[..Math.Min(delta.Length, remaining)] });
-                } else if (runCalls.Count < 160) {
+                    RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
+                } else {
                     thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
-                    RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta[..Math.Min(delta.Length, 32000)]));
+                    RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta));
                 }
             } else if (kind == "text") thinkingEntry = null;
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
         if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
-            thinkingEntry = null;
-            if (runCalls.TryGetValue(callId, out var call))
-                RecordRunCall(call with { Succeeded = data["succeeded"]?.GetValue<bool>() });
-            else if (data["name"]?.ToString() is { Length: > 0 } name)
-                RecordRunCall(new(callId, name, data["target"]?.ToString(), data["succeeded"]?.GetValue<bool>(),
-                    data["inputJson"]?.ToString()));
+            var name = data["name"]?.ToString();
+            var result = data["succeeded"]?.GetValue<bool>();
+            var input = data["inputJson"]?.ToString();
+            if (runCalls.TryGetValue(callId, out var call)) {
+                RecordRunCall(call with { Name = name ?? call.Name, Target = data["target"]?.ToString() ?? call.Target,
+                    Succeeded = result ?? call.Succeeded, InputJson = input ?? call.InputJson });
+            } else if (!string.IsNullOrEmpty(name)) {
+                thinkingEntry = null;
+                RecordRunCall(new(callId, name, data["target"]?.ToString(), result, input));
+            }
             return;
         }
         if (type != "file-change" || data?["path"]?.ToString() is not { Length: > 0 } path) return;
@@ -197,7 +197,7 @@ public sealed partial class MainPage
 
     void OpenWorkspace(string kind, RunFileChange[]? review = null, bool animate = true)
     {
-        if (kind == splitWorkspace && SideBody.Content is Grid && (kind != "Files" || fileWorkspaceProject == ComposerProject)) {
+        if (kind == splitWorkspace && SideBody.Content is Grid && (kind != "Files" || fileBrowser?.Project == ComposerProject)) {
             if (kind == "Files" && review is not null) { reviewedChanges = review; RefreshRunFiles(); }
             RememberSideWorkspace(kind, open: true);
             SetSideChatVisible(true, animate);
@@ -205,10 +205,8 @@ public sealed partial class MainPage
         }
         RememberSideWorkspaceView();
         var saved = CurrentSideWorkspace;
-        if (kind == "Files" && saved?.FilesHost is { } filesHost && saved.FileProject == ComposerProject) {
-            fileWorkspaceProject = saved.FileProject;
-            fileChanges = saved.Changes;
-            fileText = saved.Preview;
+        if (kind == "Files" && saved?.FilesHost is { } filesHost && saved.Files is { } files && files.Project == ComposerProject) {
+            fileBrowser = files;
             reviewedChanges = review ?? saved.Review;
             splitWorkspace = kind;
             SideBody.Content = filesHost;
@@ -218,7 +216,7 @@ public sealed partial class MainPage
             return;
         }
         reviewedChanges = review;
-        if (kind != "Files") { fileChanges = null; fileText = null; }
+        if (kind != "Files") fileBrowser = null;
         FrameworkElement content;
         switch (kind) {
             case "Browser":
@@ -287,18 +285,33 @@ public sealed partial class MainPage
         return parent;
     }
 
+    sealed class FileBrowserView(string? project)
+    {
+        internal string? Project { get; } = project;
+        internal StackPanel Changes { get; } = new() { Spacing = 5 };
+        internal readonly TextBlock Title = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        internal readonly TextBlock Text = new() { Tag = "code", FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize,
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        internal string? Path;
+        internal RunFileChange? DisplayedChange;
+        internal int Generation;
+        internal Action UpdatePanes = null!;
+    }
+
     FrameworkElement BuildFileWorkspace()
     {
-        fileChanges = new StackPanel { Spacing = 5 };
-        fileText = new TextBlock { Tag = "code", FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize,
-            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var files = fileBrowser = new FileBrowserView(ComposerProject);
         var layout = new Grid { RowSpacing = 8 };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());
+        layout.RowDefinitions.Add(new RowDefinition());
+        var treeVisible = true;
+        var toggleTree = Button("Hide file tree", () => { treeVisible = !treeVisible; files.UpdatePanes(); });
+        AutomationProperties.SetAutomationId(toggleTree, "ToggleFileTree");
+        layout.Children.Add(toggleTree);
         var browser = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 14, 0) };
-        browser.Children.Add(fileChanges);
-        fileWorkspaceProject = ComposerProject;
-        if (fileWorkspaceProject is { } project) {
+        browser.Children.Add(files.Changes);
+        if (files.Project is { } project) {
             var tree = new TreeView { SelectionMode = TreeViewSelectionMode.None, CanDragItems = false, CanReorderItems = false,
                 ItemTemplate = (DataTemplate)Resources["ProjectFileTreeEntry"] };
             AutomationProperties.SetName(tree, "Project files");
@@ -327,43 +340,58 @@ public sealed partial class MainPage
                 });
                 foreach (var entry in entries) args.Node.Children.Add(FileNode(entry.FullName, entry.Folder));
             };
-            tree.ItemInvoked += (_, args) => {
-                if (args.InvokedItem is TreeViewNode { Content: ProjectFileEntry { IsFile: false } } node)
-                    node.IsExpanded = !node.IsExpanded;
-            };
-            tree.KeyDown += async (_, args) => {
-                if (args.Key != Windows.System.VirtualKey.Enter) return;
-                var element = args.OriginalSource as DependencyObject;
-                while (element is not null && element is not TreeViewItem) element = VisualTreeHelper.GetParent(element);
-                if (element is TreeViewItem row && tree.NodeFromContainer(row)?.Content is ProjectFileEntry { IsFile: true } file) {
-                    args.Handled = true;
-                    await OpenProjectFile(file.Path);
-                }
+            tree.ItemInvoked += async (_, args) => {
+                if (args.InvokedItem is not TreeViewNode { Content: ProjectFileEntry file } node) return;
+                if (file.IsFile) await ToggleProjectFile(file.Path);
+                else node.IsExpanded = !node.IsExpanded;
             };
             if (tree.RootNodes.Count > 0) browser.Children.Add(tree);
         }
         var fileList = KronoDesign.ScrollPage(browser, "KronoSidebar");
-        fileList.MaxHeight = 215;
+        AutomationProperties.SetAutomationId(fileList, "SideFileTree");
+        Grid.SetRow(fileList, 1);
         layout.Children.Add(fileList);
-        var previewPane = KronoDesign.ScrollPage(new ScrollViewer { Content = fileText, Padding = new Thickness(0, 0, 14, 0) }, "KronoSidebar");
-        Grid.SetRow(previewPane, 1);
+        var previewPane = new Grid { RowSpacing = 8 };
+        AutomationProperties.SetAutomationId(files.Title, "SideFilePreview");
+        previewPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        previewPane.RowDefinitions.Add(new RowDefinition());
+        previewPane.Children.Add(files.Title);
+        var content = KronoDesign.ScrollPage(new ScrollViewer { Content = files.Text, Padding = new Thickness(0, 0, 14, 0) }, "KronoSidebar");
+        Grid.SetRow(content, 1);
+        previewPane.Children.Add(content);
+        Grid.SetRow(previewPane, 2);
         layout.Children.Add(previewPane);
+        files.UpdatePanes = () => {
+            var showPreview = files.Path is not null;
+            var label = treeVisible ? "Hide file tree" : "Show file tree";
+            toggleTree.Content = label;
+            AutomationProperties.SetName(toggleTree, label);
+            fileList.Visibility = treeVisible ? Visibility.Visible : Visibility.Collapsed;
+            previewPane.Visibility = showPreview ? Visibility.Visible : Visibility.Collapsed;
+            layout.RowDefinitions[1].Height = treeVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            layout.RowDefinitions[2].Height = showPreview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        };
+        files.UpdatePanes();
         RefreshRunFiles();
         return layout;
     }
 
-    async void OpenFileTreeLabel(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs args)
+    async Task ToggleProjectFile(string path, RunFileChange? selectedChange = null)
     {
-        if (sender is not FrameworkElement { Tag: string path } || !File.Exists(path)) return;
-        args.Handled = true;
-        await OpenProjectFile(path);
-    }
-
-    async Task OpenProjectFile(string path)
-    {
-        if (fileText is not { } preview) return;
-        if (runChanges.TryGetValue(path, out var change)) { ShowChange(change); return; }
-        var generation = ++filePreviewGeneration;
+        if (fileBrowser is not { } files) return;
+        if (string.Equals(path, files.Path, StringComparison.OrdinalIgnoreCase)) {
+            files.Generation++;
+            files.Path = null;
+            files.DisplayedChange = null;
+            files.UpdatePanes();
+            return;
+        }
+        var change = selectedChange ?? WorkspaceFileChanges().FirstOrDefault(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (change is not null) { ShowChange(change); return; }
+        var generation = SelectPreview(files, path);
+        var preview = files.Text;
+        files.DisplayedChange = null;
+        preview.Text = "Loading…";
         var name = Path.GetFileName(path);
         if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) || name.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("secret", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".key") || name.EndsWith(".pem") || name == ".npmrc") {
@@ -375,10 +403,10 @@ public sealed partial class MainPage
             var chars = new char[16_384];
             var count = await reader.ReadBlockAsync(chars);
             var value = new string(chars, 0, count);
-            if (generation == filePreviewGeneration && ReferenceEquals(fileText, preview))
+            if (generation == files.Generation)
                 preview.Text = value.Contains('\0') ? "Preview unavailable for binary files." : value;
         } catch (Exception error) {
-            if (generation == filePreviewGeneration && ReferenceEquals(fileText, preview)) preview.Text = FriendlyError(error);
+            if (generation == files.Generation) preview.Text = FriendlyError(error);
         }
     }
 
@@ -390,21 +418,41 @@ public sealed partial class MainPage
     void RefreshRunFiles()
     {
         filesDirty = false;
-        if (fileChanges is not { } changes || (reviewedChanges is null && fileChangesChat != chatId)) return;
+        if (fileBrowser is not { } files) return;
+        var changes = files.Changes;
         changes.Children.Clear();
-        foreach (var change in reviewedChanges?.AsEnumerable() ?? runChanges.Values) {
-            var entry = Button(Path.GetFileName(change.Path), () => ShowChange(change));
+        foreach (var change in WorkspaceFileChanges()) {
+            var name = Path.GetFileName(change.Path);
+            var count = CountLineChanges(change);
+            var entry = Button(name, async () => await ToggleProjectFile(change.Path, change));
+            entry.Content = ColoredCounts($"{name}   {LineCaption(count)}", count);
+            AutomationProperties.SetName(entry, name);
             entry.HorizontalAlignment = HorizontalAlignment.Stretch;
             entry.CanDrag = File.Exists(change.Path);
             entry.DragStarting += (_, args) => SetAttachmentDrag(args.Data, change.Path);
             changes.Children.Add(entry);
+            if (files.Path is { } path && string.Equals(change.Path, path, StringComparison.OrdinalIgnoreCase) && files.DisplayedChange != change)
+                ShowChange(change);
         }
+    }
+
+    IEnumerable<RunFileChange> WorkspaceFileChanges() => reviewedChanges?.AsEnumerable() ??
+        (fileChangesChat == chatId ? runChanges.Values : Enumerable.Empty<RunFileChange>());
+
+    static int SelectPreview(FileBrowserView files, string path)
+    {
+        files.Path = path;
+        files.Title.Text = Path.GetFileName(path);
+        KronoToolTips.Set(files.Title, path);
+        files.UpdatePanes();
+        return ++files.Generation;
     }
 
     void ShowChange(RunFileChange change)
     {
-        if (fileText is null) return;
-        filePreviewGeneration++;
+        if (fileBrowser is not { } files) return;
+        SelectPreview(files, change.Path);
+        files.DisplayedChange = change;
         var before = change.Before.ReplaceLineEndings("\n").Split('\n');
         var after = change.After.ReplaceLineEndings("\n").Split('\n');
         var start = 0;
@@ -414,7 +462,21 @@ public sealed partial class MainPage
         var context = before.Skip(Math.Max(0, start - 2)).Take(Math.Min(start, 2)).Select(line => "  " + line);
         var removed = before.Skip(start).Take(before.Length - start - end).Where(line => change.Before.Length > 0).Select(line => "− " + line);
         var added = after.Skip(start).Take(after.Length - start - end).Where(line => change.After.Length > 0).Select(line => "+ " + line);
-        fileText.Text = Path.GetFileName(change.Path) + "\n\n" + (start == before.Length && start == after.Length ? "No text difference available." : string.Join('\n', context.Concat(removed).Concat(added)));
+        var preview = files.Text;
+        if (start == before.Length && start == after.Length) { preview.Text = "No text difference available."; return; }
+        var colors = ChangeColors(preview);
+        colors.Added.Clear(); colors.Removed.Clear();
+        preview.Inlines.Clear();
+        foreach (var line in context) preview.Inlines.Add(new Run { Text = line + "\n" });
+        foreach (var line in removed) {
+            var run = new Run { Text = line + "\n" };
+            colors.Removed.Add(run); preview.Inlines.Add(run);
+        }
+        foreach (var line in added) {
+            var run = new Run { Text = line + "\n" };
+            colors.Added.Add(run); preview.Inlines.Add(run);
+        }
+        colors.Paint(preview);
     }
 
     internal static Grid ResponseActions(string text, long createdAt, string? model)

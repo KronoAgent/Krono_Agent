@@ -11,9 +11,7 @@ public sealed partial class MainPage
         public bool Open;
         public TabViewItem? BrowserTab, TerminalTab;
         public Grid? FilesHost;
-        public string? FileProject;
-        public StackPanel? Changes;
-        public TextBlock? Preview;
+        public FileBrowserView? Files;
         public RunFileChange[]? Review;
         public SideChatPanel.ViewState? Conversation;
     }
@@ -52,9 +50,7 @@ public sealed partial class MainPage
             case "Terminal": state.TerminalTab = terminal?.SelectedWorkspaceTab; break;
             case "Files":
                 state.FilesHost = SideBody.Content as Grid;
-                state.FileProject = fileWorkspaceProject;
-                state.Changes = fileChanges;
-                state.Preview = fileText;
+                state.Files = fileBrowser;
                 state.Review = reviewedChanges;
                 break;
         }
@@ -67,8 +63,7 @@ public sealed partial class MainPage
             CloseSideChat();
             splitWorkspace = null;
             SideBody.Content = null;
-            fileChanges = null;
-            fileText = null;
+            fileBrowser = null;
             reviewedChanges = null;
             SetSideChatVisible(false);
             sideWorkspaceChat = chatId;

@@ -36,7 +36,7 @@ export class OpenAIProvider implements ProviderAdapter {
     } catch (error) {
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Connection failed',
+        diagnostic: describeFailure(error, 'test'),
       }
     }
   }
@@ -171,18 +171,22 @@ export class OpenAIProvider implements ProviderAdapter {
     }
     const options = { signal: request.signal }
     const reasoning = request.reasoningEffort ? { effort: request.reasoningEffort } : undefined
+    const summarizeReasoning = request.reasoningEffort !== 'none' && this.getCapabilitiesForModel(request.model).supportsReasoningEffort
     const client = this.client
     const stream = await client.responses.create({
-      ...parameters, ...(reasoning ? { reasoning: { ...reasoning, summary: 'auto' as const } } : {})
+      ...parameters, ...(summarizeReasoning ? { reasoning: { ...reasoning, summary: 'auto' as const } } : reasoning ? { reasoning } : {})
     }, options).catch(error => {
       // Accounts or models without summaries can still use their selected reasoning effort.
-      if (!reasoning || !(error instanceof OpenAI.APIError) || ![400, 403].includes(error.status ?? 0) ||
+      if (!summarizeReasoning || !(error instanceof OpenAI.APIError) || ![400, 403].includes(error.status ?? 0) ||
           !/reasoning[._ ]summary|reasoning summaries/i.test(`${error.param ?? ''} ${error.message}`)) throw error
       return client.responses.create({ ...parameters, reasoning }, options)
     })
     for await (const event of stream) {
       if (event.type === 'response.output_text.delta') yield { type: 'text', content: event.delta }
       if (event.type === 'response.reasoning_summary_text.delta') yield { type: 'reasoning', content: event.delta }
+      if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
+        yield { type: 'tool_call_start', toolStart: { id: event.item.call_id, name: event.item.name } }
+      }
       if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
         yield { type: 'tool_call', toolCall: { id: event.item.call_id, name: event.item.name, arguments: JSON.parse(event.item.arguments), rawArguments: event.item.arguments } }
       }
@@ -190,8 +194,11 @@ export class OpenAIProvider implements ProviderAdapter {
         const usage = event.response.usage
         yield { type: 'done', usage: usage ? { promptTokens: usage.input_tokens, completionTokens: usage.output_tokens, totalTokens: usage.total_tokens } : undefined }
       }
-      if (event.type === 'response.failed' || event.type === 'response.incomplete') throw new Error('Provider could not complete the response')
-      if (event.type === 'error') throw new Error(event.message)
+      if (event.type === 'response.incomplete')
+        throw Object.assign(new Error('Provider could not complete the response'), { code: event.response?.incomplete_details?.reason })
+      if (event.type === 'response.failed')
+        throw Object.assign(new Error(event.response?.error?.message ?? 'Provider could not complete the response'), { code: event.response?.error?.code })
+      if (event.type === 'error') throw Object.assign(new Error(event.message), { code: event.code })
     }
   }
 
@@ -212,3 +219,4 @@ export class OpenAIProvider implements ProviderAdapter {
     }))
   }
 }
+import { describeFailure } from '../diagnostics'

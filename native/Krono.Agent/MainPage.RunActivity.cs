@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 
 namespace Krono_Agent;
 
@@ -15,6 +16,7 @@ public sealed partial class MainPage
     TextBlock? liveDuration;
     TextBlock? liveChanges;
     WorkView? liveWork;
+    bool workScrollQueued;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
     const string WorkspaceHome = "New window";
 
@@ -70,15 +72,13 @@ public sealed partial class MainPage
         liveDuration = WorkCaption(WorkTime(0));
         AutomationProperties.SetAutomationId(liveDuration, "LiveWorkTime");
         liveDuration.Margin = new Thickness(0, 0, 8, 0);
-        liveWork = new WorkView();
+        liveWork = new WorkView(live: true);
         var section = liveSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(section, "LiveWorkDetails");
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
-        messages.Children.Add(section);
-        messages.Children.Add(liveChanges);
         RefreshLiveChanges();
-        workClock.Start();
+        if (!inTray) workClock.Start();
     }
 
     void EndLiveWork()
@@ -89,17 +89,46 @@ public sealed partial class MainPage
         liveSection = null;
     }
 
+    void StopUnfinishedWork()
+    {
+        foreach (var id in runActivityOrder) {
+            var call = runCalls[id];
+            if (call.Reasoning is null && call.Succeeded is null) RecordRunCall(call with { Stopped = true });
+        }
+    }
+
+    void SaveStoppedRun(string chat, string responseModel, string reason)
+    {
+        StopUnfinishedWork();
+        var partial = responseBuffer.Length > 0 ? responseBuffer + "\n\n" : "";
+        SaveRunSummary(workspace.AddMessage(chat, "assistant", partial + "_Run stopped._ " + reason, responseModel));
+    }
+
     void RecordRunCall(RunCall call)
     {
         if (!runCalls.ContainsKey(call.Id)) runActivityOrder.Add(call.Id);
         runCalls[call.Id] = call;
-        if (!inTray) liveWork?.SetCall(call);
+        if (inTray || liveWork is null) return;
+        var follow = liveSection?.IsLoaded == true && transcript.ScrollableHeight - transcript.VerticalOffset < 90;
+        liveWork.SetCall(call);
+        if (follow && chatId == activityChatId && !workScrollQueued) {
+            workScrollQueued = true;
+            var offset = transcript.VerticalOffset;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => {
+                workScrollQueued = false;
+                if (!inTray && liveSection?.IsLoaded == true && chatId == activityChatId && transcript.VerticalOffset >= offset - 4) {
+                    transcript.UpdateLayout();
+                    transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: true);
+                }
+            });
+        }
     }
 
     void RefreshLiveChanges()
     {
         if (liveChanges is not { } label) return;
-        label.Text = ChangeCaption(runChanges.Count, CurrentRunCounts());
+        var totals = CurrentRunCounts();
+        PaintLineCounts(label, ChangeCaption(runChanges.Count, totals), totals);
     }
 
     RunSummary? ReadRunSummary(string messageId)
@@ -130,11 +159,12 @@ public sealed partial class MainPage
     {
         var totals = summary.Totals ?? TotalLineChanges(summary.Changes.Select(CountLineChanges));
         if (summary.Changes.Length == 0) {
-            if (summary.Calls is { Length: > 0 }) box.Children.Add(WorkCaption(ChangeCaption(0, totals)));
+            if (summary.Calls is { Length: > 0 }) box.Children.Add(ColoredCounts(ChangeCaption(0, totals), totals));
             return;
         }
         var contents = new StackPanel { Spacing = 4 };
-        var section = KronoDesign.Section(ChangeCaption(summary.Changes.Length, totals), contents);
+        var section = new KronoSection(ChangeCaption(summary.Changes.Length, totals), contents);
+        section.SetHeadingContent(label => PaintLineCounts(label, ChangeCaption(summary.Changes.Length, totals), totals));
         section.Expanding += (_, _) => {
             if (contents.Children.Count != 0) return;
             foreach (var change in summary.Changes) {
@@ -144,6 +174,9 @@ public sealed partial class MainPage
                     OpenWorkspace("Files", summary.Changes);
                     ShowChange(change);
                 });
+                var caption = $"{name}   {LineCaption(count)}";
+                button.Content = ColoredCounts(caption, count);
+                AutomationProperties.SetName(button, caption);
                 KronoToolTips.Set(button, change.Path);
                 contents.Children.Add(button);
             }
@@ -153,6 +186,47 @@ public sealed partial class MainPage
 
     static string ChangeCaption(int files, LineChanges count) => $"{(count.Partial ? "Tracked files" : "Changed files")} · {files}   {LineCaption(count)}";
     static string LineCaption(LineChanges count) => $"{(count.Partial ? "≈ " : "")}+{count.Added} −{count.Removed}";
+    static TextBlock ColoredCounts(string caption, LineChanges count)
+    {
+        var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        PaintLineCounts(label, caption, count);
+        return label;
+    }
+
+    static void PaintLineCounts(TextBlock label, string caption, LineChanges count)
+    {
+        var removed = $"−{count.Removed}";
+        var added = $"+{count.Added}";
+        var prefix = caption[..^(removed.Length + added.Length + 1)];
+        var plus = new Run { Text = added };
+        var minus = new Run { Text = removed };
+        label.Inlines.Clear();
+        label.Inlines.Add(new Run { Text = prefix });
+        label.Inlines.Add(plus);
+        label.Inlines.Add(new Run { Text = " " });
+        label.Inlines.Add(minus);
+        AutomationProperties.SetName(label, caption);
+        var colors = ChangeColors(label);
+        colors.Added = [plus];
+        colors.Removed = [minus];
+        colors.Paint(label);
+    }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBlock, DiffColors> LineChangeColors = new();
+    static DiffColors ChangeColors(TextBlock label) => LineChangeColors.GetValue(label, field => {
+        var colors = new DiffColors();
+        field.ActualThemeChanged += (_, _) => colors.Paint(field);
+        return colors;
+    });
+    sealed class DiffColors
+    {
+        internal List<Run> Added = [], Removed = [];
+        internal void Paint(TextBlock label)
+        {
+            foreach (var run in Added) run.Foreground = KronoDesign.ThemeBrush("KronoDiffAdded", label.ActualTheme);
+            foreach (var run in Removed) run.Foreground = KronoDesign.ThemeBrush("KronoDangerForeground", label.ActualTheme);
+        }
+    }
     static LineChanges TotalLineChanges(IEnumerable<LineChanges> counts)
     {
         var added = 0; var removed = 0; var partial = false;
@@ -197,52 +271,64 @@ public sealed partial class MainPage
 
     sealed class WorkView
     {
-        readonly TextBlock waiting = WorkCaption("Waiting for the first tool call");
-        readonly Dictionary<string, TextBlock> statuses = new();
+        readonly TextBlock waiting;
+        readonly Dictionary<string, Action<RunCall>> refreshTools = new();
         readonly Dictionary<string, RunCall> entries = new();
         readonly Dictionary<string, TextBlock> openReasoning = new();
+        readonly bool live;
         internal StackPanel LiveContent { get; } = new() { Spacing = 2 };
 
-        internal WorkView() => LiveContent.Children.Add(waiting);
+        internal WorkView(bool live = false)
+        {
+            this.live = live;
+            waiting = WorkCaption(live ? "Waiting for model activity…" : "No activity was reported by the model.");
+            LiveContent.Children.Add(waiting);
+        }
 
         internal void SetCall(RunCall call)
         {
+            var first = entries.TryAdd(call.Id, call);
+            entries[call.Id] = call;
             if (call.Reasoning is not null) {
-                var first = entries.TryAdd(call.Id, call);
-                entries[call.Id] = call;
                 if (openReasoning.TryGetValue(call.Id, out var text)) text.Text = call.Reasoning;
                 if (first) AddReasoning(call.Id);
                 return;
             }
-            if (statuses.TryGetValue(call.Id, out var existing)) {
-                existing.Text = Status(call);
+            if (refreshTools.TryGetValue(call.Id, out var refresh)) {
+                refresh(call);
                 return;
             }
 
             waiting.Visibility = Visibility.Collapsed;
             var status = WorkCaption(Status(call));
             status.Margin = new Thickness(6, 0, 8, 0);
-            statuses.Add(call.Id, status);
 
             var details = new StackPanel { Spacing = 6 };
             var row = new KronoSection(CallTitle(call), details, status, compact: true);
             AutomationProperties.SetAutomationId(row, "ToolCall-" + call.Id);
+            TextBlock? code = null;
+            Button? copy = null;
+            void RefreshTool(RunCall current) {
+                row.SetTitle(CallTitle(current));
+                status.Text = Status(current);
+                if (code is not null) code.Text = current.InputJson ?? (live && !current.Stopped && current.Succeeded is null
+                    ? "Waiting for tool input…" : "No complete JSON input was received for this call.");
+                if (copy is not null) copy.IsEnabled = current.InputJson is not null;
+            }
+            refreshTools.Add(call.Id, RefreshTool);
             row.Expanding += (_, _) => {
                 if (details.Children.Count != 0) return;
-                if (call.InputJson is not { } input) {
-                    details.Children.Add(WorkCaption("Tool input was not saved for this run."));
-                    return;
-                }
                 var header = new Grid { ColumnSpacing = 6 };
                 header.ColumnDefinitions.Add(new ColumnDefinition());
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                header.Children.Add(WorkCaption(call.Name + " · JSON input"));
-                var copy = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28,
+                header.Children.Add(WorkCaption("Raw JSON"));
+                copy = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28,
                     Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
                 KronoInputMotion.AttachFlatHover(copy);
                 KronoToolTips.Set(copy, "Copy JSON");
                 AutomationProperties.SetName(copy, "Copy JSON");
                 copy.Click += (_, _) => {
+                    if (entries[call.Id].InputJson is not { } input) return;
                     var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
                     data.SetText(input);
                     Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
@@ -250,10 +336,11 @@ public sealed partial class MainPage
                 Grid.SetColumn(copy, 1);
                 header.Children.Add(copy);
                 details.Children.Add(header);
-                var code = new TextBlock { Text = input, FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize,
+                code = new TextBlock { FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize,
                     TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FlowDirection = FlowDirection.LeftToRight };
                 AutomationProperties.SetAutomationId(code, "ToolInput-" + call.Id);
                 details.Children.Add(new ScrollViewer { Content = code, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+                RefreshTool(entries[call.Id]);
             };
             LiveContent.Children.Add(row);
         }
@@ -270,9 +357,10 @@ public sealed partial class MainPage
                     IsTextSelectionEnabled = true };
                 AutomationProperties.SetAutomationId(text, "ModelReasoningText");
                 openReasoning.Add(id, text);
-                body.Children.Add(new ScrollViewer { Content = text, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+                body.Children.Add(live ? text : new ScrollViewer { Content = text, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             };
             LiveContent.Children.Add(row);
+            row.IsExpanded = true;
         }
 
         static string CallTitle(RunCall call)
@@ -290,6 +378,6 @@ public sealed partial class MainPage
             return action + " · " + target;
         }
 
-        static string Status(RunCall call) => call.Succeeded switch { true => "Done", false => "Failed", _ => "In progress" };
+        static string Status(RunCall call) => call.Succeeded switch { true => "Done", false => "Failed", _ => call.Stopped ? "Stopped" : "In progress" };
     }
 }

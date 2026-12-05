@@ -18,6 +18,26 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('reports a streamed call where it begins and updates the same call after its input and execution', async () => {
+    const runtime = new AgentRuntime()
+    runtime.registerProvider(provider([[
+      { type: 'reasoning', content: 'Before' },
+      { type: 'tool_call_start', toolStart: { id: call.toolCall.id, name: call.toolCall.name } },
+      { type: 'reasoning', content: 'During' },
+      call,
+    ], [{ type: 'reasoning', content: 'After' }, { type: 'done' }]]).adapter)
+    runtime.registerTools([{ name: 'write_test', description: '', inputSchema: z.object({ value: z.string() }),
+      capabilities: { requiresPermission: 'write', canCancel: false, longRunning: false }, execute: async () => ({ success: true }) }])
+    const timeline: string[] = []
+    for await (const chunk of runtime.execute([], {
+      mode: 'agent', permissions: 'ask', modelId: 'test', providerId: 'test',
+      emitToolActivity: update => timeline.push(`${update.id}: ${update.succeeded ?? update.inputJson ?? 'In progress'}`),
+      requestApproval: async () => { timeline.push('Approval'); return { approved: true } },
+    })) {
+      if (chunk.type === 'reasoning') timeline.push(chunk.content!)
+    }
+    expect(timeline).toEqual(['Before', 'call-1: In progress', 'During', 'call-1: {"value":"ok"}', 'Approval', 'call-1: true', 'After'])
+  })
   it('lets a local model correct invalid tool parameters before execution', async () => {
     const runtime = new AgentRuntime()
     const fake = provider([

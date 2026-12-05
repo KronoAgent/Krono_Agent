@@ -4,7 +4,7 @@
         <TextBlock Text="{x:Bind ((local:ProjectFileEntry)Content).Name}"
                    Tag="{x:Bind ((local:ProjectFileEntry)Content).Path}"
                    CanDrag="{x:Bind ((local:ProjectFileEntry)Content).IsFile}"
-                   DragStarting="DragFileTreeLabel" DoubleTapped="OpenFileTreeLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                   DragStarting="DragFileTreeLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
     </DataTemplate>
     <DataTemplate x:Key="ChatRailHeading">
         <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -98,6 +98,9 @@
         <Button Content="Open chat" VerticalAlignment="Center" Margin="0,-4,0,4" Click="OpenActivityChat"/>
     </InfoBar.ActionButton>
 </InfoBar>
+<ScrollViewer x:Name="WorkspaceErrorsScroll" MaxHeight="240" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+    <StackPanel x:Name="WorkspaceErrors" Spacing="8"/>
+</ScrollViewer>
 </StackPanel>
 <InfoBar x:Name="Approval" Grid.Row="1" IsOpen="False" IsClosable="False" Severity="Warning" Title="Agent action needs approval">
     <InfoBar.Content>
@@ -132,6 +135,7 @@
 <TextBlock Grid.Column="1" x:Name="AuthTitle" Text="Welcome to Krono" FontFamily="{ThemeResource KronoDisplayFont}" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
 </Grid>
 <TextBlock x:Name="AuthSubtitle" Text="Sign in to your workspace." Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+<StackPanel x:Name="SignInErrors" Spacing="8" Visibility="Collapsed"/>
 <local:KronoTextBox x:Name="EmailInput" Header="Email"/>
 <StackPanel Spacing="4">
 <TextBlock Text="Password"/>

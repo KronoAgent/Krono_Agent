@@ -16,6 +16,7 @@ internal sealed class KronoSection : Grid
     readonly FrameworkElement content;
     readonly Border body;
     readonly ToggleButton headerButton;
+    readonly TextBlock heading;
     readonly FontIcon chevron;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     bool expanded;
@@ -48,8 +49,8 @@ internal sealed class KronoSection : Grid
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center });
+        heading = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        header.Children.Add(heading);
         if (headerDetail is not null) {
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             SetColumn(headerDetail, 1);
@@ -66,8 +67,7 @@ internal sealed class KronoSection : Grid
             headerButton.Padding = new Thickness(6, 2, 6, 2);
             KronoInputMotion.AttachFlatHover(headerButton);
         }
-        AutomationProperties.SetName(headerButton, title);
-        AutomationProperties.SetName(this, title);
+        SetTitle(title);
         headerButton.Click += (_, _) => IsExpanded = headerButton.IsChecked == true;
         Children.Add(headerButton);
         var clip = new RectangleGeometry();
@@ -93,6 +93,15 @@ internal sealed class KronoSection : Grid
             body.MaxHeight = Math.Max(0, from + (to - from) * eased);
         };
     }
+
+    internal void SetTitle(string title)
+    {
+        heading.Text = title;
+        AutomationProperties.SetName(headerButton, title);
+        AutomationProperties.SetName(this, title);
+    }
+
+    internal void SetHeadingContent(Action<TextBlock> draw) => draw(heading);
 
     void Animate()
     {

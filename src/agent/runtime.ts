@@ -133,6 +133,7 @@ export class AgentRuntime {
       if (config.signal?.aborted) throw new Error('Run cancelled')
       if (Date.now() > deadline) throw new Error('Run time budget exceeded')
       const pending: ToolCall[] = []
+      const announced = new Set<string>()
       let text = ''
       let providerState: Record<string, unknown> | undefined
       for await (const chunk of provider.createCompletion({ ...request, signal: config.signal })) {
@@ -141,21 +142,38 @@ export class AgentRuntime {
         if (chunk.type === 'provider_state') { providerState = chunk.providerState; continue }
         if (chunk.type === 'reasoning') { yield { ...chunk, content: redact(chunk.content) }; continue }
         if (chunk.type === 'text') text += chunk.content ?? ''
-        if (chunk.type === 'tool_call' && chunk.toolCall) pending.push(chunk.toolCall)
-        else if (chunk.type !== 'done') yield chunk
+        if (chunk.type === 'tool_call_start' && chunk.toolStart) {
+          if (!announced.has(chunk.toolStart.id)) {
+            announced.add(chunk.toolStart.id)
+            config.emitToolActivity?.(chunk.toolStart)
+          }
+          continue
+        }
+        if (chunk.type === 'tool_call' && chunk.toolCall) {
+          const call = chunk.toolCall
+          announced.delete(call.id)
+          const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
+          config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
+            target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
+          pending.push(call)
+        } else if (chunk.type !== 'done') yield chunk
       }
+      if (announced.size) throw new Error('Model did not finish sending a tool call')
       if (!pending.length) { yield { type: 'done' }; return }
       request.messages.push({ role: 'assistant', content: text, toolCalls: pending, providerState })
       for (const call of pending) {
         if (++calls > (config.maxToolCalls ?? 100)) throw new Error('Tool-call budget exceeded')
         if (config.signal?.aborted) throw new Error('Run cancelled')
         const tool = availableTools.find(candidate => candidate.name === call.name)
-        if (!tool) throw new Error('Model requested a tool unavailable in the current mode')
+        if (!tool) {
+          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+          throw new Error('Model requested a tool unavailable in the current mode')
+        }
         const validation = (tool.inputSchema as ZodTypeAny).safeParse(call.arguments)
         if (!validation.success) {
+          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
           if (!isLocalProvider(config.providerId)) throw validation.error
           const explanation = `The local model sent invalid parameters for ${tool.name}.`
-          config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call), succeeded: false })
           if (++invalidLocalCalls >= 3) throw new Error(explanation + ' Try a shorter task or select a model with stronger tool support.')
           request.messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({
             success: false, error: explanation + ' Retry using the parameter types in the tool definition.',
@@ -175,9 +193,6 @@ export class AgentRuntime {
             path: redact(change.path)!, before: redact(change.before)!, after: redact(change.after)! }) : undefined,
           emitFileTrackingPartial: config.emitFileTrackingPartial,
         }
-        const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
-        config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
-          target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
         const permission = tool.capabilities.requiresPermission
         const step = call.name + JSON.stringify(call.arguments)
         if (permission !== 'none' && permission !== 'read' && config.permissions === 'ask') {

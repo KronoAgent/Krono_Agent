@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { watchFile, unwatchFile } from 'node:fs'
 import { AgentRuntime } from '../agent/runtime'
+import { describeFailure } from '../agent/diagnostics'
 import { agentBrowserTool } from '../agent/tools/browser'
 import { screenshotTool } from '../agent/tools/screenshot'
 import { parseAttachments, stageAttachments } from './attachments'
@@ -38,6 +39,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   void (async () => {
     let id = ''
     let credential = ''
+    let phase: 'run' | 'test' | 'models' | undefined
+    let deadlineReached = false
+    let runSignal: AbortSignal | undefined
     let cleanupRun: (() => void) | undefined
     let scratchDir: string | undefined
     let text = ''
@@ -52,6 +56,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     try {
       const request = Request.parse(JSON.parse(line)); id = request.id
       const { method, data } = request
+      if (method === 'run' || method === 'test' || method === 'models') phase = method
       credential = typeof data?.apiKey === 'string' ? data.apiKey : ''
       const savePlugin = (pluginId: string, grantId: string, connection: unknown) =>
         send({ id, event: 'plugin:credentials', data: { pluginId, grantId, connection } })
@@ -126,8 +131,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const toolsEnabled = !compatible || data.toolsEnabled === true
       const controller = new AbortController()
       if (method === 'run') {
+        runSignal = controller.signal
         active.set(id, controller)
-        const deadline = setTimeout(() => controller.abort(), 30 * 60 * 1000)
+        const deadline = setTimeout(() => { deadlineReached = true; controller.abort() }, 30 * 60 * 1000)
         cleanupRun = () => { clearTimeout(deadline); controller.abort(); active.delete(id) }
         if (data.browserEnabled === true) runtime.registerTools([agentBrowserTool(input => new Promise(resolve => {
           const requestId = randomUUID()
@@ -150,7 +156,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       }
       await runtime.configureProvider(provider, compatible ? z.string().parse(data.apiKey) : z.string().min(1).parse(data.apiKey), compatible ? { endpoint: z.string().parse(data.endpoint), toolsEnabled } : {})
       if (method === 'models') { send({ id, result: await runtime.getProvider(provider)!.listModels() }); return }
-      if (method === 'test') { send({ id, result: await runtime.getProvider(provider)!.testConnection() }); return }
+      if (method === 'test') {
+        const result = await runtime.getProvider(provider)!.testConnection()
+        const diagnostic = result.success ? undefined : result.diagnostic ?? describeFailure(new Error(result.error), 'test')
+        send({ id, result: { success: result.success, latencyMs: result.latencyMs, diagnostic } }); return
+      }
       {
         const config = z.object({ mode: z.enum(['chat','plan','agent','goal']), permissions: z.enum(['ask','project','full']), modelId: z.string().min(1), reasoningEffort: z.enum(['none','low','medium','high','xhigh','max']).optional(), fastMode: z.boolean().optional(), projectDirs: z.array(z.string()), instructions: z.string(), memories: z.array(z.string()) }).parse(data)
         const plugins = z.array(PluginConfig).max(40).safeParse(data.plugins ?? [])
@@ -215,7 +225,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         flushText()
         send({ id, result: true })
       }
-    } catch (error) { flushText(); const message = error instanceof Error ? error.message : 'Worker request failed'; send({ id, error: credential ? message.split(credential).join('[redacted]') : message }) }
+    } catch (error) {
+      flushText()
+      if (phase) {
+        const diagnostic = describeFailure(deadlineReached ? new Error('Run time budget exceeded') : runSignal?.aborted ? new Error('Run cancelled') : error, phase)
+        send({ id, error: diagnostic.message, diagnostic })
+      } else {
+        const message = error instanceof Error ? error.message : 'Worker request failed'
+        send({ id, error: credential ? message.split(credential).join('[redacted]') : message })
+      }
+    }
     finally {
       cleanupRun?.()
       if (scratchDir) {

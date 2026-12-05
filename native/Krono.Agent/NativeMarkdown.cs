@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -94,10 +95,25 @@ public static partial class NativeMarkdown
             output.Blocks.Add(paragraph);
         }
 
-        void AddBlocks(IEnumerable<Markdig.Syntax.Block> children, int depth = 0)
+        void AddBlocks(IEnumerable<Markdig.Syntax.Block> children, int depth = 0, string? marker = null)
         {
+            void AddListMarker(Paragraph? paragraph = null)
+            {
+                if (marker is null) return;
+                if (paragraph is null) {
+                    paragraph = new Paragraph { Margin = new Thickness(depth * 18, 0, 0, 0) };
+                    output.Blocks.Add(paragraph);
+                }
+                paragraph.Inlines.Add(new Run { Text = marker });
+                marker = null;
+            }
             foreach (var block in children) {
-                if (block is AlertBlock alert) {
+                if (block is not LeafBlock || block is CodeBlock or ThematicBreakBlock) AddListMarker();
+                if (block is ListBlock list) {
+                    var ordinal = long.TryParse(list.OrderedStart, NumberStyles.None, CultureInfo.InvariantCulture, out var start) ? start : 1;
+                    foreach (var item in list.OfType<ListItemBlock>())
+                        AddBlocks(item, depth + 1, list.IsOrdered ? (ordinal++).ToString(CultureInfo.InvariantCulture) + ". " : "• ");
+                } else if (block is AlertBlock alert) {
                     var kind = alert.Kind.ToString().ToLowerInvariant();
                     var title = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind);
                     // The callout body starts inside the list indentation, padding and border.
@@ -127,15 +143,16 @@ public static partial class NativeMarkdown
                     AddBox(body, (code as FencedCodeBlock)?.Info ?? "", "MarkdownCodeBox", depth, false, content);
                 } else if (block is LeafBlock leaf) {
                     var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 0, 0, 8) };
-                    if (block.Parent is ListItemBlock) paragraph.Inlines.Add(new Run { Text = "• " });
+                    AddListMarker(paragraph);
                     if (leaf.Inline is not null) AddInlines(leaf.Inline, paragraph.Inlines);
                     else paragraph.Inlines.Add(new Run { Text = leaf.Lines.ToString() });
                     if (block is HeadingBlock heading) { paragraph.FontSize = textSize + (7 - heading.Level) * 2; paragraph.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; }
                     output.Blocks.Add(paragraph);
                 } else if (block is ThematicBreakBlock) {
                     var paragraph = new Paragraph(); paragraph.Inlines.Add(new Run { Text = "────────────────────────" }); output.Blocks.Add(paragraph);
-                } else if (block is ContainerBlock container) AddBlocks(container, depth + (block is ListBlock ? 1 : 0));
+                } else if (block is ContainerBlock container) AddBlocks(container, depth);
             }
+            AddListMarker();
         }
         void AddInlines(ContainerInline container, InlineCollection target)
         {

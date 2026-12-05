@@ -209,6 +209,9 @@ const server = http.createServer((request, response) => {
   }
   else if (request.url === '/v1/models') {
     response.setHeader('Content-Type', 'application/json')
+    if (request.headers.authorization === 'Bearer fixture-rejected-key') {
+      response.writeHead(401); response.end(JSON.stringify({ error: { message: 'Rejected fixture credential' } })); return
+    }
     const models = [
       ['gpt-5-mini', 1700000000],
       ['gpt-image-1', 1900000000],
@@ -260,13 +263,23 @@ const server = http.createServer((request, response) => {
         } else {
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
-            delta: '## Streaming activity heading\n\n> [!NOTE]\n> Code for this check.\n\n```js\nconst checked = true;\n```\n\n' }) + '\n\n')
-          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: {
-            type: 'function_call', call_id: 'native-activity-write', name: 'write_file',
-            arguments: JSON.stringify({ path: path.join(home, 'activity-proof.txt'), content: 'first line\nsecond line\n' })
-          } }) + '\n\n')
-          complete(response, '')
+            delta: '## Streaming activity heading\n\n> [!NOTE]\n> Code for this check.\n\n```js\nconst checked = true;\n```\n\n- Bullet item\n\n4. First numbered item\n4. Second numbered item\n\n' }) + '\n\n')
+          const item = { type: 'function_call', call_id: 'native-activity-write', name: 'write_file' }
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.added', item }) + '\n\n')
+          setTimeout(() => {
+            response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { ...item,
+              arguments: JSON.stringify({ path: path.join(home, 'activity-proof.txt'), content: 'first line\nsecond line\n' })
+            } }) + '\n\n')
+            complete(response, '')
+          }, 2500)
         }
+        return
+      }
+      if (lastUser === 'NATIVE_STOP_PROOF') {
+        response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning retained before the stop.' }) + '\n\n')
+        response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
+          error: { code: 'context_length_exceeded', message: 'Fixture provider context error' }
+        } }) + '\n\n')
         return
       }
       if (lastUser?.startsWith('Use the selected fixture file')) {

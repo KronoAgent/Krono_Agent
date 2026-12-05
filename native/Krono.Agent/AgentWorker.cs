@@ -9,7 +9,13 @@ namespace Krono_Agent;
 public sealed class AgentWorker : IDisposable
 {
     private readonly Process process;
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> pending = new();
+    sealed class PendingRequest(string? operation)
+    {
+        internal readonly TaskCompletionSource<JsonNode?> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly string? Operation = operation;
+        internal string Stage = "starting";
+    }
+    private readonly ConcurrentDictionary<string, PendingRequest> pending = new();
     internal bool HasPendingRequests => !pending.IsEmpty;
     public event Action<string, string, JsonNode?>? Event;
     internal Func<string, JsonNode, Task<object>>? BrowserRequest { get; set; }
@@ -29,7 +35,8 @@ public sealed class AgentWorker : IDisposable
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         } };
         process.StartInfo.ArgumentList.Add(Path.Combine(folder, "engine.cjs"));
-        process.Start();
+        try { process.Start(); }
+        catch (Exception error) { App.RecordFault("Starting agent worker", error); throw; }
         output = Task.Run(ReadOutput);
         diagnostics = Task.Run(DrainDiagnostics);
     }
@@ -42,24 +49,60 @@ public sealed class AgentWorker : IDisposable
                 if (message?["id"] is not { } requestId) continue;
                 var id = requestId.ToString();
                 if (message["event"] is { } type) {
+                    if (pending.TryGetValue(id, out var active) && active.Operation == "run")
+                        TrackRunStage(active, type.ToString(), message["data"]);
                     try { await Deliver(id, type.ToString(), message["data"]); }
                     catch (Exception error) {
                         App.RecordFault("Agent event", error);
-                        if (pending.TryRemove(id, out var failed)) failed.TrySetException(new IOException("The app could not display an agent update."));
+                        if (pending.TryRemove(id, out var failed)) {
+                            RecordOutcome(id, failed, "ui-event-failed");
+                            failed.Result.TrySetException(new IOException("The app could not display an agent update."));
+                        }
                     }
                 } else if (pending.TryRemove(id, out var waiter)) {
-                    if (message["error"] is { } error) waiter.TrySetException(new InvalidOperationException(error.ToString()));
-                    else waiter.TrySetResult(message["result"]);
+                    var result = message["result"];
+                    var diagnostic = message["diagnostic"] ?? (waiter.Operation == "test" ? result?["diagnostic"] : null);
+                    var failedTest = waiter.Operation == "test" && result?["success"]?.GetValue<bool>() == false;
+                    RecordOutcome(id, waiter, message["error"] is null && !failedTest ? "completed" : "failed", diagnostic);
+                    if (message["error"] is { } error) waiter.Result.TrySetException(new InvalidOperationException(error.ToString()));
+                    else waiter.Result.TrySetResult(result);
                 }
             }
         } catch (Exception error) {
             if (!disposed) App.RecordFault("Agent transport", error);
         } finally {
             stopped = true;
+            if (!disposed) App.RecordAgentDiagnostic(process.HasExited ? $"worker exited (code {process.ExitCode})" : "worker output closed");
             foreach (var (id, _) in pending) {
-                if (pending.TryRemove(id, out var waiter)) waiter.TrySetException(new IOException("Agent worker stopped."));
+                if (pending.TryRemove(id, out var waiter)) {
+                    RecordOutcome(id, waiter, disposed ? "worker-disposed" : "worker-disconnected");
+                    waiter.Result.TrySetException(new IOException("The local agent engine disconnected before returning a result."));
+                }
             }
         }
+    }
+
+    static void TrackRunStage(PendingRequest request, string type, JsonNode? data)
+    {
+        request.Stage = type switch {
+            "approval" => "waiting for approval",
+            "tool-activity" when data?["succeeded"]?.GetValue<bool>() == false => "tool failed or was declined",
+            "tool-activity" when data?["succeeded"]?.GetValue<bool>() == true => "tool completed",
+            "tool-activity" => "receiving tool call",
+            "chunk" when data?["type"]?.ToString() == "tool_call" => "executing tool",
+            "chunk" when data?["type"]?.ToString() is "text" or "reasoning" => "receiving model output",
+            _ => request.Stage
+        };
+    }
+
+    static void RecordOutcome(string id, PendingRequest request, string outcome, JsonNode? diagnostic = null)
+    {
+        if (request.Operation is not { } operation) return;
+        var code = diagnostic?["code"]?.ToString();
+        var status = diagnostic?["status"]?.GetValue<int>();
+        var reason = code is { Length: > 0 and <= 48 } && code.All(c => char.IsAsciiLetterLower(c) || c == '-') ? $" reason={code}" : "";
+        var http = status is >= 400 and <= 599 ? $" http={status}" : "";
+        App.RecordAgentDiagnostic($"{operation} {id} {outcome} stage={request.Stage}{reason}{http}");
     }
 
     async Task DrainDiagnostics()
@@ -104,7 +147,7 @@ public sealed class AgentWorker : IDisposable
     {
         await writer.WaitAsync().ConfigureAwait(false);
         try {
-            if (disposed || stopped) throw new IOException("Agent worker stopped.");
+            if (disposed || stopped) throw new IOException("The local agent engine is no longer available.");
             var request = new { id, method, data };
             var line = method == "run"
                 ? await Task.Run(() => JsonSerializer.Serialize(request)).ConfigureAwait(false)
@@ -120,11 +163,17 @@ public sealed class AgentWorker : IDisposable
             request["browserEnabled"] = true;
             data = request;
         }
-        var waiter = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiter = new PendingRequest(method is "run" or "test" or "models" ? method : null);
         if (!pending.TryAdd(id, waiter)) throw new InvalidOperationException("Request already pending.");
+        if (waiter.Operation is not null) {
+            var providerId = (data as JsonObject)?["providerId"]?.ToString() ?? data.GetType().GetProperty("providerId")?.GetValue(data) as string;
+            var provider = ProviderCatalog.Ids.Contains(providerId ?? "") ? providerId : "unknown";
+            App.RecordAgentDiagnostic($"{method} {id} started provider={provider}");
+        }
         try {
-            await Send(id, method, data).ConfigureAwait(false);
-            return await waiter.Task.ConfigureAwait(false);
+            try { await Send(id, method, data).ConfigureAwait(false); }
+            catch { if (pending.TryRemove(id, out _)) RecordOutcome(id, waiter, "send-failed"); throw; }
+            return await waiter.Result.Task.ConfigureAwait(false);
         } finally { pending.TryRemove(id, out _); }
     }
 

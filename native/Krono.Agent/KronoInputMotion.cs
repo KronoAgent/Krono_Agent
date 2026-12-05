@@ -415,6 +415,7 @@ internal static class KronoInputMotion
     {
         if (Attached.TryGetValue(field, out _)) return;
         Attached.Add(field, new object());
+        if (field is TextBox input) KronoInputUndo.BindVerticalCaret(input);
         if (style is not null) field.Style = (Style)Application.Current.Resources[style];
         Border? inputFace = null;
         SolidColorBrush? rim = null;

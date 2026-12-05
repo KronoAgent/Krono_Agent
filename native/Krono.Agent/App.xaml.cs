@@ -27,14 +27,21 @@ public partial class App : Application
     internal static void RecordFault(string component, Exception error)
     {
         // Keep stack frames and error types only. Exception messages can contain user inputs or credentials.
+        var trace = new System.Diagnostics.StackTrace(error, false).ToString();
+        WriteLog("native-errors.log", $"{component}: {error.GetType().Name} (0x{error.HResult:X8})\n{trace}");
+    }
+
+    internal static void RecordAgentDiagnostic(string entry) => WriteLog("agent-activity.log", entry);
+
+    static void WriteLog(string name, string entry)
+    {
         try {
             lock (faultLock) {
                 Directory.CreateDirectory(Workspace.Home);
-                var file = Path.Combine(Workspace.Home, "native-errors.log");
+                var file = Path.Combine(Workspace.Home, name);
                 if (File.Exists(file) && new FileInfo(file).Length > 256 * 1024)
                     File.Move(file, file + ".previous", true);
-                var trace = new System.Diagnostics.StackTrace(error, false).ToString();
-                File.AppendAllText(file, $"[{DateTimeOffset.Now:O}] {component}: {error.GetType().Name} (0x{error.HResult:X8})\n{trace}\n");
+                File.AppendAllText(file, $"[{DateTimeOffset.Now:O}] {entry}\n");
             }
         } catch (Exception loggingError) when (loggingError is IOException or UnauthorizedAccessException) { }
     }

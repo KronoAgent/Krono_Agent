@@ -65,7 +65,6 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
     if (!response.body) throw new Error('Ollama returned an empty response.')
 
     const input = Readable.fromWeb(response.body as ReadableStream<Uint8Array>)
-    const calls: ToolCall[] = []
     let thinking = ''
     try {
       for await (const line of readLines(input)) {
@@ -79,12 +78,12 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
         if (data.message?.content) yield { type: 'text', content: data.message.content }
         for (const call of data.message?.tool_calls ?? []) {
           const { name, arguments: args } = call.function
-          calls.push({ id: randomUUID(), name, arguments: args })
+          const toolCall: ToolCall = { id: randomUUID(), name, arguments: args }
+          yield { type: 'tool_call', toolCall }
         }
         if (!data.done) continue
         if (data.done_reason === 'length') throw new Error('Ollama reached its token limit before finishing.')
         if (thinking) yield { type: 'provider_state', providerState: { ollamaThinking: thinking } }
-        for (const toolCall of calls) yield { type: 'tool_call', toolCall }
         yield { type: 'done' }
         return
       }

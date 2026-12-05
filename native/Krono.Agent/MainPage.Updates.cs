@@ -64,7 +64,7 @@ public sealed partial class MainPage
         if (hidden) _ = CheckAndDownloadFromTray();
         if (!hidden) {
             RefreshUpdateButton();
-            if (runId is not null) { streamTimer.Start(); if (liveWork is not null) workClock.Start(); }
+            if (runId is not null || scheduledRun is not null) { streamTimer.Start(); if (liveWork is not null) workClock.Start(); }
             if (liveWork is not null) foreach (var id in runActivityOrder) liveWork.SetCall(runCalls[id]);
             if (streamDirty) FlushStream();
         }

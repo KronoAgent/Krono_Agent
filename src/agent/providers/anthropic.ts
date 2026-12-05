@@ -11,7 +11,7 @@ export class AnthropicProvider implements ProviderAdapter {
   async testConnection(): Promise<ConnectionTestResult> {
     const start = Date.now()
     try { await this.listModels(); return { success: true, latencyMs: Date.now() - start } }
-    catch { return { success: false, error: 'Could not authenticate or list Anthropic models.' } }
+    catch (error) { return { success: false, diagnostic: describeFailure(error, 'test') } }
   }
   async listModels(): Promise<Model[]> {
     if (!this.client) throw new Error('Not configured')
@@ -46,7 +46,11 @@ export class AnthropicProvider implements ProviderAdapter {
     let inputTokens = 0, outputTokens = 0
     for await (const event of stream) {
       if (event.type === 'message_start') { inputTokens = event.message.usage.input_tokens; outputTokens = event.message.usage.output_tokens }
-      if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') pending.set(event.index, { call: { id: event.content_block.id, name: event.content_block.name, arguments: event.content_block.input as Record<string, unknown> }, json: '' })
+      if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
+        const { id, name, input } = event.content_block
+        pending.set(event.index, { call: { id, name, arguments: input as Record<string, unknown> }, json: '' })
+        yield { type: 'tool_call_start', toolStart: { id, name } }
+      }
       if (event.type === 'content_block_delta') {
         if (event.delta.type === 'text_delta') yield { type: 'text', content: event.delta.text }
         if (event.delta.type === 'thinking_delta') yield { type: 'reasoning', content: event.delta.thinking }
@@ -63,9 +67,14 @@ export class AnthropicProvider implements ProviderAdapter {
           pending.delete(event.index)
         }
       }
-      if (event.type === 'message_delta') outputTokens = event.usage.output_tokens
+      if (event.type === 'message_delta') {
+        outputTokens = event.usage.output_tokens
+        if (event.delta?.stop_reason === 'max_tokens') throw new Error('The model reached its output token limit.')
+        if (event.delta?.stop_reason === 'model_context_window_exceeded') throw new Error('The request exceeded the model context window.')
+      }
     }
     yield { type: 'done', usage: { promptTokens: inputTokens, completionTokens: outputTokens, totalTokens: inputTokens + outputTokens } }
   }
   async cancelCompletion(): Promise<void> { throw new Error('Cancel this request using its AbortSignal.') }
 }
+import { describeFailure } from '../diagnostics'

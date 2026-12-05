@@ -26,6 +26,7 @@ export interface ProviderConfig {
 export interface ConnectionTestResult {
   success: boolean
   error?: string
+  diagnostic?: import('./diagnostics').FailureDiagnostic
   latencyMs?: number
 }
 
@@ -80,10 +81,11 @@ export interface Tool {
 }
 
 export interface CompletionChunk {
-  type: 'text' | 'reasoning' | 'tool_call' | 'done' | 'error' | 'provider_state'
+  type: 'text' | 'reasoning' | 'tool_call_start' | 'tool_call' | 'done' | 'error' | 'provider_state'
   content?: string
   providerState?: Record<string, unknown>
   toolCall?: ToolCall
+  toolStart?: Pick<ToolCall, 'id' | 'name'>
   usage?: Usage
   error?: Error
 }

@@ -11,7 +11,7 @@ export class GoogleProvider implements ProviderAdapter {
   async testConnection(): Promise<ConnectionTestResult> {
     const start = Date.now()
     try { await this.listModels(); return { success: true, latencyMs: Date.now() - start } }
-    catch { return { success: false, error: 'Could not authenticate or list Gemini models.' } }
+    catch (error) { return { success: false, diagnostic: describeFailure(error, 'test') } }
   }
   async listModels(): Promise<Model[]> {
     if (!this.client) throw new Error('Not configured')
@@ -47,9 +47,11 @@ export class GoogleProvider implements ProviderAdapter {
       if (previous?.role === role) previous.parts!.push(...parts)
       else contents.push({ role, parts })
     }
+    const includeThoughts = /^gemini-(?:2\.5-|3[.-])/.test(request.model) && !/image|tts|live/.test(request.model)
     const config = {
       systemInstruction: request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n'),
       abortSignal: request.signal,
+      ...(includeThoughts ? { thinkingConfig: { includeThoughts: true } } : {}),
       ...(request.maxTokens ? { maxOutputTokens: request.maxTokens } : {}),
       ...(request.tools?.length ? { tools: [{ functionDeclarations: request.tools.map(tool => ({ name: tool.name, description: tool.description, parametersJsonSchema: tool.inputSchema })) }] } : {}),
     }
@@ -65,9 +67,10 @@ export class GoogleProvider implements ProviderAdapter {
       if (candidate?.finishReason && !['STOP','MAX_TOKENS'].includes(candidate.finishReason)) throw new Error('Gemini could not complete the response')
       for (const part of candidate?.content?.parts ?? []) {
         parts.push(part)
-        if (part.text && !part.thought) yield { type: 'text', content: part.text }
+        if (part.text && (!part.thought || includeThoughts)) yield { type: part.thought ? 'reasoning' : 'text', content: part.text }
         if (part.functionCall?.name) yield { type: 'tool_call', toolCall: { id: part.functionCall.id ?? randomUUID(), name: part.functionCall.name, arguments: part.functionCall.args ?? {} } }
       }
+      if (candidate?.finishReason === 'MAX_TOKENS') throw new Error('The model reached its output token limit.')
     }
     // Keep opaque signatures and model-only parts in the trusted runtime, never UI.
     yield { type: 'provider_state', providerState: { googleParts: parts } }
@@ -75,3 +78,4 @@ export class GoogleProvider implements ProviderAdapter {
   }
   async cancelCompletion(): Promise<void> { throw new Error('Cancel this request using its AbortSignal.') }
 }
+import { describeFailure } from '../diagnostics'

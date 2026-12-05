@@ -25,7 +25,8 @@ describe('native provider contracts', () => {
       { role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'read_file', arguments: {} }, { id: 'b', name: 'read_file', arguments: {} }] },
       { role: 'tool', toolCallId: 'a', content: 'first' }, { role: 'tool', toolCallId: 'b', content: 'second' },
     ] })) output.push(chunk)
-    expect(output[0].toolCall?.arguments).toEqual({ path: 'a.txt' })
+    expect(output[0]).toEqual({ type: 'tool_call_start', toolStart: { id: 'call', name: 'read_file' } })
+    expect(output[1].toolCall?.arguments).toEqual({ path: 'a.txt' })
     expect(output.at(-1)?.usage?.totalTokens).toBe(13)
     expect(mocks.anthropicCreate.mock.calls[0][0].messages[1].content).toHaveLength(2)
     expect(mocks.anthropicCreate.mock.calls[0][1].signal).toBe(signal)
@@ -55,6 +56,16 @@ describe('native provider contracts', () => {
     expect(mocks.googleStream.mock.calls[0][0].config.tools).toBeUndefined()
     expect(chunks.map(chunk => chunk.content).filter(Boolean)).toEqual(['Visible reply'])
     expect(chunks.some(chunk => chunk.type === 'provider_state')).toBe(false)
+  })
+  it('streams an explicitly requested Gemini thought summary as reasoning', async () => {
+    mocks.googleStream.mockResolvedValue(events([{ candidates: [{ content: { parts: [
+      { text: 'Reasoning summary', thought: true }, { text: 'Visible reply' },
+    ] } }] }]))
+    const provider = new GoogleProvider(); await provider.configure({ apiKey: 'test-placeholder' })
+    const chunks = []
+    for await (const chunk of provider.createCompletion({ model: 'gemini-2.5-flash', messages: [] })) chunks.push(chunk)
+    expect(mocks.googleStream.mock.calls[0][0].config.thinkingConfig).toEqual({ includeThoughts: true })
+    expect(chunks.slice(0, 2)).toEqual([{ type: 'reasoning', content: 'Reasoning summary' }, { type: 'text', content: 'Visible reply' }])
   })
   it('discovers models from provider catalogs rather than stale hardcoded IDs', async () => {
     mocks.anthropicModels.mockReturnValue(events([{ id: 'current', display_name: 'Current', lifecycle: 'active' }, { id: 'retired', lifecycle: 'retired' }]))

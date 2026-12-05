@@ -79,7 +79,7 @@ it('continues an Ollama tool run after its next request exceeds the server conte
     return chunks
   }
   const first = await run()
-  expect(first.map(chunk => chunk.type)).toEqual(['reasoning', 'provider_state', 'tool_call', 'done'])
+  expect(first.map(chunk => chunk.type)).toEqual(['reasoning', 'tool_call', 'provider_state', 'done'])
   expect(nativeRequests[0]).toMatchObject({
     options: { num_ctx: 8192 },
     messages: [
@@ -89,9 +89,9 @@ it('continues an Ollama tool run after its next request exceeds the server conte
     ],
   })
 
-  const call = first[2].toolCall!
+  const call = first[1].toolCall!
   messages.push(
-    { role: 'assistant', content: '', toolCalls: [call], providerState: first[1].providerState },
+    { role: 'assistant', content: '', toolCalls: [call], providerState: first[2].providerState },
     { role: 'tool', content: 'Package contents', toolCallId: call.id },
   )
   expect(await run()).toEqual([{ type: 'text', content: 'Finished' }, { type: 'done' }])

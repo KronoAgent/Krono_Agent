@@ -35,6 +35,9 @@ public static class KronoWindowCapture {
         };
         return SendInput((uint)entries.Length, entries, Marshal.SizeOf(typeof(Input))) == entries.Length;
     }
+    public static bool PressExtendedKey(ushort key) {
+        return SendInput(2, new Input[] { Key(key, 1), Key(key, 3) }, Marshal.SizeOf(typeof(Input))) == 2;
+    }
     public static bool PressAltArrow(bool left) {
         const ushort alt = 0x12;
         ushort arrow = left ? (ushort)0x25 : (ushort)0x27;
@@ -958,7 +961,41 @@ public static class PluginFixture {
             $preview = (Find 'LiveMarkdownEditing').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if ($preview.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) { $preview.Toggle() }
             SelectNav 'Chats'
+            $shell = New-Object -ComObject WScript.Shell
+            if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the composer for the keyboard check' }
+            $editor = Find 'Composer'
+            $bounds = WaitForBounds 'Composer'
+            [KronoWindowCapture]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2)) | Out-Null
+            [KronoWindowCapture]::ClickMouse(2, 4, 0) | Out-Null
+            $draftText = $editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+            $draftText.DocumentRange.Select()
+            [KronoWindowCapture]::TypeText('abcd') | Out-Null
+            $shell.SendKeys('+{ENTER}')
+            [KronoWindowCapture]::TypeText('1234') | Out-Null
+            Start-Sleep -Milliseconds 200
+            [KronoWindowCapture]::PressControlKey(0x24) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x27) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x27) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x26) | Out-Null
+            [KronoWindowCapture]::TypeText('x') | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x28) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x28) | Out-Null
+            [KronoWindowCapture]::TypeText('y') | Out-Null
+            Start-Sleep -Milliseconds 250
+            $draft = $draftText.DocumentRange.GetText(-1)
+            if (($draft -replace '\r\n?', "`n").TrimEnd() -ne "xabcd`n1234y") {
+                $sample = $draft -replace '[^abcd1234xy\r\n]', '.' -replace '[\r\n]', '|'
+                throw "Vertical caret movement did not respect the first and last line boundaries ($sample)"
+            }
+            $draftText.DocumentRange.Select()
+            [KronoWindowCapture]::TypeText('NATIVE_ACTIVITY_PROOF') | Out-Null
+            Start-Sleep -Milliseconds 350
+            if ($draftText.DocumentRange.GetText(-1).Trim() -ne 'NATIVE_ACTIVITY_PROOF') { throw 'The keyboard fixture did not reset the draft before sending' }
             Invoke 'Send' -ByName
+            Find 'ToolCall-native-activity-write' | Out-Null
+            Find 'In progress' -ByName | Out-Null
+            if (FindOptional 'Allow once' -ByName) { throw 'The call did not appear before its streamed arguments completed' }
+            Find 'Reasoning before the fixture write.' -ByName | Out-Null
             Find 'Allow once' -ByName | Out-Null
             $editor = Find 'Composer'
             if ($editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Trim().Length -ne 0) {
@@ -1003,6 +1040,9 @@ public static class PluginFixture {
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
             $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
+            if (!$completed.Contains(([char]0x2022 + ' Bullet item')) -or !$completed.Contains('4. First numbered item') -or !$completed.Contains('5. Second numbered item')) {
+                throw 'Markdown did not distinguish bullets from ordered list numbering'
+            }
             $callout = Find 'MarkdownCallout'
             $codeBox = Find 'MarkdownCodeBox'
             Find 'Copy callout' -ByName | Out-Null
@@ -1032,6 +1072,12 @@ public static class PluginFixture {
             if (($activityIds -join ',') -ne 'ModelReasoningBlock,ToolCall-native-activity-write,ModelReasoningBlock') {
                 throw "Reasoning and tool calls were out of order: $activityIds"
             }
+            $reasoningId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ModelReasoningBlock')
+            foreach ($reasoning in $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $reasoningId)) {
+                $reasoning.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            }
+            Find 'Reasoning before the fixture write.' -ByName | Out-Null
+            Find 'Reasoning after the fixture write.' -ByName | Out-Null
             $call = (Find 'ToolCall-native-activity-write').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($call.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Tool call opened by default' }
             $call.Expand()
@@ -1065,10 +1111,64 @@ public static class PluginFixture {
             }
             Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
-            Find 'activity-proof.txt' -ByName | Out-Null
+            Invoke 'activity-proof.txt' -ByName
+            WaitForBounds 'SideFilePreview' | Out-Null
+            Invoke 'ToggleFileTree'
+            Find 'Show file tree' -ByName | Out-Null
+            WaitForBounds 'SideFilePreview' | Out-Null
+            Invoke 'ToggleFileTree'
+            Invoke 'activity-proof.txt' -ByName
+            if ((FindOptional 'SideFilePreview').Current.BoundingRectangle.Height -gt 0) { throw 'Selecting the same file again did not hide its preview' }
+            Invoke 'activity-proof.txt' -ByName
+            WaitForBounds 'SideFilePreview' | Out-Null
             Invoke '+ New chat' -ByName
             Find 'What would you like to work on?' -ByName | Out-Null
             if (FindOptional 'ToolsWorkspaceLauncher') { throw 'Tools launcher stayed visible in a new draft' }
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SetValue 'ProviderKey' 'ixture-rejected-ke'
+            if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the masked API-key input' }
+            $key = WaitForBounds 'ProviderKey'
+            [KronoWindowCapture]::SetCursorPos([int]($key.Left + $key.Width / 2), [int]($key.Top + $key.Height / 2)) | Out-Null
+            [KronoWindowCapture]::ClickMouse(2, 4, 0) | Out-Null
+            Start-Sleep -Milliseconds 180
+            if (!(Find 'ProviderKey').Current.HasKeyboardFocus) { throw 'The masked API-key field did not receive focus' }
+            [KronoWindowCapture]::PressExtendedKey(0x24) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x27) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x27) | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x26) | Out-Null
+            Start-Sleep -Milliseconds 100
+            [KronoWindowCapture]::TypeText('f') | Out-Null
+            [KronoWindowCapture]::PressExtendedKey(0x28) | Out-Null
+            Start-Sleep -Milliseconds 100
+            [KronoWindowCapture]::TypeText('y') | Out-Null
+            Start-Sleep -Milliseconds 250
+            Invoke 'Test connection' -ByName
+            Find 'ErrorNotice' | Out-Null
+            Start-Sleep -Milliseconds 5200
+            $notice = Find 'ErrorNotice'
+            (Find 'More info' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            if ((Find 'ErrorDetails').Current.Name -notmatch 'Connection test ID') { throw 'Error details did not show the connection test ID' }
+            $close = $notice.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'CloseButton'))
+            $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            SelectSettingsCategory 'Diagnostics'
+            $log = Find 'Log contents' -ByName
+            $data = $log.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($data -notmatch 'run [0-9a-f-]+ completed' -or $data -notmatch 'reason=credential-rejected http=401' -or $data -match 'fixture-rejected-key') {
+                throw 'Agent and authentication outcomes were not safely recorded in Diagnostics'
+            }
+            SelectSettingsCategory 'Appearance'
+            $preview = (Find 'LiveMarkdownEditing').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if ($preview.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { $preview.Toggle() }
+            SelectNav 'Chats'
+            SetValue 'Composer' 'NATIVE_STOP_PROOF'
+            Invoke 'Send' -ByName
+            WaitForRenderedReply 'Run stopped. The request exceeded the model'
+            $stopped = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($stopped.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Stopped work did not collapse' }
+            $stopped.Expand()
+            Find 'Reasoning retained before the stop.' -ByName | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: clear/send, live Markdown, timed inline work, nested tools, changed files, user map and manual workspace'
             return
         }
@@ -1955,9 +2055,8 @@ public static class PluginFixture {
             $savedNotice = Find 'Ollama API key saved.' -ByName
             Invoke 'Save key' -ByName
             $errorNotice = Find 'Enter an API key before saving.' -ByName
-            if ($savedNotice.Current.AutomationId -ne 'SuccessNotice' -or $errorNotice.Current.AutomationId -ne 'ErrorNotice' -or
-                $errorNotice.Current.BoundingRectangle.Top -le $savedNotice.Current.BoundingRectangle.Top) {
-                throw 'Success and error notifications did not stack'
+            if ($savedNotice.Current.AutomationId -ne 'SuccessNotice' -or !(FindOptional 'ErrorNotice')) {
+                throw 'The success toast or persistent error was missing'
             }
             Capture 'native-stacked-notices.png'
             $deadline = (Get-Date).AddSeconds(5)

@@ -141,6 +141,20 @@ public static partial class NativeMarkdown
                 history.Separate(CaptureEdit());
             };
             Rich.TextCompositionEnded += (_, _) => { composing = false; SyncSource(); };
+            Rich.PreviewKeyDown += (_, args) => {
+                if (composing || Rich.IsReadOnly || !KronoInputUndo.IsVerticalCaretKey(args.Key)) return;
+                var selection = Rich.Document.Selection;
+                if (selection.StartPosition != selection.EndPosition) return;
+                var up = args.Key == VirtualKey.Up;
+                var before = selection.StartPosition;
+                var moved = up ? selection.MoveUp(TextRangeUnit.Line, 1, false) : selection.MoveDown(TextRangeUnit.Line, 1, false);
+                if (moved == 0 || selection.StartPosition == before) {
+                    if (up) selection.StartOf(TextRangeUnit.Story, false);
+                    else selection.EndOf(TextRangeUnit.Story, false);
+                }
+                selection.ScrollIntoView(PointOptions.Start);
+                args.Handled = true;
+            };
             if (sendMessage is not null) {
                 var sourceComposing = false;
                 source.TextCompositionStarted += (_, _) => sourceComposing = true;
