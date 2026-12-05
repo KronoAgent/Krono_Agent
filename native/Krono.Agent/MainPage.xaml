@@ -84,40 +84,21 @@
 </Border>
 </Grid>
 <Border x:Name="WorkspaceSurface" Grid.Column="1" CornerRadius="14,0,0,0" Background="{ThemeResource KronoBackground}">
-<Grid Padding="28,12,28,12" RowSpacing="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Grid x:Name="WorkspacePattern" Grid.RowSpan="3" Margin="0,-12,0,0" IsHitTestVisible="False"/>
-<Viewbox x:Name="HalloweenCorner" Grid.RowSpan="3" Width="154" Height="116" Margin="0,-12,-28,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+<Grid Padding="28,12,28,12">
+<Grid x:Name="WorkspacePattern" Margin="0,-12,0,0" IsHitTestVisible="False"/>
+<Viewbox x:Name="HalloweenCorner" Width="154" Height="116" Margin="0,-12,-28,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
 <Canvas Width="184" Height="138">
 <Path Stroke="{ThemeResource KronoMuted}" StrokeThickness="1.25" Opacity=".42"
       Data="M184,0 L45,0 M184,0 L67,43 M184,0 L100,76 M184,0 L140,102 M184,0 L184,110 M157,0 Q163,8 161,9 Q170,11 168,15 Q175,15 176,19 Q180,18 184,21 M128,0 Q141,15 137,17 Q152,20 150,31 Q165,29 166,42 Q176,38 184,47 M96,0 Q111,22 110,27 Q128,30 128,51 Q151,48 155,68 Q169,64 184,75 M64,0 Q82,25 81,38 Q104,44 103,73 Q132,66 144,93 Q162,84 184,101"/>
 </Canvas>
 </Viewbox>
-<Viewbox x:Name="HalloweenPumpkin" Grid.RowSpan="3" Width="34" Height="30" Margin="0,0,-25,-3" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+<Viewbox x:Name="HalloweenPumpkin" Width="34" Height="30" Margin="0,0,-25,-3" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
 <Canvas Width="30" Height="26">
 <Path Fill="{ThemeResource KronoAccentFill}" Opacity=".8"
       Data="F0 M15,6 C10,0 2,5 2,13 C2,21 8,25 15,23 C22,25 28,21 28,13 C28,5 20,0 15,6 Z M8,11 L13,13 L8,15 Z M22,11 L17,13 L22,15 Z M10,18 L13,18 L14,20 L16,18 L20,18 Q15,23 10,18 Z M14,5 Q14,1 18,0 L18,2 Q16,3 16,6 Z"/>
 </Canvas>
 </Viewbox>
-<StackPanel Spacing="8">
-<InfoBar x:Name="RunActivity" IsOpen="False" IsClosable="False" IsIconVisible="False" Background="{ThemeResource KronoSurface}" BorderBrush="{ThemeResource KronoBorder}" Closed="ActivityClosed">
-    <InfoBar.ActionButton>
-        <Button Content="Open chat" VerticalAlignment="Center" Margin="0,-4,0,4" Click="OpenActivityChat"/>
-    </InfoBar.ActionButton>
-</InfoBar>
-<ScrollViewer x:Name="WorkspaceErrorsScroll" MaxHeight="240" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
-    <StackPanel x:Name="WorkspaceErrors" Spacing="8"/>
-</ScrollViewer>
-</StackPanel>
-<InfoBar x:Name="Approval" Grid.Row="1" IsOpen="False" IsClosable="False" Severity="Warning" Title="Agent action needs approval">
-    <InfoBar.Content>
-        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,4,0,0">
-            <Button Content="Review details" VerticalAlignment="Center" Click="ReviewApproval"/>
-            <Button Content="Deny" VerticalAlignment="Center" Click="Deny"/>
-            <Button Content="Allow once" VerticalAlignment="Center" Style="{StaticResource KronoPrimaryButton}" Click="Approve"/>
-        </StackPanel>
-    </InfoBar.Content>
-</InfoBar>
-<Grid x:Name="SplitHost" Grid.Row="2" SizeChanged="FitSideWorkspace"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition x:Name="SideColumn" Width="0"/></Grid.ColumnDefinitions>
+<Grid x:Name="SplitHost" SizeChanged="FitSideWorkspace"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition x:Name="SideColumn" Width="0"/></Grid.ColumnDefinitions>
 <ContentControl x:Name="Body" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
 <local:SideResizeHandle x:Name="SideGrip" Grid.Column="1" Width="16" Canvas.ZIndex="2" Visibility="Collapsed" Background="Transparent"
                         AutomationProperties.Name="Resize side pane" AutomationProperties.AutomationId="SideResizeGrip"
@@ -141,7 +122,6 @@
 <TextBlock Grid.Column="1" x:Name="AuthTitle" Text="Welcome to Krono" FontFamily="{ThemeResource KronoDisplayFont}" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
 </Grid>
 <TextBlock x:Name="AuthSubtitle" Text="Sign in to your workspace." Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-<StackPanel x:Name="SignInErrors" Spacing="8" Visibility="Collapsed"/>
 <local:KronoTextBox x:Name="EmailInput" Header="Email"/>
 <StackPanel Spacing="4">
 <TextBlock Text="Password"/>
@@ -188,5 +168,25 @@
 </StackPanel>
 </Grid></Border></Grid></ScrollViewer>
 <Canvas x:Name="OrderOverlay" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+<StackPanel VerticalAlignment="Top" MaxWidth="640" Margin="20,16,20,0" Spacing="8" Canvas.ZIndex="4">
+    <InfoBar x:Name="Approval" IsOpen="False" IsClosable="False" Severity="Warning" Title="Agent action needs approval">
+        <InfoBar.Content>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,4,0,0">
+                <Button Content="Review details" VerticalAlignment="Center" Click="ReviewApproval"/>
+                <Button Content="Deny" VerticalAlignment="Center" Click="Deny"/>
+                <Button Content="Allow once" VerticalAlignment="Center" Style="{StaticResource KronoPrimaryButton}" Click="Approve"/>
+            </StackPanel>
+        </InfoBar.Content>
+    </InfoBar>
+    <ScrollViewer x:Name="ErrorNoticeScroll" MaxHeight="240" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+        <StackPanel x:Name="ErrorNotices" Spacing="8"/>
+    </ScrollViewer>
+    <InfoBar x:Name="RunActivity" IsOpen="False" IsClosable="False" IsIconVisible="False" Background="{ThemeResource KronoSurface}" BorderBrush="{ThemeResource KronoBorder}" Closed="ActivityClosed">
+        <InfoBar.ActionButton>
+            <Button Content="Open chat" VerticalAlignment="Center" Margin="0,-4,0,4" Click="OpenActivityChat"/>
+        </InfoBar.ActionButton>
+    </InfoBar>
+    <StackPanel x:Name="SuccessNotices" MaxWidth="430" Spacing="8" IsHitTestVisible="False"/>
+</StackPanel>
 </Grid></Page>
 

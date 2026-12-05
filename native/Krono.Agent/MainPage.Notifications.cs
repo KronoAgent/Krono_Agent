@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI.ViewManagement;
@@ -12,36 +11,15 @@ namespace Krono_Agent;
 
 public sealed partial class MainPage
 {
-    readonly StackPanel notices = new() { Spacing = 8, IsHitTestVisible = false };
     readonly Dictionary<Border, DispatcherTimer> noticeTimers = [];
-    Popup? noticePopup;
 
     void HideError()
     {
         foreach (var timer in noticeTimers.Values) timer.Stop();
         noticeTimers.Clear();
-        notices.Children.Clear();
-        CloseNoticePopup();
-        WorkspaceErrors.Children.Clear();
-        WorkspaceErrorsScroll.Visibility = Visibility.Collapsed;
-        SignInErrors.Children.Clear();
-        SignInErrors.Visibility = Visibility.Collapsed;
-    }
-
-    void CloseNoticePopup()
-    {
-        if (noticePopup is not { } popup) return;
-        popup.XamlRoot.Changed -= PositionNotices;
-        popup.IsOpen = false;
-        popup.Child = null;
-        noticePopup = null;
-    }
-
-    void PositionNotices(XamlRoot root, XamlRootChangedEventArgs? args = null)
-    {
-        if (noticePopup is not { } popup) return;
-        notices.Width = Math.Clamp(root.Size.Width - 32, 0, 430);
-        popup.HorizontalOffset = (root.Size.Width - notices.Width) / 2;
+        SuccessNotices.Children.Clear();
+        ErrorNotices.Children.Clear();
+        ErrorNoticeScroll.Visibility = Visibility.Collapsed;
     }
 
     internal static string FriendlyError(Exception error, bool truncate = true)
@@ -67,15 +45,9 @@ public sealed partial class MainPage
 
     void ShowNotice(string message, bool success = true, string? details = null)
     {
-        if (XamlRoot is not { } root) return;
+        if (XamlRoot is null) return;
         if (!success) { ShowPersistentError(message, details); return; }
-        notices.RequestedTheme = ActualTheme;
-        if (noticePopup is null) {
-            noticePopup = new Popup { XamlRoot = root, Child = notices, VerticalOffset = 16, IsHitTestVisible = false };
-            root.Changed += PositionNotices;
-            PositionNotices(root);
-        }
-        if (notices.Children.Count >= 5 && notices.Children[0] is Border oldest) RemoveNotice(oldest);
+        if (SuccessNotices.Children.Count >= 5 && SuccessNotices.Children[0] is Border oldest) RemoveNotice(oldest);
         var ink = new SolidColorBrush(ActualTheme == ElementTheme.Light
             ? Windows.UI.Color.FromArgb(255, 23, 97, 62)
             : Windows.UI.Color.FromArgb(255, 132, 230, 177));
@@ -102,8 +74,7 @@ public sealed partial class MainPage
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         timer.Tick += (_, _) => { timer.Stop(); AnimateNotice(surface, () => RemoveNotice(surface)); };
         noticeTimers.Add(surface, timer);
-        notices.Children.Add(surface);
-        noticePopup.IsOpen = true;
+        SuccessNotices.Children.Add(surface);
         AnimateNotice(surface);
         FrameworkElementAutomationPeer.CreatePeerForElement(label)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         timer.Start();
@@ -111,9 +82,7 @@ public sealed partial class MainPage
 
     void ShowPersistentError(string message, string? details)
     {
-        var signedIn = Nav.Visibility == Visibility.Visible;
-        var host = signedIn ? WorkspaceErrors : SignInErrors;
-        FrameworkElement container = signedIn ? WorkspaceErrorsScroll : SignInErrors;
+        var host = ErrorNotices;
         if (host.Children.OfType<InfoBar>().Any(item => Equals(item.Tag, (message, details)))) return;
         var notice = new InfoBar { Severity = InfoBarSeverity.Error, Title = "Error", IsClosable = true,
             Message = message.Length > 180 ? message[..179] + "…" : message, Tag = (message, details) };
@@ -131,11 +100,11 @@ public sealed partial class MainPage
             closing = true;
             AnimateNotice(notice, () => {
                 host.Children.Remove(notice);
-                if (host.Children.Count == 0) container.Visibility = Visibility.Collapsed;
+                if (host.Children.Count == 0) ErrorNoticeScroll.Visibility = Visibility.Collapsed;
             });
         };
         host.Children.Insert(0, notice);
-        container.Visibility = Visibility.Visible;
+        ErrorNoticeScroll.Visibility = Visibility.Visible;
         notice.IsOpen = true;
         AnimateNotice(notice);
     }
@@ -144,8 +113,7 @@ public sealed partial class MainPage
     {
         if (!noticeTimers.Remove(surface, out var timer)) return;
         timer.Stop();
-        notices.Children.Remove(surface);
-        if (notices.Children.Count == 0) CloseNoticePopup();
+        SuccessNotices.Children.Remove(surface);
     }
 
     void AnimateNotice(FrameworkElement surface, Action? dismissed = null)

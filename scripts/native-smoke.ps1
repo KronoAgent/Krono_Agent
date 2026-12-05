@@ -1542,6 +1542,8 @@ public static class PluginFixture {
                 throw "Unexpected model failure display. Dropdown: $($empty.Current.Name). Toast shown: $([bool]$toast)"
             }
             SelectSettingsCategory 'Updates'
+            $check = Find 'Check for updates' -ByName
+            $checkTop = $check.Current.BoundingRectangle.Top
             Invoke 'Check for updates' -ByName
             $notice = $null
             $deadline = (Get-Date).AddSeconds(34)
@@ -1550,8 +1552,32 @@ public static class PluginFixture {
                 if (!$notice) { $notice = FindOptional 'ErrorNotice' }
                 if (!$notice) { Start-Sleep -Milliseconds 100 }
             } while (!$notice -and (Get-Date) -lt $deadline)
-            if (!$notice -or (FindOptional 'UpdateCheckStatus')) { throw 'The update check did not report its result exclusively in the toast' }
-            Write-Output 'NATIVE_SMOKE_PASS: model failures remain inline and update checks report through the toast'
+            if (!$notice -or $notice.Current.AutomationId -ne 'SuccessNotice' -or (FindOptional 'UpdateCheckStatus')) { throw 'The public release could not be checked successfully' }
+            if ([Math]::Abs($check.Current.BoundingRectangle.Top - $checkTop) -gt 1) { throw 'The update notification shifted Settings' }
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-rejected-key'
+            $models = WaitForBounds 'ModelsHeading'
+            Invoke 'Test connection' -ByName
+            $errorNotice = Find 'ErrorNotice'
+            Start-Sleep -Milliseconds 5200
+            if ([Math]::Abs((WaitForBounds 'ModelsHeading').Top - $models.Top) -gt 1) { throw 'The persistent error shifted Settings' }
+            (Find 'More info' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            Find 'ErrorDetails' | Out-Null
+            if ([Math]::Abs((WaitForBounds 'ModelsHeading').Top - $models.Top) -gt 1) { throw 'Expanding error details shifted Settings' }
+            $close = $errorNotice.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'CloseButton'))
+            $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $deadline = (Get-Date).AddSeconds(3)
+            do {
+                $remaining = FindOptional 'ErrorNotice'
+                if (!$remaining -or $remaining.Current.BoundingRectangle.IsEmpty) { break }
+                Start-Sleep -Milliseconds 100
+            } while ((Get-Date) -lt $deadline)
+            if (($remaining -and !$remaining.Current.BoundingRectangle.IsEmpty) -or [Math]::Abs((WaitForBounds 'ModelsHeading').Top - $models.Top) -gt 1) {
+                throw 'Closing the persistent error did not leave Settings in place'
+            }
+            Write-Output 'NATIVE_SMOKE_PASS: floating update and persistent error notices, details and dismissal without layout changes'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'dropdown-empty-ui') {

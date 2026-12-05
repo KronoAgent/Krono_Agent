@@ -302,6 +302,7 @@ public sealed partial class MainPage : Page
     }
     void Enter()
     {
+        if (Nav.Visibility != Visibility.Visible) HideError();
         worker = new AgentWorker(); worker.Event += WorkerEvent;
         ConfigureWorkspaceWorker(worker);
         SignIn.Visibility = Visibility.Collapsed; Nav.Visibility = Visibility.Visible;

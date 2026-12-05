@@ -167,13 +167,15 @@ public sealed partial class MainPage
             var release = json.RootElement;
             var tag = release.GetProperty("tag_name").GetString() ?? "";
             var current = new Version(InstalledVersion.ToString(3));
-            if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version))
+            var prefix = tag.StartsWith("v.", StringComparison.Ordinal) ? "v." : "v";
+            if (!tag.StartsWith(prefix, StringComparison.Ordinal) || !Version.TryParse(tag[prefix.Length..], out var version) ||
+                version.Build < 0 || tag != prefix + version.ToString(3))
                 throw new InvalidDataException("The published release has an invalid version.");
             if (version <= current) {
                 SetAvailableUpdate(null);
                 return ("Krono Agent is up to date.", true);
             }
-            var url = new Uri($"{ReleaseRoot}/download/v{version}/{InstallerName}");
+            var url = new Uri($"{ReleaseRoot}/download/{tag}/{InstallerName}");
             foreach (var asset in release.GetProperty("assets").EnumerateArray()) {
                 if (asset.GetProperty("name").GetString() != InstallerName) continue;
                 var digest = asset.GetProperty("digest").GetString() ?? "";
