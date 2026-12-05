@@ -20,8 +20,8 @@ public sealed class FilePaneSplitter : Control
 public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
-    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null, bool Stopped = false);
-    sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null);
+    sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null, bool Stopped = false, string? Narration = null);
+    sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null, int ResponseStart = 0);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
     readonly List<string> runActivityOrder = [];
@@ -34,6 +34,7 @@ public sealed partial class MainPage
     (string Text, double TextSize, string Code, double CodeSize, string Palette) renderedTypography;
     readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     readonly System.Text.StringBuilder responseBuffer = new();
+    int narrationOffset;
     string? splitWorkspace;
     Grid? browserSideHost, terminalSideHost;
     FileBrowserView? fileBrowser;
@@ -104,7 +105,7 @@ public sealed partial class MainPage
         streamDirty = false;
         var scrollOffset = transcript.VerticalOffset;
         var nearEnd = transcript.ScrollableHeight - scrollOffset < 90;
-        preview.Update(responseBuffer.ToString(), () => {
+        preview.Update(responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset), () => {
             if (nearEnd && ReferenceEquals(streaming, preview) && transcript.VerticalOffset >= scrollOffset - 4)
                 transcript.ChangeView(null, transcript.ScrollableHeight, null, true);
         });
@@ -115,6 +116,7 @@ public sealed partial class MainPage
         runCalls.Clear();
         runActivityOrder.Clear();
         thinkingEntry = null;
+        narrationOffset = 0;
         runChanges.Clear();
         fileChangesChat = scheduledRun?.Chat ?? chatId;
         lineChanges.Clear();
@@ -128,7 +130,7 @@ public sealed partial class MainPage
     void SaveRunSummary(string messageId)
     {
         workspace.SetSetting("native.runSummary." + messageId,
-            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts())));
+            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts(), narrationOffset)));
     }
 
     LineChanges CurrentRunCounts()
@@ -165,10 +167,14 @@ public sealed partial class MainPage
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
                     RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
                 } else {
+                    SealRunNarration();
                     thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
                     RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta));
                 }
-            } else if (kind == "text") thinkingEntry = null;
+            } else if (kind == "text") {
+                thinkingEntry = null;
+                liveWork?.MarkModelOutput();
+            }
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
         if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
@@ -179,6 +185,7 @@ public sealed partial class MainPage
                 RecordRunCall(call with { Name = name ?? call.Name, Target = data["target"]?.ToString() ?? call.Target,
                     Succeeded = result ?? call.Succeeded, InputJson = input ?? call.InputJson });
             } else if (!string.IsNullOrEmpty(name)) {
+                SealRunNarration();
                 thinkingEntry = null;
                 RecordRunCall(new(callId, name, data["target"]?.ToString(), result, input));
             }
@@ -390,14 +397,14 @@ public sealed partial class MainPage
         previewPane.Children.Add(content);
         Grid.SetRow(previewPane, 3);
         layout.Children.Add(previewPane);
-        var divider = new FilePaneSplitter { Height = 10, HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = true,
+        var divider = new FilePaneSplitter { Height = 14, HorizontalAlignment = HorizontalAlignment.Stretch, IsTabStop = true,
             Template = (ControlTemplate)Resources["FilePaneSplitterTemplate"] };
         AutomationProperties.SetAutomationId(divider, "FilePaneDivider");
         AutomationProperties.SetName(divider, "Resize file tree and preview");
         Grid.SetRow(divider, 2);
         layout.Children.Add(divider);
         void Resize(double delta) {
-            var height = layout.RowDefinitions[1].ActualHeight + layout.RowDefinitions[3].ActualHeight;
+            var height = fileList.ActualHeight + previewPane.ActualHeight;
             if (height <= 0) return;
             var minimum = Math.Min(.35, 56 / height);
             treeFraction = Math.Clamp(treeFraction + delta / height, minimum, 1 - minimum);
@@ -405,28 +412,32 @@ public sealed partial class MainPage
         }
         uint? dragPointer = null;
         var previousY = 0d;
-        divider.PointerPressed += (_, args) => {
-            var point = args.GetCurrentPoint(layout);
-            if (dragPointer is not null || !point.Properties.IsLeftButtonPressed || !divider.CapturePointer(args.Pointer)) return;
+        layout.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => {
+            if (divider.Visibility != Visibility.Visible) return;
+            var point = args.GetCurrentPoint(divider);
+            var pressed = args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+                ? point.Properties.IsLeftButtonPressed : args.Pointer.IsInContact;
+            if (dragPointer is not null || !pressed || point.Position.X < 0 || point.Position.X > divider.ActualWidth ||
+                point.Position.Y < 0 || point.Position.Y > divider.ActualHeight || !layout.CapturePointer(args.Pointer)) return;
             dragPointer = args.Pointer.PointerId;
-            previousY = point.Position.Y;
+            previousY = args.GetCurrentPoint(layout).Position.Y;
             args.Handled = true;
-        };
-        divider.PointerMoved += (_, args) => {
+        }), true);
+        layout.PointerMoved += (_, args) => {
             if (dragPointer != args.Pointer.PointerId) return;
             var y = args.GetCurrentPoint(layout).Position.Y;
             Resize(y - previousY);
             previousY = y;
             args.Handled = true;
         };
-        divider.PointerReleased += (_, args) => {
+        layout.PointerReleased += (_, args) => {
             if (dragPointer != args.Pointer.PointerId) return;
-            divider.ReleasePointerCapture(args.Pointer);
+            layout.ReleasePointerCapture(args.Pointer);
             dragPointer = null;
             args.Handled = true;
         };
-        divider.PointerCaptureLost += (_, _) => dragPointer = null;
-        divider.PointerCanceled += (_, _) => dragPointer = null;
+        layout.PointerCaptureLost += (_, _) => dragPointer = null;
+        layout.PointerCanceled += (_, _) => dragPointer = null;
         divider.KeyDown += (_, args) => {
             if (args.Key is not (Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)) return;
             Resize(args.Key == Windows.System.VirtualKey.Up ? -16 : 16);

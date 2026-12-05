@@ -54,11 +54,17 @@ public static class KronoWindowCapture {
         };
         return SendInput((uint)entries.Length, entries, Marshal.SizeOf(typeof(Input))) == entries.Length;
     }
+    public static bool MouseStep(uint flags, int y = 0) {
+        var entries = new[] { new Input { Data = new InputData { Mouse = new Mouse { Flags = flags, Y = y } } } };
+        return SendInput(1, entries, Marshal.SizeOf(typeof(Input))) == 1;
+    }
     static Input Key(ushort key, uint flags) {
         return new Input { Type = 1, Data = new InputData { Keyboard = new Keyboard { Key = key, Flags = flags } } };
     }
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    public static extern bool SetPhysicalCursorPos(int x, int y);
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")]
@@ -1001,13 +1007,12 @@ public static class PluginFixture {
             if ($editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Trim().Length -ne 0) {
                 throw 'Sending did not clear the live Markdown composer'
             }
-            $liveWork = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-            if ($liveWork.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
-                throw 'Live work did not start expanded'
-            }
-            $streamed = (Find 'StreamingMarkdownBlock').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            $liveOrder = @($script:window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ -in @('ModelReasoningBlock','RunNarration','ToolCall-native-activity-write') })
+            if (($liveOrder -join ',') -ne 'ModelReasoningBlock,RunNarration,ToolCall-native-activity-write') { throw "The live transcript was out of order: $liveOrder" }
+            $streamed = (Find 'RunNarration').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($streamed -notmatch 'Streaming activity heading' -or $streamed -match '##') { throw 'The live response did not render Markdown' }
-            $liveCalloutWidth = (WaitForBounds 'MarkdownCallout').Width
+            WaitForBounds 'MarkdownCallout' | Out-Null
             Find 'MarkdownCodeBox' | Out-Null
             $elapsed = Find 'LiveWorkTime'
             $initial = $elapsed.Current.Name
@@ -1040,16 +1045,17 @@ public static class PluginFixture {
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
             $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
-            if (!$completed.Contains(([char]0x2022 + ' Bullet item')) -or !$completed.Contains('4. First numbered item') -or !$completed.Contains('5. Second numbered item')) {
+            $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
+            $work.Expand()
+            $narration = (Find 'RunNarration').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if (!$narration.Contains(([char]0x2022 + ' Bullet item')) -or !$narration.Contains('4. First numbered item') -or !$narration.Contains('5. Second numbered item')) {
                 throw 'Markdown did not distinguish bullets from ordered list numbering'
             }
             $callout = Find 'MarkdownCallout'
             $codeBox = Find 'MarkdownCodeBox'
             Find 'Copy callout' -ByName | Out-Null
             Find 'Copy code' -ByName | Out-Null
-            if ([Math]::Abs((WaitForBounds 'MarkdownCallout').Width - $liveCalloutWidth) -gt 2) {
-                throw 'The Markdown callout changed width when the streamed response finished'
-            }
             function ReadMarkdownBox($box) {
                 $textPattern = $null
                 if ($box.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)) {
@@ -1064,9 +1070,6 @@ public static class PluginFixture {
             }
             if ((Find 'ResponseModel').Current.Name -ne 'gpt-native-fixture-model') { throw 'The completed response did not show its model' }
             Find ('Changed files ' + [char]0x00B7 + ' 1   +2 ' + [char]0x2212 + '1') -ByName | Out-Null
-            $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-            if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
-            $work.Expand()
             $activityIds = @($script:window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
                 ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ -in @('ModelReasoningBlock','ToolCall-native-activity-write') })
             if (($activityIds -join ',') -ne 'ModelReasoningBlock,ToolCall-native-activity-write,ModelReasoningBlock') {
@@ -1118,22 +1121,27 @@ public static class PluginFixture {
             if ($diff -notmatch ('1\s+' + [char]0x2212 + '\s+old line\s+1\s+\+\s+first line\s+2\s+\+\s+second line')) {
                 throw 'The diff did not restart numbering for the replacement lines'
             }
-            $split = WaitForBounds 'FilePaneDivider'
             if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the file split test' }
+            Start-Sleep -Milliseconds 400
+            $split = WaitForBounds 'FilePaneDivider'
             $x = [int]($split.Left + $split.Width / 2)
             $y = [int]($split.Top + $split.Height / 2)
-            [KronoWindowCapture]::SetCursorPos($x, $y) | Out-Null
+            [KronoWindowCapture]::SetPhysicalCursorPos($x, $y) | Out-Null
             Start-Sleep -Milliseconds 100
-            [KronoWindowCapture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            if (![KronoWindowCapture]::MouseStep(2, 0)) { throw 'Could not press the file divider' }
             try {
-                foreach ($delta in 12, 24, 36, 48) {
-                    [KronoWindowCapture]::SetCursorPos($x, $y + $delta) | Out-Null
+                Start-Sleep -Milliseconds 120
+                for ($step = 0; $step -lt 4; $step++) {
+                    if (![KronoWindowCapture]::MouseStep(1, 12)) { throw 'Could not move the divider pointer' }
                     Start-Sleep -Milliseconds 40
                 }
-            } finally { [KronoWindowCapture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+            } finally { [KronoWindowCapture]::MouseStep(4, 0) | Out-Null }
             Start-Sleep -Milliseconds 200
             $moved = (WaitForBounds 'FilePaneDivider').Top
-            if ($moved -le $split.Top + 15) { throw "Dragging did not resize the file tree ($($split.Top) to $moved)" }
+            if ($moved -le $split.Top + 15) {
+                Capture 'file-pane-drag-failure.png' -Screen
+                throw "Dragging did not resize the file tree ($($split.Top) to $moved)"
+            }
             if ($env:KRONO_SMOKE_CAPTURE_DESKTOP -eq '1') { Capture 'native-file-diff.png' -Screen }
             Invoke 'ToggleFileTree'
             Find 'Show file tree' -ByName | Out-Null
@@ -1183,6 +1191,19 @@ public static class PluginFixture {
             if ($data -notmatch 'run [0-9a-f-]+ completed' -or $data -notmatch 'reason=credential-rejected http=401' -or $data -match 'fixture-rejected-key') {
                 throw 'Agent and authentication outcomes were not safely recorded in Diagnostics'
             }
+            [IO.File]::WriteAllText((Join-Path $ReportDirectory 'native-errors.log.previous'),
+                ("older diagnostic entry`n" * 10000) + "latest diagnostic entry`n")
+            (Find 'DiagnosticLogPicker').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            $option = (Find 'Previous app errors' -ByName).Current.BoundingRectangle
+            [KronoWindowCapture]::SetPhysicalCursorPos([int]($option.Left + $option.Width / 2), [int]($option.Top + $option.Height / 2)) | Out-Null
+            [KronoWindowCapture]::ClickMouse(2, 4, 0) | Out-Null
+            $deadline = (Get-Date).AddSeconds(3)
+            do {
+                $logText = $log.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($logText -match 'latest diagnostic entry') { break }
+                Start-Sleep -Milliseconds 50
+            } while ((Get-Date) -lt $deadline)
+            if ($logText -notmatch 'latest diagnostic entry' -or $logText.Length -gt 26000) { throw 'Diagnostics did not load a bounded tail of the selected log' }
             SelectSettingsCategory 'Appearance'
             $preview = (Find 'LiveMarkdownEditing').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if ($preview.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { $preview.Toggle() }

@@ -200,7 +200,7 @@ public sealed partial class MainPage : Page
     {
         for (var source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
             if (source is TextBox or PasswordBox or RichEditBox or ComboBox or NumberBox or ButtonBase or
-                SelectorItem or NavigationViewItem or ScrollBar or Thumb or Slider or ToggleSwitch) return true;
+                SelectorItem or NavigationViewItem or ScrollBar or Thumb or Slider or ToggleSwitch or FilePaneSplitter) return true;
         return false;
     }
 
@@ -759,10 +759,8 @@ public sealed partial class MainPage : Page
         }
         opening |= renderedChatId != chatId;
         RenderChatTranscript(chatId);
-        if (activityChatId == chatId && liveSection is { } section && liveChanges is { } changes && streaming is { } preview) {
-            messages.Children.Add(section);
-            messages.Children.Add(changes);
-            messages.Children.Add(preview);
+        if (activityChatId == chatId && liveTranscript is { } live) {
+            messages.Children.Add(live);
             streamDirty = true;
         }
         UpdateToolsLauncher(renderedEntries.Count > 0, animateTools);
@@ -782,7 +780,8 @@ public sealed partial class MainPage : Page
         }
         var summary = role == "user" ? null : ReadRunSummary(messageId);
         if (summary is not null) AddCompletedWork(box, messageId, summary);
-        var body = Markdown(text, messages, role == "user" ? 38 : 0);
+        var visibleText = summary is { ResponseStart: > 0 } ? text[Math.Min(text.Length, summary.ResponseStart)..].TrimStart() : text;
+        var body = Markdown(visibleText, messages, role == "user" ? 38 : 0);
         if (role != "user") {
             AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
             KronoDesign.ColorAssistantMessage(body);
@@ -846,10 +845,7 @@ public sealed partial class MainPage : Page
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
-            messages.Children.Add(liveSection!);
-            messages.Children.Add(liveChanges!);
-            streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
-            messages.Children.Add(streaming);
+            messages.Children.Add(liveTranscript!);
             ScrollToSentMessage(chatId);
             streamTimer.Start();
             var dirs = project is null ? [] : workspace.Query("SELECT path FROM project_directories WHERE project_id=$p0", project).Select(p => p["path"]!.ToString()).ToArray();

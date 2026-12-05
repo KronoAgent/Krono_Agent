@@ -12,7 +12,7 @@ public sealed partial class MainPage
     sealed record LineChanges(int Added, int Removed, bool Partial = false);
     readonly DispatcherTimer workClock = new() { Interval = TimeSpan.FromSeconds(1) };
     long workStarted;
-    KronoSection? liveSection;
+    StackPanel? liveTranscript;
     TextBlock? liveDuration;
     TextBlock? liveChanges;
     WorkView? liveWork;
@@ -72,11 +72,16 @@ public sealed partial class MainPage
         liveDuration = WorkCaption(WorkTime(0));
         AutomationProperties.SetAutomationId(liveDuration, "LiveWorkTime");
         liveDuration.Margin = new Thickness(0, 0, 8, 0);
-        liveWork = new WorkView(live: true);
-        var section = liveSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
-        AutomationProperties.SetAutomationId(section, "LiveWorkDetails");
+        liveWork = new WorkView(RenderRunNarration, live: true);
+        liveTranscript = new StackPanel { Spacing = 6 };
+        AutomationProperties.SetAutomationId(liveTranscript, "LiveRunTranscript");
+        liveTranscript.Children.Add(liveDuration);
+        liveTranscript.Children.Add(liveWork.LiveContent);
+        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
+        liveTranscript.Children.Add(streaming);
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
+        liveTranscript.Children.Add(liveChanges);
         RefreshLiveChanges();
         if (!inTray) workClock.Start();
     }
@@ -86,14 +91,37 @@ public sealed partial class MainPage
         workClock.Stop();
         liveDuration = liveChanges = null;
         liveWork = null;
-        liveSection = null;
+        liveTranscript = null;
+    }
+
+    FrameworkElement RenderRunNarration(string text)
+    {
+        var body = Markdown(text, messages);
+        KronoDesign.ColorAssistantMessage(body);
+        AutomationProperties.SetAutomationId(body, "RunNarration");
+        return body;
+    }
+
+    void SealRunNarration()
+    {
+        if (responseBuffer.Length == narrationOffset) return;
+        var segment = responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset);
+        narrationOffset = responseBuffer.Length;
+        if (!string.IsNullOrWhiteSpace(segment))
+            RecordRunCall(new(Guid.NewGuid().ToString("N"), "", null, null, Narration: segment));
+        if (liveTranscript is null || streaming is null) return;
+        var index = liveTranscript.Children.IndexOf(streaming);
+        liveTranscript.Children.RemoveAt(index);
+        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
+        liveTranscript.Children.Insert(index, streaming);
+        streamDirty = false;
     }
 
     void StopUnfinishedWork()
     {
         foreach (var id in runActivityOrder) {
             var call = runCalls[id];
-            if (call.Reasoning is null && call.Succeeded is null) RecordRunCall(call with { Stopped = true });
+            if (call.Reasoning is null && call.Narration is null && call.Succeeded is null) RecordRunCall(call with { Stopped = true });
         }
     }
 
@@ -109,14 +137,14 @@ public sealed partial class MainPage
         if (!runCalls.ContainsKey(call.Id)) runActivityOrder.Add(call.Id);
         runCalls[call.Id] = call;
         if (inTray || liveWork is null) return;
-        var follow = liveSection?.IsLoaded == true && transcript.ScrollableHeight - transcript.VerticalOffset < 90;
+        var follow = liveTranscript?.IsLoaded == true && transcript.ScrollableHeight - transcript.VerticalOffset < 90;
         liveWork.SetCall(call);
         if (follow && chatId == activityChatId && !workScrollQueued) {
             workScrollQueued = true;
             var offset = transcript.VerticalOffset;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => {
                 workScrollQueued = false;
-                if (!inTray && liveSection?.IsLoaded == true && chatId == activityChatId && transcript.VerticalOffset >= offset - 4) {
+                if (!inTray && liveTranscript?.IsLoaded == true && chatId == activityChatId && transcript.VerticalOffset >= offset - 4) {
                     transcript.UpdateLayout();
                     transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: true);
                 }
@@ -147,7 +175,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(section, "CompletedWork-" + messageId);
         section.Expanding += (_, _) => {
             if (body.Children.Count != 0) return;
-            var view = new WorkView();
+            var view = new WorkView(RenderRunNarration);
             foreach (var call in summary.Calls ?? summary.Actions.Select((name, index) => new RunCall(index.ToString(), name, null, null)).ToArray())
                 view.SetCall(call);
             body.Children.Add(view.LiveContent);
@@ -286,19 +314,28 @@ public sealed partial class MainPage
         readonly Dictionary<string, RunCall> entries = new();
         readonly Dictionary<string, TextBlock> openReasoning = new();
         readonly bool live;
-        internal StackPanel LiveContent { get; } = new() { Spacing = 2 };
+        readonly Func<string, FrameworkElement> renderNarration;
+        internal StackPanel LiveContent { get; } = new() { Spacing = 4 };
 
-        internal WorkView(bool live = false)
+        internal WorkView(Func<string, FrameworkElement> renderNarration, bool live = false)
         {
             this.live = live;
+            this.renderNarration = renderNarration;
             waiting = WorkCaption(live ? "Waiting for model activity…" : "No activity was reported by the model.");
             LiveContent.Children.Add(waiting);
         }
+
+        internal void MarkModelOutput() => waiting.Visibility = Visibility.Collapsed;
 
         internal void SetCall(RunCall call)
         {
             var first = entries.TryAdd(call.Id, call);
             entries[call.Id] = call;
+            if (call.Narration is { } narration) {
+                waiting.Visibility = Visibility.Collapsed;
+                if (first) LiveContent.Children.Add(renderNarration(narration));
+                return;
+            }
             if (call.Reasoning is not null) {
                 if (openReasoning.TryGetValue(call.Id, out var text)) text.Text = call.Reasoning;
                 if (first) AddReasoning(call.Id);

@@ -62,7 +62,6 @@ public sealed partial class MainPage
         ReloadChats();
         responseBuffer.Clear(); streamDirty = false;
         AddLiveWork();
-        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
         if (ReferenceEquals(Body.Content, chatView) && chatId == run.Chat) LoadChat();
         if (!inTray) streamTimer.Start();
         var credential = "";
