@@ -1,10 +1,11 @@
 <Page x:Class="Krono_Agent.MainPage" Language="en-US" FlowDirection="LeftToRight" FontFamily="{ThemeResource KronoTextFont}" FontSize="{ThemeResource KronoTextSize}" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Krono_Agent">
 <Page.Resources>
     <DataTemplate x:Key="ProjectFileTreeEntry" x:DataType="TreeViewNode">
-        <TextBlock Text="{x:Bind ((local:ProjectFileEntry)Content).Name}"
-                   Tag="{x:Bind ((local:ProjectFileEntry)Content).Path}"
-                   CanDrag="{x:Bind ((local:ProjectFileEntry)Content).IsFile}"
-                   DragStarting="DragFileTreeLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        <Grid Background="Transparent" IsDoubleTapEnabled="False" Tag="{x:Bind ((local:ProjectFileEntry)Content).Path}"
+              CanDrag="{x:Bind ((local:ProjectFileEntry)Content).IsFile}" Tapped="TapFileTreeLabel" DragStarting="DragFileTreeLabel">
+            <TextBlock IsDoubleTapEnabled="False" Text="{x:Bind ((local:ProjectFileEntry)Content).Name}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </Grid>
     </DataTemplate>
     <DataTemplate x:Key="ChatRailHeading">
         <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>

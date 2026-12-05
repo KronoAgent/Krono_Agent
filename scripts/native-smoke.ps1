@@ -1169,7 +1169,48 @@ public static class PluginFixture {
             if ($stopped.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Stopped work did not collapse' }
             $stopped.Expand()
             Find 'Reasoning retained before the stop.' -ByName | Out-Null
-            Write-Output 'NATIVE_SMOKE_PASS: clear/send, live Markdown, timed inline work, nested tools, changed files, user map and manual workspace'
+            Invoke 'Projects' -ByName
+            Invoke 'New project' -ByName
+            SetValue 'ProjectName' 'Tree pane fixture'
+            $projectFolder = Join-Path $ReportDirectory 'native-tree-root'
+            New-Item -ItemType Directory -Path $projectFolder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $projectFolder 'TreeAlpha.txt') -Value 'File tree preview fixture'
+            Invoke ('Add folder' + [char]0x2026) -ByName
+            SetValue 'ProjectFolderPath' $projectFolder
+            Invoke 'Add folder' -ByName
+            Find 'Remove folder' -ByName | Out-Null
+            Invoke 'Save project' -ByName
+            Find 'Edit project' -ByName | Out-Null
+            Invoke 'Back to chat' -ByName
+            Invoke '+ New chat' -ByName
+            Invoke 'ChatProjectButton'
+            SelectChoice 'ChatProjectSelector' 'Tree pane fixture' -ClosesOwner
+            SelectChoice 'Mode' 'chat'
+            SetValue 'Composer' 'Tree pane proof'
+            Invoke 'Send' -ByName
+            Find 'CompletedResponseBody' | Out-Null
+            Invoke 'ToolsWorkspaceLauncher'
+            Invoke 'Files' -ByName
+            function ClickTreeLabel([string]$name) {
+                if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the file tree' }
+                $tree = Find 'Project files' -ByName
+                $entry = $tree.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name))
+                if (!$entry) { throw "Missing label $name under the project tree" }
+                $rect = $entry.Current.BoundingRectangle
+                if ($rect.IsEmpty -or $rect.Width -le 0) { throw "No clickable bounds for project file $name" }
+                [KronoWindowCapture]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2)) | Out-Null
+                [KronoWindowCapture]::ClickMouse(2, 4, 0) | Out-Null
+                Start-Sleep -Milliseconds 650
+            }
+            ClickTreeLabel 'native-tree-root'
+            ClickTreeLabel 'TreeAlpha.txt'
+            WaitForBounds 'SideFilePreview' | Out-Null
+            ClickTreeLabel 'TreeAlpha.txt'
+            if ((FindOptional 'SideFilePreview').Current.BoundingRectangle.Height -gt 0) { throw 'Clicking the project tree file again did not close it' }
+            ClickTreeLabel 'TreeAlpha.txt'
+            WaitForBounds 'SideFilePreview' | Out-Null
+            Write-Output 'NATIVE_SMOKE_PASS: ordered work, raw tool JSON, stop reasons, diagnostics, keyboard input, Markdown lists, and project file toggles'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -in @('project-list-ui','project-draft-ui')) {

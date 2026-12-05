@@ -340,11 +340,19 @@ public sealed partial class MainPage
                 });
                 foreach (var entry in entries) args.Node.Children.Add(FileNode(entry.FullName, entry.Folder));
             };
-            tree.ItemInvoked += async (_, args) => {
-                if (args.InvokedItem is not TreeViewNode { Content: ProjectFileEntry file } node) return;
-                if (file.IsFile) await ToggleProjectFile(file.Path);
-                else node.IsExpanded = !node.IsExpanded;
+            tree.ItemInvoked += (_, args) => {
+                if (args.InvokedItem is TreeViewNode { Content: ProjectFileEntry { IsFile: false } } node)
+                    node.IsExpanded = !node.IsExpanded;
             };
+            tree.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler(async (_, args) => {
+                if (args.Key != Windows.System.VirtualKey.Enter || args.KeyStatus.WasKeyDown) return;
+                var element = args.OriginalSource as DependencyObject;
+                while (element is not null && element is not TreeViewItem) element = VisualTreeHelper.GetParent(element);
+                if (element is TreeViewItem row && tree.NodeFromContainer(row)?.Content is ProjectFileEntry { IsFile: true } file) {
+                    args.Handled = true;
+                    await ToggleProjectFile(file.Path);
+                }
+            }), true);
             if (tree.RootNodes.Count > 0) browser.Children.Add(tree);
         }
         var fileList = KronoDesign.ScrollPage(browser, "KronoSidebar");
@@ -374,6 +382,13 @@ public sealed partial class MainPage
         files.UpdatePanes();
         RefreshRunFiles();
         return layout;
+    }
+
+    async void TapFileTreeLabel(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { CanDrag: true, Tag: string path }) return;
+        args.Handled = true;
+        await ToggleProjectFile(path);
     }
 
     async Task ToggleProjectFile(string path, RunFileChange? selectedChange = null)
