@@ -54,8 +54,8 @@ public static class KronoWindowCapture {
         };
         return SendInput((uint)entries.Length, entries, Marshal.SizeOf(typeof(Input))) == entries.Length;
     }
-    public static bool MouseStep(uint flags, int y = 0) {
-        var entries = new[] { new Input { Data = new InputData { Mouse = new Mouse { Flags = flags, Y = y } } } };
+    public static bool MouseStep(uint flags, int y = 0, int x = 0) {
+        var entries = new[] { new Input { Data = new InputData { Mouse = new Mouse { Flags = flags, X = x, Y = y } } } };
         return SendInput(1, entries, Marshal.SizeOf(typeof(Input))) == 1;
     }
     static Input Key(ushort key, uint flags) {
@@ -2477,16 +2477,22 @@ public static class PluginFixture {
             $target = (Find 'CompletedResponseBody').Current.BoundingRectangle
             $shell = New-Object -ComObject WScript.Shell
             if (!$shell.AppActivate($script:process.Id)) { throw 'Could not activate the window for text selection' }
-            $y = [int]($target.Top + 9)
+            $y = [int]($target.Top + [Math]::Min(14, $target.Height / 2))
             [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + 1), $y) | Out-Null
             Start-Sleep -Milliseconds 100
             [KronoWindowCapture]::MouseStep(2, 0) | Out-Null
             try {
                 Start-Sleep -Milliseconds 100
-                [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + 145), $y) | Out-Null
+                foreach ($step in 1..12) {
+                    if (![KronoWindowCapture]::MouseStep(1, 0, 12)) { throw 'Could not drag across response text' }
+                    Start-Sleep -Milliseconds 20
+                }
                 Start-Sleep -Milliseconds 150
             } finally { [KronoWindowCapture]::MouseStep(4, 0) | Out-Null }
-            if ($reply.GetSelection()[0].GetText(-1) -notlike '*attachment*') { throw 'Could not select read-only response text with the pointer' }
+            if ($reply.GetSelection()[0].GetText(-1) -notlike '*attachment*') {
+                Capture 'failed-text-selection.png' -Screen
+                throw "Could not select read-only response text with the pointer at $target"
+            }
         }
         Find 'SentAttachmentImagePreview' | Out-Null
         Find 'data.txt' -ByName | Out-Null
