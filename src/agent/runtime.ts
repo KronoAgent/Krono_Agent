@@ -15,6 +15,7 @@ import { OpenAIProvider } from './providers/openai'
 import { isLocalProvider } from './providers/compatible'
 import { FILE_TOOLS } from './tools/files'
 import { runCommandTool, sensitiveVariable } from './tools/commands'
+import { compactContext, isContextOverflow } from './context-window'
 
 interface AgentConfig {
   mode: 'chat' | 'plan' | 'agent' | 'goal'
@@ -137,6 +138,8 @@ export class AgentRuntime {
       return changed ? sanitized : redact(original)!
     }
     let calls = 0
+    let compactions = 0
+    const latestTask = [...messages].reverse().find(message => message.role === 'user')
     let invalidLocalCalls = 0
     const failures = new Map<string, number>()
     const deniedActions = new Set<string>()
@@ -145,30 +148,39 @@ export class AgentRuntime {
       if (config.signal?.aborted) throw new Error('Run cancelled')
       if (Date.now() > deadline) throw new Error('Run time budget exceeded')
       const pending: ToolCall[] = []
-      const announced = new Set<string>()
+      const announced = new Map<string, string>()
       let text = ''
       let providerState: Record<string, unknown> | undefined
-      for await (const chunk of provider.createCompletion({ ...request, signal: config.signal })) {
-        if (config.signal?.aborted) throw new Error('Run cancelled')
-        if (chunk.type === 'error') throw chunk.error || new Error('Provider request failed')
-        if (chunk.type === 'provider_state') { providerState = chunk.providerState; continue }
-        if (chunk.type === 'reasoning') { yield { ...chunk, content: redact(chunk.content) }; continue }
-        if (chunk.type === 'text') text += chunk.content ?? ''
-        if (chunk.type === 'tool_call_start' && chunk.toolStart) {
-          if (!announced.has(chunk.toolStart.id)) {
-            announced.add(chunk.toolStart.id)
-            config.emitToolActivity?.(chunk.toolStart)
+      try {
+        for await (const chunk of provider.createCompletion({ ...request, signal: config.signal })) {
+          if (config.signal?.aborted) throw new Error('Run cancelled')
+          if (chunk.type === 'error') throw chunk.error || new Error('Provider request failed')
+          if (chunk.type === 'provider_state') { providerState = chunk.providerState; continue }
+          if (chunk.type === 'reasoning') { yield { ...chunk, content: redact(chunk.content) }; continue }
+          if (chunk.type === 'text') text += chunk.content ?? ''
+          if (chunk.type === 'tool_call_start' && chunk.toolStart) {
+            if (!announced.has(chunk.toolStart.id)) {
+              announced.set(chunk.toolStart.id, chunk.toolStart.name)
+              config.emitToolActivity?.(chunk.toolStart)
+            }
+            continue
           }
-          continue
+          if (chunk.type === 'tool_call' && chunk.toolCall) {
+            const call = chunk.toolCall
+            announced.delete(call.id)
+            const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
+            config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
+              target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
+            pending.push(call)
+          } else if (chunk.type !== 'done') yield chunk
         }
-        if (chunk.type === 'tool_call' && chunk.toolCall) {
-          const call = chunk.toolCall
-          announced.delete(call.id)
-          const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
-          config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
-            target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
-          pending.push(call)
-        } else if (chunk.type !== 'done') yield chunk
+      } catch (error) {
+        if (config.signal?.aborted) throw new Error('Run cancelled')
+        if (!isContextOverflow(error) || compactions >= 3) throw error
+        for (const [id, name] of announced) config.emitToolActivity?.({ id, name, succeeded: false })
+        for (const call of pending) config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+        await compactContext(provider, { ...request, signal: config.signal }, latestTask, error, compactions++, text)
+        continue
       }
       if (announced.size) throw new Error('Model did not finish sending a tool call')
       if (!pending.length) { yield { type: 'done' }; return }

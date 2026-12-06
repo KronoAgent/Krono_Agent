@@ -1,3 +1,5 @@
+import { isContextOverflow } from './context-window'
+
 export interface FailureDiagnostic {
   code: string
   message: string
@@ -45,7 +47,7 @@ export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'
     ['No local models found. Start Ollama, LM Studio or Jan and make a model available.', 'no-models'],
   ])
   if (localFailures.has(message)) return report(localFailures.get(message)!, message)
-  if (code === 'context_length_exceeded' || /context (?:length|window|limit)|maximum context|too many input tokens/i.test(message))
+  if (code === 'context_length_exceeded' || isContextOverflow(error))
     return report('context-limit', 'The request exceeded the model’s context window. Start a shorter chat or use a model with a larger context window.')
   if (/^(?:max_output_tokens|max_tokens)$/.test(String(code)) || /reached its (?:output )?token limit/i.test(message))
     return report('token-limit', 'The model reached its output token limit before it could finish.')

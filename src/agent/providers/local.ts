@@ -3,8 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CompatibleProvider, LocalContextOverflow } from './compatible'
-import { completeWithOllamaContext } from './ollama-context'
+import { CompatibleProvider } from './compatible'
 import type { CompletionChunk, CompletionRequest, Model, ProviderConfig } from '../types'
 
 const modelName = z.string().min(1).max(360)
@@ -75,11 +74,8 @@ export function stopLocalRuntime() {
   ollama?.kill()
 }
 
-type OllamaRunContext = { size: number; limit: number }
-
 export class LocalProvider extends CompatibleProvider {
   private allowTools = false
-  private readonly ollamaContextByRun = new WeakMap<CompletionRequest['messages'], OllamaRunContext>()
   constructor() { super('local') }
 
   override async configure(config: ProviderConfig) {
@@ -112,42 +108,11 @@ export class LocalProvider extends CompatibleProvider {
     const model = source && ids.find(id => label(id, source.name) === request.model)
     if (!source || !model) throw new Error('The selected local model is unavailable. Start its server and refresh the model list.')
     if (request.tools?.length && !this.allowTools) throw new Error('Tool calling is disabled for this endpoint/model.')
-    const context = this.ollamaContextByRun.get(request.messages)
-    if (source.name === 'Ollama' && context) {
-      yield* this.completeWithLargerContext(source.origin, { ...request, model }, context)
-      return
-    }
     const provider = new CompatibleProvider('local')
     await provider.configure({ apiKey: '', endpoint: source.origin + '/v1', toolsEnabled: this.allowTools })
-    try {
-      yield* provider.createCompletion({ ...request, model })
-    } catch (error) {
-      if (!(error instanceof LocalContextOverflow) || source.name !== 'Ollama') throw error
-      const initial = error.available
-      const limit = initial * (initial < 8192 ? 4 : 2)
-      yield* this.completeWithLargerContext(source.origin, { ...request, model }, { size: initial, limit }, error)
-    }
-  }
-
-  private async *completeWithLargerContext(
-    origin: string, request: CompletionRequest, context: OllamaRunContext, overflow?: LocalContextOverflow,
-  ): AsyncIterable<CompletionChunk> {
-    let { size } = context
-    const { limit } = context
-    while (true) {
-      if (overflow) {
-        const larger = Math.min(limit, Math.ceil((overflow.required + 1024) / 4096) * 4096)
-        if (!Number.isSafeInteger(larger) || larger <= Math.max(size, overflow.available, overflow.required)) throw overflow
-        size = larger
-      }
-      try {
-        yield* completeWithOllamaContext(origin, request, size)
-        this.ollamaContextByRun.set(request.messages, { size, limit })
-        return
-      } catch (error) {
-        if (!(error instanceof LocalContextOverflow)) throw error
-        overflow = error
-      }
-    }
+    const completion = { ...request, model }
+    const original = () => provider.createCompletion(completion)
+    if (source.name === 'Ollama') yield* this.ollamaContext.complete(source.origin, completion, original)
+    else yield* original()
   }
 }

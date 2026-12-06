@@ -1,6 +1,8 @@
 import OpenAI from 'openai'
 import profiles from './catalog.json'
 import type { CompletionChunk, CompletionRequest, ConnectionTestResult, Model, ModelCapabilities, ProviderAdapter, ProviderConfig } from '../types'
+import { LocalContextOverflow } from '../context-window'
+import { OllamaContext } from './ollama-context'
 
 export const COMPATIBLE_PROFILES = profiles
 export type CompatibleId = keyof typeof profiles
@@ -8,17 +10,6 @@ export function isCompatibleProvider(id: string): id is CompatibleId { return Ob
 export function isLocalProvider(id: string): boolean { return id === 'local' || id === 'ollama' || id === 'lmstudio' }
 
 class CompatibleStreamError extends Error {}
-
-export class LocalContextOverflow extends Error {
-  constructor(readonly required: number, readonly available: number) {
-    super('The request exceeds the local model’s context limit. Start a shorter chat or increase the server’s context limit.')
-  }
-
-  static from(message: string): LocalContextOverflow | undefined {
-    const match = /request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/i.exec(message)
-    if (match) return new LocalContextOverflow(Number(match[1]), Number(match[2]))
-  }
-}
 
 // Keys must never be placed in URLs, redirects, command lines or error messages.
 export function compatibleEndpoint(value: string): URL {
@@ -35,11 +26,14 @@ export class CompatibleProvider implements ProviderAdapter {
   readonly name: string
   private client: OpenAI | null = null
   private toolsEnabled = false
+  private ollamaOrigin?: string
+  protected readonly ollamaContext = new OllamaContext()
   constructor(public readonly id: CompatibleId) { this.name = profiles[id].name }
 
   async configure(config: ProviderConfig): Promise<void> {
     const url = compatibleEndpoint(config.endpoint || profiles[this.id].endpoint)
     const key = config.apiKey?.trim()
+    this.ollamaOrigin = this.id === 'ollama' && !key && url.pathname.replace(/\/$/, '') === '/v1' ? url.origin : undefined
     if (!key && (profiles[this.id].requiresKey || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('This provider or remote endpoint requires an API key.')
     this.toolsEnabled = config.toolsEnabled === true
     this.client = new OpenAI({ apiKey: key || 'local', baseURL: url.href.replace(/\/$/, ''), maxRetries: 0, timeout: 120_000,
@@ -63,6 +57,14 @@ export class CompatibleProvider implements ProviderAdapter {
   }
 
   async *createCompletion(request: CompletionRequest): AsyncIterable<CompletionChunk> {
+    if (this.ollamaOrigin) {
+      yield* this.ollamaContext.complete(this.ollamaOrigin, request, () => this.completeCompatible(request))
+      return
+    }
+    yield* this.completeCompatible(request)
+  }
+
+  private async *completeCompatible(request: CompletionRequest): AsyncIterable<CompletionChunk> {
     if (!this.client) throw new Error('Provider not configured')
     if (request.tools?.length && !this.toolsEnabled) throw new Error('Tool calling is disabled for this endpoint/model.')
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = request.messages.map(message => {

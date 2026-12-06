@@ -21,6 +21,34 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('summarizes on context overflow and resumes with the same task and tools', async () => {
+    const task = { role: 'user' as const, content: 'Finish the calculator fix' }
+    const fake = provider([
+      [call],
+      [{ type: 'error', error: Object.assign(new Error('Too many input tokens'), { code: 'context_length_exceeded' }) }],
+      [{ type: 'text', content: 'The earlier write succeeded. Verify the buttons.' }, { type: 'done' }],
+      [{ type: 'text', content: 'The calculator buttons now work.' }, { type: 'done' }],
+    ])
+    const runtime = new AgentRuntime()
+    runtime.registerProvider(fake.adapter)
+    let writes = 0
+    runtime.registerTools([{ name: 'write_test', description: '', inputSchema: z.object({ value: z.string() }),
+      capabilities: { requiresPermission: 'write', canCancel: false, longRunning: false }, execute: async () => {
+        writes++
+        return { success: true, output: 'Applied the change' }
+      } }])
+    const chunks = []
+    for await (const chunk of runtime.execute([{ role: 'user', content: 'Earlier discussion '.repeat(500) }, task],
+      { mode: 'agent', permissions: 'project', providerId: 'test', modelId: 'test' })) chunks.push(chunk)
+    expect(writes).toBe(1)
+    expect(fake.requests[2].tools).toBeUndefined()
+    expect(fake.requests[2].messages[1].content).toContain('Applied the change')
+    expect(fake.requests[3].tools).toEqual(fake.requests[0].tools)
+    expect(fake.requests[3].messages.at(-1)).toEqual(task)
+    expect(fake.requests[3].messages[1].content).toContain('The earlier write succeeded')
+    expect(chunks.map(chunk => chunk.content).filter(Boolean)).toEqual(['The calculator buttons now work.'])
+  })
+
   it('advertises and executes relative file tools in the first available project folder', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'krono-project-test-'))
     try {

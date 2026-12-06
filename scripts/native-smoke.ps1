@@ -1257,6 +1257,16 @@ public static class PluginFixture {
             if ((Get-Content -LiteralPath (Join-Path $projectFolder 'project-write-proof.txt') -Raw) -ne 'Written by the project file tool.') {
                 throw 'The project file tool reported success without writing the file'
             }
+            $projectWork = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $projectWork.Expand()
+            $separator = [char]0x00B7
+            Find "List files $separator native-tree-root" -ByName | Out-Null
+            Find "Read file $separator native-tree-root\TreeAlpha.txt" -ByName | Out-Null
+            (Find 'ToolCall-native-project-list').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            if ((ConvertFrom-Json (Find 'ToolInput-native-project-list').Current.Name).path -ne '.') {
+                throw 'The display change altered the tool path in raw JSON'
+            }
+            $projectWork.Collapse()
             Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
             function ClickTreeLabel([string]$name) {
@@ -1285,7 +1295,19 @@ public static class PluginFixture {
             if ((FindOptional 'SideFilePreview').Current.BoundingRectangle.Height -gt 0) { throw 'Clicking the project tree file again did not close it' }
             ClickTreeLabel 'TreeAlpha.txt'
             WaitForBounds 'SideFilePreview' | Out-Null
-            Write-Output 'NATIVE_SMOKE_PASS: ordered work, raw tool JSON, stop reasons, diagnostics, keyboard input, Markdown lists, and project file toggles'
+            Invoke 'ToolsWorkspaceLauncher'
+            SetValue 'Composer' 'NATIVE_SCROLL_PROOF'
+            Invoke 'Send' -ByName
+            WaitForRenderedReply 'Scroll marker 40.'
+            $scroll = (Find 'ChatTranscript').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+            $scroll.SetScrollPercent(-1, 0)
+            Invoke 'ScrollToChatBottom'
+            $deadline = (Get-Date).AddSeconds(5)
+            do { Start-Sleep -Milliseconds 100 } while ($scroll.Current.VerticalScrollPercent -lt 99.9 -and (Get-Date) -lt $deadline)
+            if ($scroll.Current.VerticalScrollPercent -lt 99.9 -or (FindOptional 'ScrollToChatBottom')) {
+                throw 'Scroll to bottom did not reach the end and hide the button'
+            }
+            Write-Output 'NATIVE_SMOKE_PASS: ordered work, project-relative tool paths and raw JSON, diagnostics, Markdown, file toggles, and scroll to bottom'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -in @('project-list-ui','project-draft-ui')) {

@@ -72,7 +72,10 @@ public sealed partial class MainPage
         liveDuration = WorkCaption(WorkTime(0));
         AutomationProperties.SetAutomationId(liveDuration, "LiveWorkTime");
         liveDuration.Margin = new Thickness(0, 0, 8, 0);
-        liveWork = new WorkView(RenderRunNarration, live: true);
+        var project = scheduledRun is { } scheduled
+            ? workspace.Query("SELECT project_id FROM chats WHERE id=$p0", scheduled.Chat).FirstOrDefault()?["project_id"]?.ToString()
+            : ComposerProject;
+        liveWork = new WorkView(RenderRunNarration, workspace.ProjectDirectories(project), live: true);
         liveTranscript = new StackPanel { Spacing = 6 };
         AutomationProperties.SetAutomationId(liveTranscript, "LiveRunTranscript");
         liveTranscript.Children.Add(liveDuration);
@@ -175,7 +178,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(section, "CompletedWork-" + messageId);
         section.Expanding += (_, _) => {
             if (body.Children.Count != 0) return;
-            var view = new WorkView(RenderRunNarration);
+            var view = new WorkView(RenderRunNarration, workspace.ProjectDirectories(ComposerProject));
             foreach (var call in summary.Calls ?? summary.Actions.Select((name, index) => new RunCall(index.ToString(), name, null, null)).ToArray())
                 view.SetCall(call);
             body.Children.Add(view.LiveContent);
@@ -314,12 +317,14 @@ public sealed partial class MainPage
         readonly Dictionary<string, RunCall> entries = new();
         readonly Dictionary<string, TextBlock> openReasoning = new();
         readonly bool live;
+        readonly string[] projectDirectories;
         readonly Func<string, FrameworkElement> renderNarration;
         internal StackPanel LiveContent { get; } = new() { Spacing = 4 };
 
-        internal WorkView(Func<string, FrameworkElement> renderNarration, bool live = false)
+        internal WorkView(Func<string, FrameworkElement> renderNarration, string[] projectDirectories, bool live = false)
         {
             this.live = live;
+            this.projectDirectories = projectDirectories;
             this.renderNarration = renderNarration;
             waiting = WorkCaption(live ? "Waiting for model activity…" : "No activity was reported by the model.");
             LiveContent.Children.Add(waiting);
@@ -410,19 +415,39 @@ public sealed partial class MainPage
             row.IsExpanded = true;
         }
 
-        static string CallTitle(RunCall call)
+        string CallTitle(RunCall call)
         {
             var action = call.Name switch {
                 "run_command" => "Run command",
                 "read_file" => "Read file",
                 "write_file" => "Write file",
-                "list_directory" => "List files",
+                "list_directory" or "list_files" => "List files",
                 _ => call.Name.Replace('_', ' ')
             };
             var target = call.Target?.Split(['\r', '\n'], 2)[0].Trim();
+            if (target is not null && call.Name is "read_file" or "write_file" or "list_files" or "list_directory")
+                target = DisplayProjectPath(target);
             if (string.IsNullOrEmpty(target)) return action;
             if (target.Length > 130) target = target[..129] + "…";
             return action + " · " + target;
+        }
+
+        string DisplayProjectPath(string target)
+        {
+            if (projectDirectories.Length == 0 || target == "[redacted]") return target;
+            try {
+                var absolute = Path.GetFullPath(target.Length == 0 ? "." : target, projectDirectories[0]);
+                foreach (var directory in projectDirectories.OrderByDescending(path => path.Length)) {
+                    var relative = Path.GetRelativePath(directory, absolute);
+                    if (Path.IsPathRooted(relative) || relative == ".." ||
+                        relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+                    var root = Path.TrimEndingDirectorySeparator(directory);
+                    var name = Path.GetFileName(root);
+                    if (name.Length == 0) name = root;
+                    return relative == "." ? name : Path.Combine(name, relative);
+                }
+            } catch (ArgumentException) { }
+            return target;
         }
 
         static string Status(RunCall call) => call.Succeeded switch { true => "Done", false => "Failed", _ => call.Stopped ? "Stopped" : "In progress" };

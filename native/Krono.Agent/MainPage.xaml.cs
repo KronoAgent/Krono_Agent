@@ -575,11 +575,25 @@ public sealed partial class MainPage : Page
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
             AutomationProperties.SetAutomationId(map, "ConversationMapViewport");
             transcriptArea.Children.Add(map);
+            var end = HistoryAction("Scroll to bottom", new FontIcon { Glyph = "\uE74B", FontSize = 14 },
+                () => transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: false));
+            AutomationProperties.SetAutomationId(end, "ScrollToChatBottom");
+            end.HorizontalAlignment = HorizontalAlignment.Right;
+            end.VerticalAlignment = VerticalAlignment.Bottom;
+            end.Margin = new Thickness(0, 0, 5, 6);
+            end.Visibility = Visibility.Collapsed;
+            transcriptArea.Children.Add(end);
+            void UpdateEndButton() => end.Visibility = transcript.ScrollableHeight - transcript.VerticalOffset > 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            transcript.ViewChanged += (_, _) => UpdateEndButton();
+            transcript.SizeChanged += (_, _) => UpdateEndButton();
+            messages.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateEndButton);
             transcriptArea.SizeChanged += (_, args) => {
                 var visible = args.NewSize.Width >= 430;
                 map.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                transcript.Margin = new Thickness(0, 0, visible ? 42 : 15, 0);
-                map.MaxHeight = Math.Max(0, args.NewSize.Height - 16);
+                transcript.Margin = new Thickness(0, 0, visible ? 42 : 35, 0);
+                map.MaxHeight = Math.Max(0, args.NewSize.Height - 68);
             };
             Grid.SetRow(transcriptArea, 1); conversation.Children.Add(transcriptArea);
             var input = new StackPanel { Spacing = 4 };

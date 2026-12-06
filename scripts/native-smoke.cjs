@@ -263,6 +263,11 @@ const server = http.createServer((request, response) => {
       const lastUser = Array.isArray(lastUserContent)
         ? lastUserContent.filter(part => part.type === 'input_text').map(part => part.text).join('\n')
         : lastUserContent
+      if (input.input.some(message => message.role === 'system' && message.content?.startsWith('Summarize this conversation'))) {
+        complete(response, lastUser?.includes('Project file read and written.')
+          ? 'The project file was read and written before the continuation.' : 'Earlier conversation activity.')
+        return
+      }
       if (lastUser === 'NATIVE_ACTIVITY_PROOF') {
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-activity-write')
         if (result) {
@@ -286,6 +291,7 @@ const server = http.createServer((request, response) => {
       }
       if (lastUser === 'NATIVE_PROJECT_FOLDER_PROOF') {
         const written = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-write')
+        const listing = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-list')
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-read')
         const tool = (callId, name, args) => {
           response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call',
@@ -299,15 +305,27 @@ const server = http.createServer((request, response) => {
           if (output.success && output.output.includes('File tree preview fixture'))
             tool('native-project-write', 'write_file', { path: 'project-write-proof.txt', content: 'Written by the project file tool.' })
           else complete(response, 'Project file read failed.')
-        } else if (['read_file', 'write_file'].every(name => input.tools?.some(tool => tool.name === name)) && input.input.some(message =>
+        } else if (listing) {
+          if (JSON.parse(listing.output).success) tool('native-project-read', 'read_file', { path: 'TreeAlpha.txt' })
+          else complete(response, 'Project directory list failed.')
+        } else if (['read_file', 'write_file', 'list_files'].every(name => input.tools?.some(tool => tool.name === name)) && input.input.some(message =>
           message.role === 'system' && typeof message.content === 'string' &&
           message.content.toLowerCase().includes(path.join(home, 'native-tree-root').toLowerCase()))) {
-          tool('native-project-read', 'read_file', { path: 'TreeAlpha.txt' })
+          tool('native-project-list', 'list_files', { path: '.' })
         } else complete(response, 'Project folder context was missing.')
         return
       }
+      if (lastUser === 'NATIVE_SCROLL_PROOF') {
+        if (input.input.some(message => message.role === 'user' && message.content?.includes('The project file was read and written before the continuation.')))
+          complete(response, Array.from({ length: 40 }, (_, index) => 'Scroll marker ' + (index + 1) + '.').join('\n\n'))
+        else response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
+          error: { code: 'context_length_exceeded', message: 'Fixture provider context error' }
+        } }) + '\n\n')
+        return
+      }
       if (lastUser === 'NATIVE_STOP_PROOF') {
-        response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning retained before the stop.' }) + '\n\n')
+        if (requests.filter(attempt => attempt.input.some(message => message.content === 'NATIVE_STOP_PROOF')).length === 1)
+          response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning retained before the stop.' }) + '\n\n')
         response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
           error: { code: 'context_length_exceeded', message: 'Fixture provider context error' }
         } }) + '\n\n')

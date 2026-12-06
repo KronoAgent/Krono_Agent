@@ -2,8 +2,44 @@ import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ReadableStream } from 'node:stream/web'
 import { z } from 'zod'
-import { LocalContextOverflow } from './compatible'
-import type { CompletionChunk, CompletionRequest, ToolCall } from '../types'
+import { LocalContextOverflow } from '../context-window'
+import type { CompletionChunk, CompletionRequest, Message, ToolCall } from '../types'
+
+export class OllamaContext {
+  private readonly runs = new WeakMap<Message[], { size: number; limit: number }>()
+
+  async *complete(origin: string, request: CompletionRequest, original: () => AsyncIterable<CompletionChunk>): AsyncIterable<CompletionChunk> {
+    let context = this.runs.get(request.messages)
+    let overflow: LocalContextOverflow | undefined
+    if (!context) {
+      try { yield* original(); return }
+      catch (error) {
+        if (!(error instanceof LocalContextOverflow)) throw error
+        overflow = error
+        const size = error.available
+        context = { size, limit: size * (size < 8192 ? 4 : 2) }
+      }
+    }
+    let { size } = context
+    while (true) {
+      if (overflow) {
+        if (overflow.required >= context.limit) {
+          this.runs.set(request.messages, { size: context.limit, limit: context.limit })
+          throw overflow
+        }
+        const nextSize = Math.min(context.limit, Math.ceil((overflow.required + 1024) / 4096) * 4096)
+        if (!Number.isSafeInteger(nextSize) || nextSize <= Math.max(size, overflow.available)) throw overflow
+        size = nextSize
+      }
+      this.runs.set(request.messages, { size, limit: context.limit })
+      try { yield* completeWithOllamaContext(origin, request, size); return }
+      catch (error) {
+        if (!(error instanceof LocalContextOverflow)) throw error
+        overflow = error
+      }
+    }
+  }
+}
 
 const frame = z.object({
   error: z.string().optional(),
@@ -70,7 +106,7 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
       for await (const line of readLines(input)) {
         if (!line.trim()) continue
         const data = frame.parse(JSON.parse(line))
-        if (data.error) throw new Error('Ollama failed during generation with a larger context.')
+        if (data.error) throw LocalContextOverflow.from(data.error) ?? new Error('Ollama failed during generation with a larger context.')
         if (data.message?.thinking) {
           thinking += data.message.thinking
           yield { type: 'reasoning', content: data.message.thinking }

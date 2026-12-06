@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalProvider } from './local'
+import { CompatibleProvider } from './compatible'
 import type { CompletionChunk, Message } from '../types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -130,4 +131,22 @@ it.each([
   expect(await run()).toEqual(expected)
   await expect(run()).rejects.toThrow('context limit')
   expect(requestedSizes).toEqual([firstSize, firstSize, limit, limit])
+})
+
+it('expands context for an explicitly configured local Ollama endpoint', async () => {
+  const paths: string[] = []
+  vi.stubGlobal('fetch', async (input: string, options?: RequestInit) => {
+    paths.push(new URL(input).pathname)
+    if (input.endsWith('/v1/chat/completions')) return Response.json({
+      error: { message: 'request (4300 tokens) exceeds the available context size (4096 tokens)' },
+    }, { status: 400 })
+    expect(JSON.parse(String(options?.body)).options.num_ctx).toBe(8192)
+    return new Response('{"message":{"content":"Recovered"},"done":true}')
+  })
+  const provider = new CompatibleProvider('ollama')
+  await provider.configure({ endpoint: 'http://127.0.0.1:11434/v1', apiKey: '' })
+  const chunks = []
+  for await (const chunk of provider.createCompletion({ model: 'qwen:4b', messages: [{ role: 'user', content: 'Test' }] })) chunks.push(chunk)
+  expect(chunks).toContainEqual({ type: 'text', content: 'Recovered' })
+  expect(paths).toEqual(['/v1/chat/completions', '/api/chat'])
 })
