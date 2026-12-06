@@ -1253,7 +1253,10 @@ public static class PluginFixture {
             SelectChoice 'Permissions' 'project'
             SetValue 'Composer' 'NATIVE_PROJECT_FOLDER_PROOF'
             Invoke 'Send' -ByName
-            WaitForRenderedReply 'Project folder read directly.'
+            WaitForRenderedReply 'Project file read and written.'
+            if ((Get-Content -LiteralPath (Join-Path $projectFolder 'project-write-proof.txt') -Raw) -ne 'Written by the project file tool.') {
+                throw 'The project file tool reported success without writing the file'
+            }
             Invoke 'ToolsWorkspaceLauncher'
             Invoke 'Files' -ByName
             function ClickTreeLabel([string]$name) {
@@ -1768,7 +1771,20 @@ public static class PluginFixture {
             $searchValue.SetValue('fixture search')
             Invoke 'Clear text' -ByName
             if ($searchValue.Current.Value -ne '') { throw 'The clear button did not clear the search field' }
-            Write-Output 'NATIVE_SMOKE_PASS: Agent default, empty model settings link, and automatic restoration of the preferred local model'
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'Ollama'
+            (Find 'fixture-first' -ByName).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            CloseApp
+            Invoke-RestMethod -Method Post ($Fixture + '/delay-local-catalog') | Out-Null
+            Launch
+            Find 'Sign out' -ByName | Out-Null
+            if ((Find 'ComposerModelButton').Current.Name -ne 'fixture-preferred') { throw 'The saved local model was not selected at startup' }
+            Invoke 'ComposerModelButton'
+            if (!(Find 'QuickChatModelPicker').Current.IsEnabled) { throw 'The cached model picker waited for the provider' }
+            SelectChoice 'QuickChatModelPicker' 'fixture-first'
+            if ((Find 'ComposerModelButton').Current.Name -ne 'fixture-first') { throw 'The cached catalog did not offer another model before the provider responded' }
+            Write-Output 'NATIVE_SMOKE_PASS: automatic local model recovery and cached model selection before a slow provider responds'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -in @('plugins-ui', 'plugins-layout', 'plugins-install-ui')) {

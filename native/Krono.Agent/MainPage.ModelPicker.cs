@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -13,6 +15,7 @@ public sealed partial class MainPage
 {
     readonly Dictionary<string, JsonArray> discoveredModels = new(StringComparer.Ordinal);
     readonly Dictionary<string, long> modelCatalogRequests = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (string Endpoint, Task<JsonArray> Request)> pendingModelCatalogs = new(StringComparer.Ordinal);
     long modelCatalogRequest;
     readonly DispatcherTimer modelDiscoveryTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     bool discoveringChatModel;
@@ -86,8 +89,11 @@ public sealed partial class MainPage
 
     async void RetryChatModel(object? sender, object args)
     {
-        if (choosingModel || discoveringChatModel || runId is not null || !ReferenceEquals(Body.Content, chatView)) return;
-        if (model.Length == 0) await SelectInitialModel();
+        if (discoveringChatModel || runId is not null || !ReferenceEquals(Body.Content, chatView)) return;
+        if (model.Length == 0) {
+            await RefreshModelCatalogs();
+            await SelectInitialModel();
+        }
         else if (IsLocalModelProvider(provider)) await RefreshLocalChatModels();
     }
 
@@ -102,7 +108,9 @@ public sealed partial class MainPage
         try {
             JsonArray available;
             try { available = await DiscoverModels(id, refresh: true); }
-            catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { available = []; }
+            catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) {
+                return discoveredModels.GetValueOrDefault(id) ?? [];
+            }
             if (generation == sessionGeneration && id == provider && model == previousModel && chatId == initialChat &&
                 runId is null && ReferenceEquals(Body.Content, chatView) &&
                 !available.Any(entry => entry?["id"]?.ToString() == model)) {
@@ -123,22 +131,60 @@ public sealed partial class MainPage
         KronoToolTips.Set(modelChoice, model.Length == 0 ? label : ProviderCatalog.Name(provider) + " / " + model);
     }
 
+    string ModelCatalogCacheKey(string id) => "native.cachedModels." + id + "." +
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ModelEndpoint(id))));
+
+    void RestoreModelCatalogs()
+    {
+        foreach (var id in ChatProviders()) {
+            if (ProviderCatalog.RequiresKey(id, ModelEndpoint(id)) && workspace.Key(id).Length == 0) continue;
+            try {
+                if (JsonNode.Parse(workspace.Setting(ModelCatalogCacheKey(id))) is JsonArray catalog)
+                    discoveredModels[id] = catalog;
+            } catch (JsonException) { }
+        }
+    }
+
+    async Task RefreshModelCatalogs(Action? onCatalogLoaded = null)
+    {
+        await Task.WhenAll(ChatProviders().Select(async id => {
+            try { await DiscoverModels(id, refresh: true); }
+            catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { }
+            onCatalogLoaded?.Invoke();
+        }));
+    }
+
     async Task<JsonArray> DiscoverModels(string id, bool refresh = false)
     {
-        var endpoint = workspace.Setting("native.endpoint." + id) is { Length: > 0 } custom ? custom : ProviderCatalog.Endpoint(id);
+        var endpoint = ModelEndpoint(id);
         var key = workspace.Key(id);
         if (key.Length == 0 && ProviderCatalog.RequiresKey(id, endpoint)) return [];
-        if (!refresh && !ProviderCatalog.AutomaticLocal(id) && discoveredModels.TryGetValue(id, out var cached) && cached.Count > 0) return cached;
+        if (!refresh && discoveredModels.TryGetValue(id, out var cached)) return cached;
         if (worker is null) return [];
+        if (pendingModelCatalogs.TryGetValue(id, out var pending) && pending.Endpoint == endpoint) return await pending.Request;
         var generation = sessionGeneration;
         var request = ++modelCatalogRequest;
         modelCatalogRequests[id] = request;
-        var result = await worker.Request(Guid.NewGuid().ToString(), "models",
+        var reply = worker.Request(Guid.NewGuid().ToString(), "models",
             new { providerId = id, apiKey = key, endpoint, toolsEnabled = false });
-        var models = result?.AsArray() ?? [];
-        if (generation == sessionGeneration && modelCatalogRequests.GetValueOrDefault(id) == request)
-            discoveredModels[id] = models;
-        return models;
+        var load = StoreCatalog();
+        pendingModelCatalogs[id] = (endpoint, load);
+        try { return await load; }
+        finally {
+            if (modelCatalogRequests.GetValueOrDefault(id) == request) pendingModelCatalogs.Remove(id);
+        }
+
+        async Task<JsonArray> StoreCatalog()
+        {
+            var models = (await reply)?.AsArray() ?? [];
+            if (generation == sessionGeneration && modelCatalogRequests.GetValueOrDefault(id) == request && endpoint == ModelEndpoint(id)) {
+                discoveredModels[id] = models;
+                var cacheKey = ModelCatalogCacheKey(id);
+                var serialized = models.ToJsonString();
+                if (workspace.Setting(cacheKey) != serialized) workspace.SetSetting(cacheKey, serialized);
+            }
+            return models;
+        }
     }
 
     string[] ModelChoices(string id, JsonArray available, string selected, bool honorHidden = true)
@@ -199,9 +245,9 @@ public sealed partial class MainPage
         try {
             var candidates = absentLocalModel is { } absent && absent.Provider == initialProvider
                 ? [initialProvider] : ChatProviders().ToArray();
-            foreach (var candidate in candidates) {
+            foreach (var candidate in candidates.Where(discoveredModels.ContainsKey).Concat(candidates).Distinct()) {
                 JsonArray available;
-                try { available = await DiscoverModels(candidate, refresh: IsLocalModelProvider(candidate)); }
+                try { available = await DiscoverModels(candidate); }
                 catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { continue; }
                 if (!Current()) return;
                 if (ModelChoices(candidate, available, "").Length == 0) continue;
@@ -235,29 +281,15 @@ public sealed partial class MainPage
     }
 
     Flyout? reasoningFlyout;
-    bool choosingModel;
-    async Task ChooseChatModel()
+    void ChooseChatModel()
     {
-        if (runId is not null || worker is null || choosingModel) return;
+        if (runId is not null || worker is null || !ReferenceEquals(Body.Content, chatView) || !modelChoice.IsLoaded) return;
         if (reasoningFlyout is { IsOpen: true }) { reasoningFlyout.Hide(); return; }
-        choosingModel = true;
-        try {
-            var generation = sessionGeneration;
-            if (model.Length == 0) await SelectInitialModel();
-            var id = provider;
-            var available = discoveredModels.GetValueOrDefault(id) ?? [];
-            if (model.Length > 0 && IsLocalModelProvider(id)) available = await RefreshLocalChatModels();
-            else if (model.Length > 0 && available.Count == 0) {
-                try { available = await DiscoverModels(id); }
-                catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { }
-            }
-            if (generation != sessionGeneration || id != provider || !ReferenceEquals(Body.Content, chatView) || !modelChoice.IsLoaded) return;
-            var panel = new StackPanel { Width = 270, Spacing = 10 };
-            var options = new StackPanel { Spacing = 10 };
-            panel.Children.Add(options);
-            RenderModelOptions(options, available);
-            ShowChatModelFlyout(panel, options);
-        } finally { choosingModel = false; }
+        var panel = new StackPanel { Width = 270, Spacing = 10 };
+        var options = new StackPanel { Spacing = 10 };
+        panel.Children.Add(options);
+        RenderModelOptions(options, discoveredModels.GetValueOrDefault(provider) ?? []);
+        ShowChatModelFlyout(panel, options);
     }
 
     void RenderModelOptions(StackPanel panel, JsonArray available)
@@ -307,6 +339,16 @@ public sealed partial class MainPage
         panel.Children.Insert(0, picker);
         ShowReasoningFlyout(panel);
         flyout = reasoningFlyout;
+        var entries = ChatModelEntries();
+        var refreshing = true;
+        UpdatePicker(entries);
+        picker.SelectionChanged += (_, _) => {
+            if (!Current() || picker.SelectedIndex < 0) return;
+            var selected = entries[picker.SelectedIndex];
+            provider = selected.Provider;
+            SelectChatModel(selected.Name);
+            RenderModelOptions(options, discoveredModels.GetValueOrDefault(provider) ?? []);
+        };
         _ = Populate();
 
         bool Current() => generation == sessionGeneration && origin == loadedContext &&
@@ -315,20 +357,42 @@ public sealed partial class MainPage
         async Task Populate()
         {
             try {
-                var entries = await ChatModelEntries();
+                var refreshSelected = model.Length > 0 && IsLocalModelProvider(provider)
+                    ? RefreshLocalChatModels() : Task.CompletedTask;
+                await Task.WhenAll(refreshSelected, RefreshModelCatalogs(RefreshPicker));
                 if (!Current()) return;
-                picker.ItemsSource = ChatModelLabels(entries);
-                picker.SelectedIndex = Array.FindIndex(entries, entry => entry.Provider == provider && entry.Name == model);
-                picker.PlaceholderText = entries.Length == 0 ? "No models available" : "Choose an available model";
-                picker.IsEnabled = entries.Length > 0;
-                picker.SelectionChanged += (_, _) => {
-                    if (!Current() || picker.SelectedIndex < 0) return;
-                    var selected = entries[picker.SelectedIndex];
-                    provider = selected.Provider;
-                    SelectChatModel(selected.Name);
-                    RenderModelOptions(options, discoveredModels.GetValueOrDefault(provider) ?? []);
-                };
+                await SelectInitialModel();
+                if (!Current()) return;
+                refreshing = false;
+                RefreshPicker();
             } catch (Exception error) { if (Current()) Error(error); }
+        }
+
+        void RefreshPicker()
+        {
+            if (!Current() || picker.IsDropDownOpen) return;
+            var updated = ChatModelEntries();
+            if (!entries.SequenceEqual(updated) ||
+                picker.SelectedIndex != Array.FindIndex(updated, entry => entry.Provider == provider && entry.Name == model)) {
+                entries = updated;
+                UpdatePicker(entries);
+            }
+            if (!refreshing && entries.Length == 0) {
+                picker.PlaceholderText = "No models available";
+                AutomationProperties.SetName(picker, picker.PlaceholderText);
+            }
+            RenderModelOptions(options, discoveredModels.GetValueOrDefault(provider) ?? []);
+        }
+
+        picker.DropDownClosed += (_, _) => RefreshPicker();
+
+        void UpdatePicker(ChatModelEntry[] models)
+        {
+            picker.ItemsSource = ChatModelLabels(models);
+            picker.SelectedIndex = Array.FindIndex(models, entry => entry.Provider == provider && entry.Name == model);
+            picker.PlaceholderText = models.Length == 0 ? "Loading models…" : "Choose an available model";
+            picker.IsEnabled = models.Length > 0;
+            AutomationProperties.SetName(picker, models.Length == 0 ? picker.PlaceholderText : "Model");
         }
     }
 
@@ -352,15 +416,13 @@ public sealed partial class MainPage
 
     sealed record ChatModelEntry(string Provider, string Name, long Date);
 
-    async Task<ChatModelEntry[]> ChatModelEntries()
+    ChatModelEntry[] ChatModelEntries()
     {
-        var optionsByProvider = await Task.WhenAll(ChatProviders().Select(async candidate => {
-            try {
-                var catalog = await DiscoverModels(candidate);
-                return ModelChoices(candidate, catalog, "").Select(name => new ChatModelEntry(candidate, name, ModelDate(catalog, name))).ToArray();
-            } catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { return []; }
-        }));
-        return optionsByProvider.SelectMany(group => group)
+        return ChatProviders().SelectMany(candidate => {
+                var catalog = discoveredModels.GetValueOrDefault(candidate) ?? [];
+                return ModelChoices(candidate, catalog, catalog.Count == 0 && candidate == provider ? model : "")
+                    .Select(name => new ChatModelEntry(candidate, name, ModelDate(catalog, name)));
+            })
             .GroupBy(entry => ModelIdentity(entry.Provider, entry.Name))
             .Select(group => group.FirstOrDefault(entry => entry.Provider == provider && entry.Name == model)
                 ?? group.OrderBy(entry => entry.Provider == "local").First())

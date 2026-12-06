@@ -86,7 +86,7 @@ public sealed partial class MainPage : Page
                 !Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
             if (TryPasteComposerImage()) args.Handled = true;
         };
-        modelChoice.Click += async (_, _) => { try { await ChooseChatModel(); } catch (Exception error) { Error(error); } };
+        modelChoice.Click += (_, _) => { try { ChooseChatModel(); } catch (Exception error) { Error(error); } };
         sessionTimer.Tick += async (_, _) => {
             if (refreshingSession || workspace.AccountId.Length == 0) return;
             refreshingSession = true; var generation = sessionGeneration;
@@ -317,6 +317,8 @@ public sealed partial class MainPage : Page
             if (previousModel.Length > 0 && workspace.Setting(key).Length == 0) workspace.SetSetting(key, "true");
             workspace.SetSetting("native.tools." + id, "");
         }
+        RestoreModelCatalogs();
+        _ = RefreshModelCatalogs();
         PluginCatalog.RestoreInstallations(workspace);
         workspace.FlushSideTransfers(); draftProject = ResolveNewChatProject(); ShowChats();
         if (workspace.IsOfflineSession) offlineStatus.Text = "Offline · local workspace restored; account validation will retry.";
@@ -420,6 +422,8 @@ public sealed partial class MainPage : Page
             StopAgentSound();
             HideError();
             discoveredModels.Clear();
+            modelCatalogRequests.Clear();
+            pendingModelCatalogs.Clear();
             absentLocalModel = null;
             Nav.Visibility = Visibility.Collapsed; SignIn.Visibility = Visibility.Visible;
         }
@@ -1125,6 +1129,10 @@ public sealed partial class MainPage : Page
             }
             try {
                 workspace.SaveKey(id, secret.Password.Trim());
+                discoveredModels.Remove(id);
+                modelCatalogRequests.Remove(id);
+                pendingModelCatalogs.Remove(id);
+                workspace.SetSetting(ModelCatalogCacheKey(id), "");
                 secret.Password = "";
                 ShowNotice(ProviderCatalog.Name(id) + " API key saved.");
                 _ = LoadProviderModels(refresh: true);

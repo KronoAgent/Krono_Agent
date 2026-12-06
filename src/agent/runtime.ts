@@ -99,7 +99,7 @@ export class AgentRuntime {
     // Build system prompt
     const systemPrompt = config.toolsEnabled === false
       ? this.buildSystemPrompt({ ...config, mode: 'chat' }) + '\nTool calling is disabled for this endpoint/model. Answer using conversation context only; do not claim access to files, terminals or other tools.'
-      : this.buildSystemPrompt(config)
+      : this.buildSystemPrompt(config, availableTools)
 
     // Prepare messages
     const allMessages: Message[] = [
@@ -238,7 +238,7 @@ export class AgentRuntime {
     }
   }
 
-  private buildSystemPrompt(config: AgentConfig): string {
+  private buildSystemPrompt(config: AgentConfig, tools: ToolDefinition[] = []): string {
     let prompt = 'You are Krono Agent, a helpful AI assistant. Use fenced Markdown blocks for code. When a note, tip, or warning needs emphasis, use a Markdown callout: place > [!NOTE], > [!TIP], or > [!WARNING] on its own line and prefix the body lines with >.'
 
     switch (config.mode) {
@@ -247,7 +247,7 @@ export class AgentRuntime {
         break
       case 'plan':
         prompt +=
-          ' You can read files and analyze code but cannot make any modifications.'
+          ' Plan mode lets you read files and analyze code. Use the available read tools to inspect the project. If the user requests implementation, explain that applying changes requires switching the conversation to Agent mode.'
         break
       case 'agent':
         prompt +=
@@ -265,7 +265,7 @@ export class AgentRuntime {
         break
       case 'project':
         prompt += ' You have permission to work within the configured project folders.'
-        prompt += ' Shell commands and desktop tools are unavailable in Project mode because no OS sandbox is configured. File tools enforce project-folder boundaries.'
+        prompt += ' File tools enforce the boundaries of these folders. Shell commands and desktop tools are unavailable with Project permissions.'
         break
       case 'full':
         prompt += ' Your permission ceiling permits access beyond project directories. Use only the tools explicitly supplied for this run.'
@@ -274,7 +274,13 @@ export class AgentRuntime {
 
     if (config.projectDirs?.length) {
       prompt += '\nProject folders on this device (absolute paths, first is the default):\n' + config.projectDirs.join('\n')
-      if (config.mode !== 'chat') prompt += '\nUse the default folder for relative file paths. To inspect the project, call list_directory with path ".". Use absolute paths for the other project folders.'
+      if (tools.some(tool => tool.name === 'read_file')) {
+        prompt += '\nThese folders are on the user’s local file system. Call read_file to read their source files directly. If the file name is unknown, call list_files with path "." to find it. Use relative paths for the default folder and absolute paths for the others.'
+        if (tools.some(tool => tool.name === 'write_file')) {
+          prompt += ' For a requested code change, inspect the existing file first and use write_file with the complete updated contents. The app enforces file permissions and approvals when you call the tool.'
+        }
+        prompt += ' Before saying you cannot access a project file or asking the user to paste its contents, try the appropriate file tool and report the actual error if it fails.'
+      }
     } else if (config.mode !== 'chat') {
       prompt += '\nNo configured project folder is available on this device. If the task requires the project files, ask the user to attach a source folder to the project.'
     }

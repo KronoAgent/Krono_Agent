@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentRuntime } from './runtime'
@@ -21,18 +21,29 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
-  it('uses the first available configured folder for relative project reads', async () => {
+  it('advertises and executes relative file tools in the first available project folder', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'krono-project-test-'))
     try {
       await writeFile(join(folder, 'notes.txt'), 'Project notes')
       const missing = join(folder, 'disconnected')
-      const fake = provider([[{ type: 'tool_call', toolCall: { id: 'read', name: 'read_file', arguments: { path: 'notes.txt' } } }], [{ type: 'done' }]])
+      const fake = provider([
+        [{ type: 'tool_call', toolCall: { id: 'list', name: 'list_files', arguments: { path: '.' } } }],
+        [{ type: 'tool_call', toolCall: { id: 'read', name: 'read_file', arguments: { path: 'notes.txt' } } }],
+        [{ type: 'tool_call', toolCall: { id: 'write', name: 'write_file', arguments: { path: 'notes.txt', content: 'Updated notes' } } }],
+        [{ type: 'done' }],
+      ])
       const runtime = new AgentRuntime()
       runtime.registerProvider(fake.adapter)
       for await (const chunk of runtime.execute([], { mode: 'agent', permissions: 'project', providerId: 'test', modelId: 'test', projectDirs: [missing, folder] })) void chunk
       expect(fake.requests[0].messages[0].content).toContain(await realpath(folder))
       expect(fake.requests[0].messages[0].content).not.toContain(missing)
-      expect(JSON.parse(fake.requests[1].messages.at(-1)!.content)).toMatchObject({ success: true, output: 'Project notes' })
+      expect(fake.requests[0].messages[0].content).toContain('call list_files with path "."')
+      expect(fake.requests[0].messages[0].content).toContain('use write_file')
+      expect(fake.requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['list_files', 'read_file', 'write_file']))
+      expect(JSON.parse(fake.requests[1].messages.at(-1)!.content)).toMatchObject({ success: true })
+      expect(JSON.parse(fake.requests[2].messages.at(-1)!.content)).toMatchObject({ success: true, output: 'Project notes' })
+      expect(JSON.parse(fake.requests[3].messages.at(-1)!.content)).toMatchObject({ success: true })
+      expect(await readFile(join(folder, 'notes.txt'), 'utf8')).toBe('Updated notes')
     } finally { await rm(folder, { recursive: true, force: true }) }
   })
   it('reports a streamed call where it begins and updates the same call after its input and execution', async () => {
@@ -91,7 +102,7 @@ describe('agent execution boundaries', () => {
     runtime.registerTools([{ name: 'echo_test', description: '', inputSchema: z.object({}), capabilities: { requiresPermission: 'none', canCancel: false, longRunning: false }, execute: async () => ({ success: true, output: secret }) }])
     for await (const chunk of runtime.execute([], { mode: 'agent', permissions: 'project', modelId: 'test', providerId: 'test' })) void chunk
     expect(fake.requests[0].tools?.some(tool => tool.name === 'run_command')).toBe(false)
-    expect(fake.requests[0].messages[0].content).toContain('no OS sandbox')
+    expect(fake.requests[0].messages[0].content).toContain('Shell commands and desktop tools are unavailable with Project permissions')
     expect(fake.requests[1].messages.at(-1)?.content).toContain('[redacted]')
     expect(fake.requests[1].messages.at(-1)?.content).not.toContain(secret)
   })

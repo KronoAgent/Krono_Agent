@@ -36,6 +36,7 @@ function complete(response, text) {
 let agentBrowserRan = false, profilesSeparate = false, agentCookiePresent = false
 let trayResponse = null
 let recoveryModelAvailable = true
+let delayRecoveryCatalog = false
 const server = http.createServer((request, response) => {
   const rest = request.url.match(/^\/rest\/v1\/([a-z_]+)\?/)
   if (rest) {
@@ -192,9 +193,16 @@ const server = http.createServer((request, response) => {
   }
   else if (request.url === '/pause-local-models' && request.method === 'POST') { recoveryModelAvailable = false; response.end('ok') }
   else if (request.url === '/restore-local-models' && request.method === 'POST') { recoveryModelAvailable = true; response.end('ok') }
+  else if (request.url === '/delay-local-catalog' && request.method === 'POST') { delayRecoveryCatalog = true; response.end('ok') }
   else if (request.url === '/recovery/v1/models') {
-    response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ data: recoveryModelAvailable ? [{ id: 'fixture-first' }, { id: 'fixture-preferred' }] : [] }))
+    const send = () => {
+      response.setHeader('Content-Type', 'application/json')
+      response.end(JSON.stringify({ data: recoveryModelAvailable ? [{ id: 'fixture-first' }, { id: 'fixture-preferred' }] : [] }))
+    }
+    if (delayRecoveryCatalog) {
+      const timer = setTimeout(send, 15000)
+      response.once('close', () => clearTimeout(timer))
+    } else send()
   }
   else if (request.url === '/local/v1/chat/completions') {
     let body = ''; request.on('data', chunk => body += chunk); request.on('end', () => {
@@ -277,17 +285,24 @@ const server = http.createServer((request, response) => {
         return
       }
       if (lastUser === 'NATIVE_PROJECT_FOLDER_PROOF') {
+        const written = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-write')
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-project-read')
-        if (result) {
+        const tool = (callId, name, args) => {
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call',
+            call_id: callId, name, arguments: JSON.stringify(args) } }) + '\n\n')
+          complete(response, '')
+        }
+        if (written) {
+          complete(response, JSON.parse(written.output).success ? 'Project file read and written.' : 'Project file write failed.')
+        } else if (result) {
           const output = JSON.parse(result.output)
-          complete(response, output.success && output.output.includes('File tree preview fixture')
-            ? 'Project folder read directly.' : 'Project folder read failed.')
-        } else if (input.tools?.some(tool => tool.name === 'read_file') && input.input.some(message =>
+          if (output.success && output.output.includes('File tree preview fixture'))
+            tool('native-project-write', 'write_file', { path: 'project-write-proof.txt', content: 'Written by the project file tool.' })
+          else complete(response, 'Project file read failed.')
+        } else if (['read_file', 'write_file'].every(name => input.tools?.some(tool => tool.name === name)) && input.input.some(message =>
           message.role === 'system' && typeof message.content === 'string' &&
           message.content.toLowerCase().includes(path.join(home, 'native-tree-root').toLowerCase()))) {
-          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call',
-            call_id: 'native-project-read', name: 'read_file', arguments: JSON.stringify({ path: 'TreeAlpha.txt' }) } }) + '\n\n')
-          complete(response, '')
+          tool('native-project-read', 'read_file', { path: 'TreeAlpha.txt' })
         } else complete(response, 'Project folder context was missing.')
         return
       }
