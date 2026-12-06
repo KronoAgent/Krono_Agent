@@ -101,7 +101,7 @@ export class LocalProvider extends CompatibleProvider {
     return { ...super.getModelCapabilities(modelId), supportsTools: this.allowTools }
   }
 
-  override async *createCompletion(request: CompletionRequest) {
+  override async *createCompletion(request: CompletionRequest): AsyncIterable<CompletionChunk> {
     const source = sources.find(candidate => request.model.endsWith(' · ' + candidate.name))
     const ids = source ? await discover(source, request.signal) : []
     if (request.signal?.aborted) throw new Error('Run cancelled')
