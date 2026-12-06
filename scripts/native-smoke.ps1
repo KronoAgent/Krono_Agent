@@ -1757,7 +1757,8 @@ public static class PluginFixture {
             if ($mode.Count -ne 1 -or $mode[0].Current.Name -ne 'agent') { throw 'New chats did not default to Agent mode' }
             Invoke-RestMethod -Method Post ($Fixture + '/pause-local-models') | Out-Null
             Invoke 'ComposerModelButton'
-            Find 'No models available' -ByName | Out-Null
+            Find 'Add a model in Settings to start a conversation.' -ByName | Out-Null
+            if ((Find 'ComposerModelButton').Current.Name -eq 'fixture-preferred') { throw 'The unavailable model stayed selected' }
             Invoke 'Model settings' -ByName
             Find 'Provider' | Out-Null
             SelectNav 'Chats'
