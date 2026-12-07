@@ -1077,7 +1077,12 @@ public static class PluginFixture {
             $deadline = (Get-Date).AddSeconds(8)
             do { $running = (Invoke-RestMethod ($Fixture + '/side-proof')).parentHeld; if (!$running) { Start-Sleep -Milliseconds 80 } } while (!$running -and (Get-Date) -lt $deadline)
             if (!$running) { throw 'The cancellation fixture was not running' }
-            Invoke 'Stop' -ByName
+            $stopCondition = [Windows.Automation.AndCondition]::new(
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Stop'),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+            $stop = $script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $stopCondition)
+            if (!$stop) { throw 'The running chat had no Stop button' }
+            $stop.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             WaitForRenderedReply 'Stopped by you.'
             if (FindOptional 'ErrorNotice') { throw 'Manual stop displayed an error notice' }
             Write-Output 'NATIVE_SMOKE_PASS: direct file replacement with approval and manual stop without an error'

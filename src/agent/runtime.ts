@@ -182,6 +182,7 @@ export class AgentRuntime {
         await compactContext(provider, { ...request, signal: config.signal }, latestTask, error, compactions++, text)
         continue
       }
+      if (config.signal?.aborted) throw new Error('Run cancelled')
       if (announced.size) throw new Error('Model did not finish sending a tool call')
       if (!pending.length) { yield { type: 'done' }; return }
       request.messages.push({ role: 'assistant', content: text, toolCalls: pending, providerState })

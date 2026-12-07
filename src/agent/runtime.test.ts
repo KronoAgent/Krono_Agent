@@ -21,6 +21,22 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('reports cancellation when the provider closes its stream without a final chunk', async () => {
+    const controller = new AbortController()
+    const runtime = new AgentRuntime()
+    const fake = provider([])
+    runtime.registerProvider({ ...fake.adapter, createCompletion() {
+      controller.abort()
+      return (async function* () { yield* [] })()
+    } })
+    const run = async () => {
+      for await (const chunk of runtime.execute([], {
+        mode: 'agent', permissions: 'project', providerId: 'test', modelId: 'test', signal: controller.signal,
+      })) void chunk
+    }
+    await expect(run()).rejects.toThrow('Run cancelled')
+  })
+
   it('summarizes on context overflow and resumes with the same task and tools', async () => {
     const task = { role: 'user' as const, content: 'Finish the calculator fix' }
     const fake = provider([
