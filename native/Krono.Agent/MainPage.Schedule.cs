@@ -119,12 +119,13 @@ public sealed partial class MainPage
             }
         } catch (Exception error) {
             if (generation != sessionGeneration) return;
-            var message = FriendlyError(error, truncate: false);
+            var cancelled = error is AgentRunCancelledException || scheduleStopped;
+            var message = cancelled ? "Stopped by you." : FriendlyError(error, truncate: false);
             if (credential.Length > 0) message = message.Replace(credential, "[redacted]", StringComparison.Ordinal);
             if (!transcriptSaved) SaveStoppedRun(run.Chat, task.Model, message);
-            if (!scheduleStopped) Error(error);
-            workspace.FinishScheduledRun(run.Id, scheduleStopped ? "cancelled" : "failed", scheduleStopped ? null : message[..Math.Min(1000, message.Length)]);
-            RunActivity.Title = scheduleStopped ? "Scheduled task stopped" : "Scheduled task failed";
+            if (!cancelled) Error(error);
+            workspace.FinishScheduledRun(run.Id, cancelled ? "cancelled" : "failed", cancelled ? null : message[..Math.Min(1000, message.Length)]);
+            RunActivity.Title = cancelled ? "Scheduled task stopped" : "Scheduled task failed";
         } finally {
             if (generation == sessionGeneration) {
                 streamTimer.Stop(); EndLiveWork(); streaming = null;

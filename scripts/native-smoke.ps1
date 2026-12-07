@@ -1051,11 +1051,38 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'write-stop-ui') {
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            SelectConfiguredModel 'gpt-native-fixture-model'
+            SelectChoice 'Mode' 'agent'
+            SelectChoice 'Permissions' 'ask'
+            SetValue 'Composer' 'NATIVE_DIRECT_WRITE'
+            Invoke 'Send' -ByName
+            Invoke 'Allow once' -ByName
+            WaitForRenderedReply 'The replacement was written.'
+            $written = Join-Path $ReportDirectory 'native-write-proof.txt'
+            if ((Get-Content -LiteralPath $written -Raw) -ne 'replacement') { throw 'The approved write did not replace the file' }
+            SetValue 'Composer' 'NATIVE_PARENT_WAIT'
+            Invoke 'Send' -ByName
+            $deadline = (Get-Date).AddSeconds(8)
+            do { $running = (Invoke-RestMethod ($Fixture + '/side-proof')).parentHeld; if (!$running) { Start-Sleep -Milliseconds 80 } } while (!$running -and (Get-Date) -lt $deadline)
+            if (!$running) { throw 'The cancellation fixture was not running' }
+            Invoke 'Stop' -ByName
+            WaitForRenderedReply 'Stopped by you.'
+            if (FindOptional 'ErrorNotice') { throw 'Manual stop displayed an error notice' }
+            Write-Output 'NATIVE_SMOKE_PASS: direct file replacement with approval and manual stop without an error'
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -eq 'stream-polish-ui') {
             SelectNav 'Settings'
             SelectSettingsCategory 'Models'

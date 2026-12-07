@@ -28,8 +28,8 @@ const ReadFileSchema = z.object({
 })
 
 const WriteFileSchema = z.object({
-  path: z.string(),
-  content: z.string(),
+  path: z.string().describe('A file path, relative to the default project folder or absolute.'),
+  content: z.string().describe('The complete text to save in the file. Use an empty string to write an empty file.'),
 })
 
 const previewLimit = 24_000
@@ -83,7 +83,7 @@ export const readFileTool: ToolDefinition = {
 
 export const writeFileTool: ToolDefinition = {
   name: 'write_file',
-  description: 'Write content to a file (creates or overwrites)',
+  description: 'Create or replace a local file with the supplied complete contents. Call this to apply changes requested by the user.',
   inputSchema: WriteFileSchema,
   capabilities: {
     requiresPermission: 'write',
@@ -117,6 +117,7 @@ export const writeFileTool: ToolDefinition = {
 
       const privateFile = /(^\.env($|\.)|^\.npmrc$|credential|secret|\.(pem|key|pfx)$)/i.test(basename(absolutePath))
       const before = context.emitFileChange && !privateFile ? await filePreview(absolutePath) : ''
+      context.signal?.throwIfAborted()
       await writeFile(absolutePath, content, 'utf-8')
       context.emitFileChange?.({ path: absolutePath, before, after: privateFile ? '' : content.slice(0, previewLimit),
         partial: privateFile || before.length >= previewLimit || content.length > previewLimit })

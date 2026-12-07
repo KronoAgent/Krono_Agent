@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 
 namespace Krono_Agent;
 
+internal sealed class AgentRunCancelledException() : OperationCanceledException("Stopped by you.") { }
+
 public sealed class AgentWorker : IDisposable
 {
     private readonly Process process;
@@ -63,8 +65,10 @@ public sealed class AgentWorker : IDisposable
                     var result = message["result"];
                     var diagnostic = message["diagnostic"] ?? (waiter.Operation == "test" ? result?["diagnostic"] : null);
                     var failedTest = waiter.Operation == "test" && result?["success"]?.GetValue<bool>() == false;
-                    RecordOutcome(id, waiter, message["error"] is null && !failedTest ? "completed" : "failed", diagnostic);
-                    if (message["error"] is { } error) waiter.Result.TrySetException(new InvalidOperationException(error.ToString()));
+                    var cancelled = waiter.Operation == "run" && diagnostic?["code"]?.ToString() == "cancelled";
+                    RecordOutcome(id, waiter, cancelled ? "cancelled" : message["error"] is null && !failedTest ? "completed" : "failed", diagnostic);
+                    if (cancelled) waiter.Result.TrySetException(new AgentRunCancelledException());
+                    else if (message["error"] is { } error) waiter.Result.TrySetException(new InvalidOperationException(error.ToString()));
                     else waiter.Result.TrySetResult(result);
                 }
             }

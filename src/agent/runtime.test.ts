@@ -66,7 +66,7 @@ describe('agent execution boundaries', () => {
       expect(fake.requests[0].messages[0].content).toContain(await realpath(folder))
       expect(fake.requests[0].messages[0].content).not.toContain(missing)
       expect(fake.requests[0].messages[0].content).toContain('call list_files with path "."')
-      expect(fake.requests[0].messages[0].content).toContain('use write_file')
+      expect(fake.requests[0].messages[0].content).toContain('For a new file or an explicit complete replacement, call write_file directly.')
       expect(fake.requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['list_files', 'read_file', 'write_file']))
       expect(JSON.parse(fake.requests[1].messages.at(-1)!.content)).toMatchObject({ success: true })
       expect(JSON.parse(fake.requests[2].messages.at(-1)!.content)).toMatchObject({ success: true, output: 'Project notes' })

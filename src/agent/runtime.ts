@@ -288,13 +288,13 @@ export class AgentRuntime {
       prompt += '\nProject folders on this device (absolute paths, first is the default):\n' + config.projectDirs.join('\n')
       if (tools.some(tool => tool.name === 'read_file')) {
         prompt += '\nThese folders are on the user’s local file system. Call read_file to read their source files directly. If the file name is unknown, call list_files with path "." to find it. Use relative paths for the default folder and absolute paths for the others.'
-        if (tools.some(tool => tool.name === 'write_file')) {
-          prompt += ' For a requested code change, inspect the existing file first and use write_file with the complete updated contents. The app enforces file permissions and approvals when you call the tool.'
-        }
         prompt += ' Before saying you cannot access a project file or asking the user to paste its contents, try the appropriate file tool and report the actual error if it fails.'
       }
     } else if (config.mode !== 'chat') {
       prompt += '\nNo configured project folder is available on this device. If the task requires the project files, ask the user to attach a source folder to the project.'
+    }
+    if (tools.some(tool => tool.name === 'write_file')) {
+      prompt += '\nWhen the user asks you to apply changes, call write_file to write the complete updated contents to the local file. Read the existing file if you need its current contents. For a new file or an explicit complete replacement, call write_file directly. The app handles permissions and any required approval when you call the tool. Report whether the write succeeded based on the tool result.'
     }
     if (['agent','goal'].includes(config.mode) && config.permissions !== 'project') prompt += '\nExecution environment: ' + process.platform + '. Command shell: ' + (process.platform === 'win32' ? 'Windows PowerShell' : '/bin/sh') + '.'
     if (config.instructions) prompt += '\nUser project instructions:\n' + config.instructions

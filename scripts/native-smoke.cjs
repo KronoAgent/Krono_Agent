@@ -303,6 +303,20 @@ const server = http.createServer((request, response) => {
         complete(response, 'The calculator buttons have been repaired.')
         return
       }
+      if (lastUser === 'NATIVE_DIRECT_WRITE') {
+        const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-direct-write')
+        if (result) {
+          complete(response, JSON.parse(result.output).success ? 'The replacement was written.' : 'The replacement failed.')
+        } else if (input.tools?.some(tool => tool.name === 'write_file') &&
+          input.input.some(message => message.role === 'system' && message.content?.includes('explicit complete replacement, call write_file directly'))) {
+          fs.writeFileSync(path.join(home, 'native-write-proof.txt'), 'original')
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call',
+            call_id: 'native-direct-write', name: 'write_file', arguments: JSON.stringify({ path: path.join(home, 'native-write-proof.txt'), content: 'replacement' })
+          } }) + '\n\n')
+          complete(response, '')
+        } else complete(response, 'The direct write tool was unavailable.')
+        return
+      }
       if (lastUser === 'NATIVE_MARKDOWN_GROWTH') {
         markdownGrowth = response
         response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\x60\x60\x60js\nfirst line\n' }) + '\n\n')

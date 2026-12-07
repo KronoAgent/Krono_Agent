@@ -88,7 +88,7 @@ export class CompatibleProvider implements ProviderAdapter {
         const delta = (choice.delta ?? {}) as Partial<typeof choice.delta> & { reasoning_content?: unknown; reasoning?: unknown }
         const reasoning = delta.reasoning_content ?? delta.reasoning
         if (typeof reasoning === 'string' && reasoning) {
-          if (this.id === 'local') thinking += reasoning
+          if (this.id === 'local' || this.id === 'ollama') thinking += reasoning
           yield { type: 'reasoning', content: reasoning }
         }
         if (delta.content) yield { type: 'text', content: delta.content }

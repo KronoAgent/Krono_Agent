@@ -910,11 +910,12 @@ public sealed partial class MainPage : Page
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
-                var failure = FriendlyError(error, truncate: false);
-                if (runId is { } interrupted)
+                var cancelled = error is AgentRunCancelledException;
+                var failure = cancelled ? error.Message : FriendlyError(error, truncate: false);
+                if (!cancelled && runId is { } interrupted)
                     ShowNotice(failure, success: false,
                         details: $"Run ID {interrupted}\nOpen Settings → Diagnostics to review the run log.");
-                else {
+                else if (!cancelled) {
                     App.RecordFault("Agent run setup", error);
                     Error(error);
                 }
