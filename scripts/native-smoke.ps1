@@ -1075,6 +1075,7 @@ public static class PluginFixture {
             $copy = WaitForBounds 'CopyError'
             $bounds = $message.Current.BoundingRectangle
             if ($copy.Bottom -ge $bounds.Top) { throw 'Error actions still share a row with the error text' }
+            Capture 'native-error-notice.png'
             $log = Get-Content (Join-Path $ReportDirectory 'agent-activity.log') -Raw
             if (!$log.Contains($reason)) { throw 'The specific failure was missing from Diagnostics' }
             Add-Type -AssemblyName System.Windows.Forms
