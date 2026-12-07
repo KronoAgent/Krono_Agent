@@ -1198,6 +1198,7 @@ public static class PluginFixture {
             Find 'ErrorNotice' | Out-Null
             Start-Sleep -Milliseconds 5200
             $notice = Find 'ErrorNotice'
+            Add-Type -AssemblyName System.Windows.Forms
             $oldClipboard = [Windows.Forms.Clipboard]::GetDataObject()
             try {
                 Invoke 'CopyError'
@@ -1332,13 +1333,15 @@ public static class PluginFixture {
             SetValue 'Composer' 'NATIVE_TITLE_PROOF'
             Invoke 'Send' -ByName
             WaitForRenderedReply 'The calculator buttons have been repaired.'
-            Find 'Fixture calculator repair' -ByName | Out-Null
-            Invoke 'Fixture calculator repair in Tree pane fixture' -ByName
+            $titledChat = Find 'Fixture calculator repair' -ByName
+            $chatActions = $titledChat.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions'))
+            $chatActions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Invoke ('Rename chat' + [char]0x2026) -ByName
             SetValue 'ChatRenameInput' 'My calculator chat'
             Invoke 'Rename' -ByName
             Find 'My calculator chat' -ByName | Out-Null
-            Write-Output 'NATIVE_SMOKE_PASS: ordered work, project-relative tool paths and raw JSON, diagnostics, Markdown, file toggles, and scroll to bottom'
+            Write-Output 'NATIVE_SMOKE_PASS: ordered work, diagnostics, error copying, and automatic and manual chat names'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -in @('project-list-ui','project-draft-ui')) {

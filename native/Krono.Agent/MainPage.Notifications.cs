@@ -81,20 +81,27 @@ public sealed partial class MainPage
         timer.Start();
     }
 
+    sealed class ErrorNoticeCard : Grid
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+    }
+
     void ShowPersistentError(string message, string? details)
     {
         var host = ErrorNotices;
-        if (host.Children.OfType<Border>().Any(item => Equals(item.Tag, (message, details)))) return;
+        if (host.Children.OfType<ErrorNoticeCard>().Any(item => Equals(item.Tag, (message, details)))) return;
         var fullText = details is null ? message : message + "\n\n" + details;
         var content = new StackPanel { Spacing = 8 };
-        var notice = new Border { Child = content, Tag = (message, details), CornerRadius = new CornerRadius(8),
+        var surface = new Border { Child = content, CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 8, 12, 12) };
+        var notice = new ErrorNoticeCard { Tag = (message, details), Children = { surface } };
         void ApplyPalette() {
-            notice.Background = KronoDesign.ThemeBrush("KronoErrorSurface", notice.ActualTheme);
+            surface.Background = KronoDesign.ThemeBrush("KronoErrorSurface", notice.ActualTheme);
         }
         notice.ActualThemeChanged += (_, _) => ApplyPalette();
         notice.Loaded += (_, _) => ApplyPalette();
         AutomationProperties.SetAutomationId(notice, "ErrorNotice");
+        AutomationProperties.SetName(notice, "Error");
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
