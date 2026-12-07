@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalProvider } from './local'
 import { CompatibleProvider } from './compatible'
+import { describeFailure } from '../diagnostics'
 import type { CompletionChunk, Message } from '../types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -149,4 +150,20 @@ it('expands context for an explicitly configured local Ollama endpoint', async (
   for await (const chunk of provider.createCompletion({ model: 'qwen:4b', messages: [{ role: 'user', content: 'Test' }] })) chunks.push(chunk)
   expect(chunks).toContainEqual({ type: 'text', content: 'Recovered' })
   expect(paths).toEqual(['/v1/chat/completions', '/api/chat'])
+})
+
+it('reports a truncated Ollama stream as a disconnect after context growth', async () => {
+  vi.stubGlobal('fetch', async (input: string) => {
+    if (input.endsWith('/v1/chat/completions')) return Response.json({
+      error: { message: 'request (4300 tokens) exceeds the available context size (4096 tokens)' },
+    }, { status: 400 })
+    return new Response('{"message":{"content":"Partial answer"},"done":false}\n')
+  })
+  const provider = new CompatibleProvider('ollama')
+  await provider.configure({ endpoint: 'http://127.0.0.1:11434/v1', apiKey: '' })
+  const run = async () => {
+    for await (const chunk of provider.createCompletion({ model: 'qwen:4b', messages: [{ role: 'user', content: 'Test' }] })) void chunk
+  }
+  const result = await run().then(() => null, error => describeFailure(error, 'run'))
+  expect(result).toMatchObject({ code: 'disconnected', message: 'Ollama disconnected before finishing its response.' })
 })

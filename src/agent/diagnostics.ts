@@ -45,6 +45,13 @@ export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'
     ['The local model does not support tools. Switch to Chat mode or select a model with tool support.', 'tool-unavailable'],
     ['The request exceeds the local model’s context limit. Start a shorter chat or increase the server’s context limit.', 'context-limit'],
     ['No local models found. Start Ollama, LM Studio or Jan and make a model available.', 'no-models'],
+    ['Ollama ran out of memory while using a larger context.', 'local-out-of-memory'],
+    ['Ollama’s model process stopped before finishing.', 'local-runner-stopped'],
+    ['Ollama failed during generation with a larger context.', 'local-generation-failed'],
+    ['Ollama disconnected before finishing its response.', 'disconnected'],
+    ['Ollama returned an empty response.', 'incomplete-response'],
+    ['Could not connect to Ollama while using a larger context.', 'connection-failed'],
+    ['Krono could not read the response from Ollama while using a larger context.', 'invalid-response'],
   ])
   if (localFailures.has(message)) return report(localFailures.get(message)!, message)
   if (code === 'context_length_exceeded' || isContextOverflow(error))
@@ -52,7 +59,7 @@ export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'
   if (/^(?:max_output_tokens|max_tokens)$/.test(String(code)) || /reached its (?:output )?token limit/i.test(message))
     return report('token-limit', 'The model reached its output token limit before it could finish.')
   if (code === 'content_filter') return report('content-filter', 'The provider stopped the response because of its content filter.')
-  const localStatus = /^(The local model server (?:failed during generation|rejected the generation request)) \(HTTP ([45]\d\d)\)\.$/.exec(message)
+  const localStatus = /^(The local model server (?:failed during generation|rejected the generation request)|Ollama could not continue with a larger context) \(HTTP ([45]\d\d)\)\.$/.exec(message)
   if (localStatus) return { code: 'local-http-failure', message, status: Number(localStatus[2]) }
   if (code === 'ETIMEDOUT' || /timeout/i.test(error instanceof Error ? error.name : '') || /timed out|timeout/i.test(message) || status === 408)
     return report('timeout', 'The provider did not respond before the request timed out.')

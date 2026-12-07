@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.UI.ViewManagement;
 
 namespace Krono_Agent;
@@ -83,29 +84,54 @@ public sealed partial class MainPage
     void ShowPersistentError(string message, string? details)
     {
         var host = ErrorNotices;
-        if (host.Children.OfType<InfoBar>().Any(item => Equals(item.Tag, (message, details)))) return;
-        var notice = new InfoBar { Severity = InfoBarSeverity.Error, Title = "Error", IsClosable = true,
-            Message = message.Length > 180 ? message[..179] + "…" : message, Tag = (message, details) };
+        if (host.Children.OfType<Border>().Any(item => Equals(item.Tag, (message, details)))) return;
+        var fullText = details is null ? message : message + "\n\n" + details;
+        var content = new StackPanel { Spacing = 8 };
+        var notice = new Border { Child = content, Tag = (message, details), CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 12) };
+        void ApplyPalette() {
+            notice.Background = KronoDesign.ThemeBrush("KronoErrorSurface", notice.ActualTheme);
+        }
+        notice.ActualThemeChanged += (_, _) => ApplyPalette();
+        notice.Loaded += (_, _) => ApplyPalette();
         AutomationProperties.SetAutomationId(notice, "ErrorNotice");
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock { Text = "Error", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        Grid.SetColumn(actions, 1);
+        header.Children.Add(actions);
+        content.Children.Add(header);
+        content.Children.Add(new TextBlock { Text = message.Length > 180 ? message[..179] + "…" : message,
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var copy = HistoryAction("Copy error", new SymbolIcon(Symbol.Copy), () => {
+            var clipboard = new DataPackage();
+            clipboard.SetText(fullText);
+            Clipboard.SetContent(clipboard);
+        });
+        AutomationProperties.SetAutomationId(copy, "CopyError");
+        actions.Children.Add(copy);
         if (details is not null || message.Length > 180) {
-            var full = new TextBlock { Text = details is null ? message : message + "\n\n" + details,
+            var full = new TextBlock { Text = fullText,
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             AutomationProperties.SetAutomationId(full, "ErrorDetails");
-            notice.Content = new KronoSection("More info", full, compact: true);
+            content.Children.Add(new KronoSection("More info", full, compact: true));
         }
         var closing = false;
-        notice.Closing += (_, args) => {
-            args.Cancel = true;
+        var close = HistoryAction("Close", new SymbolIcon(Symbol.Cancel), () => {
             if (closing) return;
             closing = true;
             AnimateNotice(notice, () => {
                 host.Children.Remove(notice);
                 if (host.Children.Count == 0) ErrorNoticeScroll.Visibility = Visibility.Collapsed;
             });
-        };
+        });
+        AutomationProperties.SetAutomationId(close, "CloseButton");
+        actions.Children.Add(close);
         host.Children.Insert(0, notice);
         ErrorNoticeScroll.Visibility = Visibility.Visible;
-        notice.IsOpen = true;
         AnimateNotice(notice);
     }
 

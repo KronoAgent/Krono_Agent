@@ -17,10 +17,9 @@ public sealed partial class MainPage
         KronoInputMotion.StyleButton(files);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(files, "DiagnosticLogPicker");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(files, "Log file");
-        var contents = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-            FontFamily = KronoDesign.CodeFont, Height = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
-        ScrollViewer.SetHorizontalScrollBarVisibility(contents, ScrollBarVisibility.Auto);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(contents, "Log contents");
+        var contents = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
+            Tag = "code", FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(contents, "DiagnosticLogContents");
         var selection = 0;
         var revision = 0;
         async Task ReadLog()

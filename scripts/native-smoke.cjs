@@ -263,6 +263,14 @@ const server = http.createServer((request, response) => {
       const lastUser = Array.isArray(lastUserContent)
         ? lastUserContent.filter(part => part.type === 'input_text').map(part => part.text).join('\n')
         : lastUserContent
+      if (input.input.some(message => message.role === 'system' && message.content?.startsWith('Name this chat'))) {
+        complete(response, lastUser?.includes('NATIVE_TITLE_PROOF') ? '{"title":"Fixture calculator repair"}' : '{}')
+        return
+      }
+      if (lastUser === 'NATIVE_TITLE_PROOF') {
+        complete(response, 'The calculator buttons have been repaired.')
+        return
+      }
       if (input.input.some(message => message.role === 'system' && message.content?.startsWith('Summarize this conversation'))) {
         complete(response, lastUser?.includes('Project file read and written.')
           ? 'The project file was read and written before the continuation.' : 'Earlier conversation activity.')

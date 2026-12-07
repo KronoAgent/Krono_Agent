@@ -106,7 +106,15 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
       for await (const line of readLines(input)) {
         if (!line.trim()) continue
         const data = frame.parse(JSON.parse(line))
-        if (data.error) throw LocalContextOverflow.from(data.error) ?? new Error('Ollama failed during generation with a larger context.')
+        if (data.error) {
+          const overflow = LocalContextOverflow.from(data.error)
+          if (overflow) throw overflow
+          if (/out of memory|not enough memory|failed to allocate/i.test(data.error))
+            throw new Error('Ollama ran out of memory while using a larger context.')
+          if (/runner.*(?:terminated|exited|crashed)|unexpected EOF/i.test(data.error))
+            throw new Error('Ollama’s model process stopped before finishing.')
+          throw new Error('Ollama failed during generation with a larger context.')
+        }
         if (data.message?.thinking) {
           thinking += data.message.thinking
           yield { type: 'reasoning', content: data.message.thinking }
@@ -130,7 +138,10 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
   } catch (error) {
     if (request.signal?.aborted) throw new Error('Run cancelled')
     if (timeout.aborted) throw new Error('Ollama timed out while generating with a larger context.')
-    if (error instanceof SyntaxError || error instanceof z.ZodError || error instanceof TypeError)
+    if (error instanceof TypeError)
+      throw new Error(error.message === 'fetch failed' ? 'Could not connect to Ollama while using a larger context.' :
+        'Ollama disconnected before finishing its response.')
+    if (error instanceof SyntaxError || error instanceof z.ZodError)
       throw new Error('Krono could not read the response from Ollama while using a larger context.')
     throw error
   }

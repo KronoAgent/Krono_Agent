@@ -1198,19 +1198,36 @@ public static class PluginFixture {
             Find 'ErrorNotice' | Out-Null
             Start-Sleep -Milliseconds 5200
             $notice = Find 'ErrorNotice'
+            $oldClipboard = [Windows.Forms.Clipboard]::GetDataObject()
+            try {
+                Invoke 'CopyError'
+                $deadline = (Get-Date).AddSeconds(3)
+                do {
+                    $copied = Get-Clipboard -Raw
+                    if ($copied -match 'Connection test ID') { break }
+                    Start-Sleep -Milliseconds 80
+                } while ((Get-Date) -lt $deadline)
+                if ($copied -notmatch 'Connection test ID' -or $copied -notmatch 'rejected the API key') {
+                    throw 'Copy error did not include the message and hidden details'
+                }
+            } finally {
+                if ($oldClipboard) { [Windows.Forms.Clipboard]::SetDataObject($oldClipboard, $true) }
+                else { [Windows.Forms.Clipboard]::Clear() }
+            }
             (Find 'More info' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             if ((Find 'ErrorDetails').Current.Name -notmatch 'Connection test ID') { throw 'Error details did not show the connection test ID' }
             $close = $notice.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'CloseButton'))
             $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             SelectSettingsCategory 'Diagnostics'
-            $log = Find 'Log contents' -ByName
+            $log = Find 'DiagnosticLogContents'
+            if ($log.Current.ClassName -eq 'TextBox') { throw 'Diagnostics still places the logs in an input box' }
             $data = $log.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($data -notmatch 'run [0-9a-f-]+ completed' -or $data -notmatch 'reason=credential-rejected http=401' -or $data -match 'fixture-rejected-key') {
                 throw 'Agent and authentication outcomes were not safely recorded in Diagnostics'
             }
             [IO.File]::WriteAllText((Join-Path $ReportDirectory 'native-errors.log.previous'),
-                ("older diagnostic entry`n" * 10000) + "latest diagnostic entry`n")
+                ("older diagnostic entry`n" * 10000) + ('x' * 900) + "`nlatest diagnostic entry`n")
             (Find 'DiagnosticLogPicker').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             $option = (Find 'Previous app errors' -ByName).Current.BoundingRectangle
             [KronoWindowCapture]::SetPhysicalCursorPos([int]($option.Left + $option.Width / 2), [int]($option.Top + $option.Height / 2)) | Out-Null
@@ -1222,6 +1239,10 @@ public static class PluginFixture {
                 Start-Sleep -Milliseconds 50
             } while ((Get-Date) -lt $deadline)
             if ($logText -notmatch 'latest diagnostic entry' -or $logText.Length -gt 26000) { throw 'Diagnostics did not load a bounded tail of the selected log' }
+            $diagnosticsScroll = (Find 'DiagnosticsPageScroll').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+            if ($diagnosticsScroll.Current.HorizontallyScrollable -or !$diagnosticsScroll.Current.VerticallyScrollable) {
+                throw 'Diagnostic logs did not wrap and scroll vertically with the page'
+            }
             SelectSettingsCategory 'Appearance'
             $preview = (Find 'LiveMarkdownEditing').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if ($preview.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { $preview.Toggle() }
@@ -1307,6 +1328,16 @@ public static class PluginFixture {
             if ($scroll.Current.VerticalScrollPercent -lt 99.9 -or (FindOptional 'ScrollToChatBottom')) {
                 throw 'Scroll to bottom did not reach the end and hide the button'
             }
+            Invoke '+ New chat' -ByName
+            SetValue 'Composer' 'NATIVE_TITLE_PROOF'
+            Invoke 'Send' -ByName
+            WaitForRenderedReply 'The calculator buttons have been repaired.'
+            Find 'Fixture calculator repair' -ByName | Out-Null
+            Invoke 'Fixture calculator repair in Tree pane fixture' -ByName
+            Invoke ('Rename chat' + [char]0x2026) -ByName
+            SetValue 'ChatRenameInput' 'My calculator chat'
+            Invoke 'Rename' -ByName
+            Find 'My calculator chat' -ByName | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: ordered work, project-relative tool paths and raw JSON, diagnostics, Markdown, file toggles, and scroll to bottom'
             return
         }

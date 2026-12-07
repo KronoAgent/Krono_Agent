@@ -861,7 +861,9 @@ public sealed partial class MainPage : Page
             var messageId = workspace.AddMessage(chatId, "user", text, attachmentDisplay: display);
             NativeMarkdown.Clear(composer); ClearAttachments();
             var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
-            if (firstMessage) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", title[..Math.Min(42, title.Length)], chatId);
+            var provisionalName = title[..Math.Min(42, title.Length)];
+            var autoTitle = firstMessage && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
+            if (autoTitle) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", provisionalName, chatId);
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
@@ -881,11 +883,17 @@ public sealed partial class MainPage : Page
                 name = file.Name, mediaType = file.MediaType, base64 = Convert.ToBase64String(file.Data)
             }));
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
-            await worker!.Request(runId, "run", request);
+            var activeWorker = worker!;
+            var titleProvider = provider;
+            var titleEndpoint = ProviderEndpoint;
+            await activeWorker.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
             var answerId = workspace.AddMessage(runChat, "assistant", responseBuffer.ToString(), responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
+            if (autoTitle && responseBuffer.Length > 0)
+                _ = GenerateChatTitle(activeWorker, generation, runChat, provisionalName, titleProvider, responseModel,
+                    titleEndpoint, apiKey, title, responseBuffer.ToString());
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
@@ -1311,8 +1319,11 @@ public sealed partial class MainPage : Page
         var page = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         var modelScroll = new ScrollViewer { Content = modelPanel, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         modelScroll.SizeChanged += (_, args) => modelPanel.Width = Math.Min(modelPanel.MaxWidth, args.NewSize.Width);
+        var diagnostics = new ScrollViewer { Content = pages["Diagnostics"], HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        AutomationProperties.SetAutomationId(diagnostics, "DiagnosticsPageScroll");
         var views = pages.ToDictionary(entry => entry.Key,
-            entry => KronoDesign.ScrollPage(entry.Key == "Models" ? modelScroll : entry.Value));
+            entry => KronoDesign.ScrollPage(entry.Key switch { "Models" => modelScroll, "Diagnostics" => diagnostics, _ => entry.Value }));
         views.Add("Instructions", BuildInstructionsSettings(page));
         var pluginsLoaded = false;
         var modelsLoaded = false;
