@@ -912,9 +912,8 @@ public sealed partial class MainPage : Page
             if (generation == sessionGeneration) {
                 var cancelled = error is AgentRunCancelledException;
                 var failure = cancelled ? error.Message : FriendlyError(error, truncate: false);
-                if (!cancelled && runId is { } interrupted)
-                    ShowNotice(failure, success: false,
-                        details: $"Run ID {interrupted}\nOpen Settings → Diagnostics to review the run log.");
+                if (!cancelled && runId is not null)
+                    ShowNotice(failure, success: false, details: ErrorDetail(error));
                 else if (!cancelled) {
                     App.RecordFault("Agent run setup", error);
                     Error(error);
@@ -1148,11 +1147,10 @@ public sealed partial class MainPage : Page
                 var success = result?["success"]?.GetValue<bool>() == true;
                 if (success) ShowNotice(ProviderCatalog.Name(id) + " connection successful.");
                 else ShowNotice(result?["diagnostic"]?["message"]?.ToString() ?? "Could not connect to " + ProviderCatalog.Name(id) + ".",
-                    success: false, details: $"Connection test ID {requestId}\nOpen Settings → Diagnostics for the connection log.");
+                    success: false, details: result?["diagnostic"]?["detail"]?.ToString());
             } catch (Exception error) {
                 if (generation == sessionGeneration && catalogProvider == id && testConnection.IsLoaded)
-                    ShowNotice(FriendlyError(error, truncate: false), success: false,
-                        details: $"Connection test ID {requestId}\nOpen Settings → Diagnostics for the connection log.");
+                    Error(error);
             } finally { testConnection.IsEnabled = true; }
         }
         void SaveKey()

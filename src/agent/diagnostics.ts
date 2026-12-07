@@ -4,15 +4,37 @@ export interface FailureDiagnostic {
   code: string
   message: string
   status?: number
+  detail?: string
 }
 
-export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'): FailureDiagnostic {
+type ErrorInfo = Error & { status?: unknown; code?: unknown; error?: { message?: unknown } }
+
+function providerDetail(error: unknown, summary: string, status: number | undefined, credential: string): string | undefined {
+  const errors = error instanceof Error ? [error.cause, error] : []
+  const lines = status ? [`HTTP ${status}`] : []
+  for (const candidate of errors) {
+    if (!(candidate instanceof Error) || candidate instanceof SyntaxError) continue
+    const info = candidate as ErrorInfo
+    const raw = typeof info.error?.message === 'string' ? info.error.message : info.message
+    const detail = raw.replace(/[\u0000-\u001f]+/g, ' ').trim()
+    // Keep free-form provider responses containing credentials, request dumps, or opaque tokens out of the UI and logs.
+    if (status === 401 || status === 403 || !detail || detail === summary ||
+        (credential && detail.includes(credential)) ||
+        /[{}]|(?:^|\s)\[|https?:\/\/\S+[@?]|\b(?:authorization|api[ _-]?key|password|secret|cookie|bearer|private key|headers|request body|prompt|access token)\b|(?:\b[\w-]{24,}\b)/i.test(detail)) continue
+    lines.push(detail.length > 600 ? detail.slice(0, 599) + '…' : detail)
+    break
+  }
+  return lines.length ? lines.join('\n') : undefined
+}
+
+export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models', credential = ''): FailureDiagnostic {
   const response = error as { status?: unknown; code?: unknown; cause?: { status?: unknown; code?: unknown } } | null
   const rawStatus = response?.status ?? response?.cause?.status
   const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : undefined
   const message = error instanceof Error ? error.message : ''
   const code = response?.code ?? response?.cause?.code
-  const report = (code: string, message: string) => ({ code, message, status })
+  const report = (code: string, message: string, http = status) =>
+    ({ code, message, status: http, detail: providerDetail(error, message, http, credential) })
 
   if (message === 'Run cancelled') return report('cancelled', 'Run cancelled.')
   if (message === 'Run time budget exceeded') return report('run-time-limit', 'The run reached its 30-minute time limit.')
@@ -60,7 +82,7 @@ export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'
     return report('token-limit', 'The model reached its output token limit before it could finish.')
   if (code === 'content_filter') return report('content-filter', 'The provider stopped the response because of its content filter.')
   const localStatus = /^(The local model server (?:failed during generation|rejected the generation request)|Ollama could not continue with a larger context) \(HTTP ([45]\d\d)\)\.$/.exec(message)
-  if (localStatus) return { code: 'local-http-failure', message, status: Number(localStatus[2]) }
+  if (localStatus) return report('local-http-failure', message, Number(localStatus[2]))
   if (code === 'ETIMEDOUT' || /timeout/i.test(error instanceof Error ? error.name : '') || /timed out|timeout/i.test(message) || status === 408)
     return report('timeout', 'The provider did not respond before the request timed out.')
   if (/connection error|fetch failed|connect econn|network error/i.test(message))

@@ -396,6 +396,12 @@ const server = http.createServer((request, response) => {
         } }) + '\n\n')
         return
       }
+      if (lastUser === 'NATIVE_DETAILED_FAILURE_PROOF') {
+        response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
+          error: { code: 'fixture_buffer_exhausted', message: 'The fixture model cannot allocate memory for the requested batch.' }
+        } }) + '\n\n')
+        return
+      }
       if (lastUser?.startsWith('Use the selected fixture file')) {
         attachmentAccepted = !input.tools && lastUser.includes('fixture-attachment.txt') && lastUser.includes('ATTACHMENT_PROOF_TEXT \u05e9\u05dc\u05d5\u05dd') && !lastUser.includes(home)
         complete(response, 'Native attachment fixture result.'); return

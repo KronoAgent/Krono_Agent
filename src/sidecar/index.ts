@@ -181,7 +181,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       }
       if (method === 'test') {
         const result = await runtime.getProvider(provider)!.testConnection()
-        const diagnostic = result.success ? undefined : result.diagnostic ?? describeFailure(new Error(result.error), 'test')
+        const diagnostic = result.success ? undefined : result.diagnostic ?? describeFailure(new Error(result.error), 'test', credential)
+        if (diagnostic?.detail && credential && diagnostic.detail.includes(credential))
+          diagnostic.detail = diagnostic.status ? `HTTP ${diagnostic.status}` : undefined
         send({ id, result: { success: result.success, latencyMs: result.latencyMs, diagnostic } }); return
       }
       {
@@ -251,7 +253,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     } catch (error) {
       flushText()
       if (phase) {
-        const diagnostic = describeFailure(deadlineReached ? new Error('Run time budget exceeded') : runSignal?.aborted ? new Error('Run cancelled') : error, phase)
+        const diagnostic = describeFailure(deadlineReached ? new Error('Run time budget exceeded') : runSignal?.aborted ? new Error('Run cancelled') : error, phase, credential)
         send({ id, error: diagnostic.message, diagnostic })
       } else {
         const message = error instanceof Error ? error.message : 'Worker request failed'

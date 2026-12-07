@@ -151,13 +151,13 @@ export class CompatibleProvider implements ProviderAdapter {
           throw new Error('Provider rate limit or quota reached.' + (Number.isFinite(seconds) && seconds > 0 ? ` Retry in ${Math.min(86400, Math.ceil(seconds))} seconds.` : ' Check your provider quota before retrying.'))
         }
         if (local && error.status && error.status >= 500)
-          throw new Error(`The local model server failed during generation (HTTP ${error.status}).`)
+          throw new Error(`The local model server failed during generation (HTTP ${error.status}).`, { cause: error })
         if (local && error.status)
-          throw new Error(`The local model server rejected the generation request (HTTP ${error.status}).`)
-        if (error.status && error.status >= 500) throw new Error('Provider is temporarily unavailable. Try again later.')
+          throw new Error(`The local model server rejected the generation request (HTTP ${error.status}).`, { cause: error })
+        if (error.status && error.status >= 500) throw new Error('Provider is temporarily unavailable. Try again later.', { cause: error })
       }
       if (local) throw new Error('The local model server returned a response that Krono could not decode.')
-      throw new Error('Endpoint response failed or was incomplete. Check the server, model ID, model capabilities and credentials.')
+      throw new Error('Endpoint response failed or was incomplete. Check the server, model ID, model capabilities and credentials.', { cause: error })
     }
   }
 

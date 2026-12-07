@@ -7,6 +7,10 @@ using System.Text.Json.Nodes;
 namespace Krono_Agent;
 
 internal sealed class AgentRunCancelledException() : OperationCanceledException("Stopped by you.") { }
+internal sealed class AgentRequestException(string message, string? detail) : InvalidOperationException(message)
+{
+    internal string? Detail { get; } = detail;
+}
 
 public sealed class AgentWorker : IDisposable
 {
@@ -68,7 +72,8 @@ public sealed class AgentWorker : IDisposable
                     var cancelled = waiter.Operation == "run" && diagnostic?["code"]?.ToString() == "cancelled";
                     RecordOutcome(id, waiter, cancelled ? "cancelled" : message["error"] is null && !failedTest ? "completed" : "failed", diagnostic);
                     if (cancelled) waiter.Result.TrySetException(new AgentRunCancelledException());
-                    else if (message["error"] is { } error) waiter.Result.TrySetException(new InvalidOperationException(error.ToString()));
+                    else if (message["error"] is { } error)
+                        waiter.Result.TrySetException(new AgentRequestException(error.ToString(), diagnostic?["detail"]?.ToString()));
                     else waiter.Result.TrySetResult(result);
                 }
             }
@@ -106,7 +111,11 @@ public sealed class AgentWorker : IDisposable
         var status = diagnostic?["status"]?.GetValue<int>();
         var reason = code is { Length: > 0 and <= 48 } && code.All(c => char.IsAsciiLetterLower(c) || c == '-') ? $" reason={code}" : "";
         var http = status is >= 400 and <= 599 ? $" http={status}" : "";
-        App.RecordAgentDiagnostic($"{operation} {id} {outcome} stage={request.Stage}{reason}{http}");
+        var message = diagnostic?["message"]?.ToString();
+        var detail = diagnostic?["detail"]?.ToString();
+        var explanation = string.Join(" | ", new[] { message, detail }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (explanation.Length > 0) explanation = " — " + explanation.ReplaceLineEndings(" ");
+        App.RecordAgentDiagnostic($"{operation} {id} {outcome} stage={request.Stage}{reason}{http}{explanation}");
     }
 
     async Task DrainDiagnostics()

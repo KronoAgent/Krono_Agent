@@ -1051,11 +1051,46 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'error-detail-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'error-detail-ui') {
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            SelectConfiguredModel 'gpt-native-fixture-model'
+            SelectChoice 'Mode' 'agent'
+            SetValue 'Composer' 'NATIVE_DETAILED_FAILURE_PROOF'
+            Invoke 'Send' -ByName
+            $reason = 'The fixture model cannot allocate memory for the requested batch.'
+            $message = Find 'ErrorMessage'
+            if (!$message.Current.Name.Contains($reason) -or $message.Current.Name -match 'Run ID|Diagnostics') {
+                throw 'The provider error did not appear directly in the notification'
+            }
+            $copy = WaitForBounds 'CopyError'
+            $bounds = $message.Current.BoundingRectangle
+            if ($copy.Bottom -ge $bounds.Top) { throw 'Error actions still share a row with the error text' }
+            $log = Get-Content (Join-Path $ReportDirectory 'agent-activity.log') -Raw
+            if (!$log.Contains($reason)) { throw 'The specific failure was missing from Diagnostics' }
+            Add-Type -AssemblyName System.Windows.Forms
+            $previous = [Windows.Forms.Clipboard]::GetDataObject()
+            try {
+                Invoke 'CopyError'
+                $deadline = (Get-Date).AddSeconds(3)
+                do { $copied = Get-Clipboard -Raw; if ($copied -like "*$reason*") { break }; Start-Sleep -Milliseconds 80 } while ((Get-Date) -lt $deadline)
+                if ($copied -notlike "*$reason*") { throw 'Copy error omitted the underlying failure' }
+            } finally {
+                if ($previous) { [Windows.Forms.Clipboard]::SetDataObject($previous, $true) }
+                else { [Windows.Forms.Clipboard]::Clear() }
+            }
+            Write-Output 'NATIVE_SMOKE_PASS: provider error in the notice, clipboard and Diagnostics, with a separate action row'
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -eq 'write-stop-ui') {
             SelectNav 'Settings'
             SelectSettingsCategory 'Models'
@@ -1372,18 +1407,17 @@ public static class PluginFixture {
                 $deadline = (Get-Date).AddSeconds(3)
                 do {
                     $copied = Get-Clipboard -Raw
-                    if ($copied -match 'Connection test ID') { break }
+                    if ($copied -match 'HTTP 401') { break }
                     Start-Sleep -Milliseconds 80
                 } while ((Get-Date) -lt $deadline)
-                if ($copied -notmatch 'Connection test ID' -or $copied -notmatch 'rejected the API key') {
-                    throw 'Copy error did not include the message and hidden details'
+                if ($copied -notmatch 'HTTP 401' -or $copied -notmatch 'rejected the API key') {
+                    throw 'Copy error did not include the reason and status'
                 }
             } finally {
                 if ($oldClipboard) { [Windows.Forms.Clipboard]::SetDataObject($oldClipboard, $true) }
                 else { [Windows.Forms.Clipboard]::Clear() }
             }
-            (Find 'More info' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-            if ((Find 'ErrorDetails').Current.Name -notmatch 'Connection test ID') { throw 'Error details did not show the connection test ID' }
+            if ((Find 'ErrorMessage').Current.Name -notmatch 'HTTP 401') { throw 'The connection error did not show its HTTP status' }
             $close = $notice.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'CloseButton'))
             $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -1797,9 +1831,7 @@ public static class PluginFixture {
             $errorNotice = Find 'ErrorNotice'
             Start-Sleep -Milliseconds 5200
             if ([Math]::Abs((WaitForBounds 'ModelsHeading').Top - $models.Top) -gt 1) { throw 'The persistent error shifted Settings' }
-            (Find 'More info' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-            Find 'ErrorDetails' | Out-Null
-            if ([Math]::Abs((WaitForBounds 'ModelsHeading').Top - $models.Top) -gt 1) { throw 'Expanding error details shifted Settings' }
+            if ((Find 'ErrorMessage').Current.Name -notmatch 'HTTP 401') { throw 'The error card did not show its HTTP status' }
             $close = $errorNotice.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'CloseButton'))
             $close.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

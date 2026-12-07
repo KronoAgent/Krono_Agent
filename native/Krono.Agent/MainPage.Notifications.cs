@@ -42,7 +42,13 @@ public sealed partial class MainPage
         return truncate && message.Length > 240 ? message[..239] + "…" : message;
     }
 
-    public void Error(Exception error) => ShowNotice(FriendlyError(error, truncate: false), success: false);
+    static string? ErrorDetail(Exception error) => error switch {
+        AgentRequestException request => request.Detail,
+        System.Net.Http.HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
+        _ => null
+    };
+
+    public void Error(Exception error) => ShowNotice(FriendlyError(error, truncate: false), success: false, details: ErrorDetail(error));
 
     void ShowNotice(string message, bool success = true, string? details = null)
     {
@@ -91,28 +97,27 @@ public sealed partial class MainPage
         var host = ErrorNotices;
         if (host.Children.OfType<ErrorNoticeCard>().Any(item => Equals(item.Tag, (message, details)))) return;
         var fullText = details is null ? message : message + "\n\n" + details;
-        var content = new StackPanel { Spacing = 8 };
+        var content = new StackPanel { Spacing = 10 };
         var surface = new Border { Child = content, CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 8, 12, 12) };
+            Padding = new Thickness(14, 10, 14, 14), BorderThickness = new Thickness(1) };
         var notice = new ErrorNoticeCard { Tag = (message, details), Children = { surface } };
         void ApplyPalette() {
             surface.Background = KronoDesign.ThemeBrush("KronoErrorSurface", notice.ActualTheme);
+            surface.BorderBrush = KronoDesign.ThemeBrush("KronoDangerForeground", notice.ActualTheme);
         }
         notice.ActualThemeChanged += (_, _) => ApplyPalette();
         notice.Loaded += (_, _) => ApplyPalette();
         AutomationProperties.SetAutomationId(notice, "ErrorNotice");
         AutomationProperties.SetName(notice, "Error");
-        var header = new Grid();
-        header.ColumnDefinitions.Add(new ColumnDefinition());
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = "Error", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        Grid.SetColumn(actions, 1);
-        header.Children.Add(actions);
-        content.Children.Add(header);
-        content.Children.Add(new TextBlock { Text = message.Length > 180 ? message[..179] + "…" : message,
-            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        content.Children.Add(new TextBlock { Text = "Error", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        content.Children.Add(actions);
+        const int previewLimit = 420;
+        var label = new TextBlock { Text = fullText.Length > previewLimit ? fullText[..(previewLimit - 1)] + "…" : fullText,
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        AutomationProperties.SetAutomationId(label, "ErrorMessage");
+        AutomationProperties.SetLiveSetting(label, AutomationLiveSetting.Assertive);
+        content.Children.Add(label);
         var copy = HistoryAction("Copy error", new SymbolIcon(Symbol.Copy), () => {
             var clipboard = new DataPackage();
             clipboard.SetText(fullText);
@@ -120,7 +125,7 @@ public sealed partial class MainPage
         });
         AutomationProperties.SetAutomationId(copy, "CopyError");
         actions.Children.Add(copy);
-        if (details is not null || message.Length > 180) {
+        if (fullText.Length > previewLimit) {
             var full = new TextBlock { Text = fullText,
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             AutomationProperties.SetAutomationId(full, "ErrorDetails");
@@ -140,6 +145,7 @@ public sealed partial class MainPage
         host.Children.Insert(0, notice);
         ErrorNoticeScroll.Visibility = Visibility.Visible;
         AnimateNotice(notice);
+        FrameworkElementAutomationPeer.CreatePeerForElement(label)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     void RemoveNotice(Border surface)

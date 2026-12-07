@@ -96,7 +96,9 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
     if (!response.ok) {
       const body = await response.text()
       const overflow = response.status === 400 && LocalContextOverflow.from(body)
-      throw overflow || new Error(`Ollama could not continue with a larger context (HTTP ${response.status}).`)
+      let detail = body
+      try { const data = JSON.parse(body); if (typeof data.error === 'string') detail = data.error } catch { /* Plain-text error response. */ }
+      throw overflow || new Error(`Ollama could not continue with a larger context (HTTP ${response.status}).`, { cause: new Error(detail) })
     }
     if (!response.body) throw new Error('Ollama returned an empty response.')
 
@@ -113,7 +115,7 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
             throw new Error('Ollama ran out of memory while using a larger context.')
           if (/runner.*(?:terminated|exited|crashed)|unexpected EOF/i.test(data.error))
             throw new Error('Ollama’s model process stopped before finishing.')
-          throw new Error('Ollama failed during generation with a larger context.')
+          throw new Error('Ollama failed during generation with a larger context.', { cause: new Error(data.error) })
         }
         if (data.message?.thinking) {
           thinking += data.message.thinking
