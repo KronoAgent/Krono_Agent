@@ -37,8 +37,17 @@ public static partial class NativeMarkdown
         _ => ""
     }));
 
+    internal sealed class StreamingBox
+    {
+        internal RichTextBlock? Root;
+        internal StackPanel? Contents;
+        internal TextBlock? Heading;
+        internal string? Kind;
+        internal string? Code;
+    }
+
     internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize,
-        string palette, FrameworkElement widthSource, double inset = 0)
+        string palette, FrameworkElement widthSource, double inset = 0, StreamingBox? streamingBox = null)
     {
         var resolvedCodeFont = KronoDesign.ResolveFont(codeFont);
         SolidColorBrush? comment = null, literal = null, number = null, keyword = null;
@@ -53,6 +62,27 @@ public static partial class NativeMarkdown
         var boxes = new List<(Border Box, double Inset)>();
         void AddBox(RichTextBlock body, string title, string automationId, int depth, bool alert, string? code = null)
         {
+            if (streamingBox is { Root: { } root, Contents: { } cached, Heading: { } label } && streamingBox.Kind == automationId) {
+                label.Text = title;
+                var previousBody = (RichTextBlock)cached.Children[1];
+                if (code is not null) {
+                    if (streamingBox.Code != code) {
+                        var paragraphs = body.Blocks.ToArray();
+                        body.Blocks.Clear();
+                        previousBody.Blocks.Clear();
+                        foreach (var codeParagraph in paragraphs) previousBody.Blocks.Add(codeParagraph);
+                    }
+                    AutomationProperties.SetName(previousBody, title);
+                } else {
+                    AutomationProperties.SetAutomationId(body, automationId);
+                    AutomationProperties.SetName(body, title);
+                    KronoDesign.ColorAssistantMessage(body);
+                    cached.Children[1] = body;
+                }
+                streamingBox.Code = code;
+                output = root;
+                return;
+            }
             var contents = new StackPanel { Spacing = 4 };
             var header = new Grid { ColumnSpacing = 6 };
             header.ColumnDefinitions.Add(new ColumnDefinition());
@@ -62,12 +92,12 @@ public static partial class NativeMarkdown
             header.Children.Add(heading);
             var copy = new Button { Width = 28, Height = 28, Content = new SymbolIcon(Symbol.Copy) };
             KronoInputMotion.StyleButton(copy);
-            var label = alert ? "Copy callout" : "Copy code";
-            AutomationProperties.SetName(copy, label);
-            KronoToolTips.Set(copy, label);
+            var copyLabel = alert ? "Copy callout" : "Copy code";
+            AutomationProperties.SetName(copy, copyLabel);
+            KronoToolTips.Set(copy, copyLabel);
             copy.Click += (_, _) => {
                 var data = new DataPackage();
-                data.SetText(code ?? BoxText(body));
+                data.SetText((streamingBox is null ? code : streamingBox.Code) ?? BoxText((RichTextBlock)contents.Children[1]));
                 Clipboard.SetContent(data);
             };
             Grid.SetColumn(copy, 1);
@@ -90,9 +120,16 @@ public static partial class NativeMarkdown
             box.Loaded += (_, _) => Paint();
             box.ActualThemeChanged += (_, _) => Paint();
             KronoDesign.ColorAssistantMessage(body);
-            var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 8) };
+            var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 16) };
             paragraph.Inlines.Add(new InlineUIContainer { Child = box });
             output.Blocks.Add(paragraph);
+            if (streamingBox is not null) {
+                streamingBox.Root = output;
+                streamingBox.Contents = contents;
+                streamingBox.Heading = heading;
+                streamingBox.Kind = automationId;
+                streamingBox.Code = code;
+            }
         }
 
         void AddBlocks(IEnumerable<Markdig.Syntax.Block> children, int depth = 0, string? marker = null)

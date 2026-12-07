@@ -1323,12 +1323,54 @@ public static class PluginFixture {
             WaitForRenderedReply 'Scroll marker 40.'
             $scroll = (Find 'ChatTranscript').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
             $scroll.SetScrollPercent(-1, 0)
+            $endBounds = WaitForBounds 'ScrollToChatBottom'
+            $barId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'KronoPageScrollBar')
+            $transcriptBar = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $barId) |
+                ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { !$_.IsEmpty } |
+                Sort-Object Right -Descending | Select-Object -First 1
+            if (!$transcriptBar -or $endBounds.Right -ge $transcriptBar.Left) { throw 'Scroll to bottom overlaps the scroll bar' }
             Invoke 'ScrollToChatBottom'
             $deadline = (Get-Date).AddSeconds(5)
             do { Start-Sleep -Milliseconds 100 } while ($scroll.Current.VerticalScrollPercent -lt 99.9 -and (Get-Date) -lt $deadline)
             if ($scroll.Current.VerticalScrollPercent -lt 99.9 -or (FindOptional 'ScrollToChatBottom')) {
                 throw 'Scroll to bottom did not reach the end and hide the button'
             }
+            Invoke '+ New chat' -ByName
+            SetValue 'Composer' 'NATIVE_MARKDOWN_GROWTH'
+            Invoke 'Send' -ByName
+            $liveBox = Find 'MarkdownCodeBox'
+            $originalBoxId = $liveBox.GetRuntimeId() -join ','
+            $originalHeight = (WaitForBounds 'MarkdownCodeBox').Height
+            Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown') | Out-Null
+            $deadline = (Get-Date).AddSeconds(5)
+            do {
+                $updatedBox = Find 'MarkdownCodeBox'
+                $updatedHeight = $updatedBox.Current.BoundingRectangle.Height
+                if ($updatedHeight -gt $originalHeight + 8) { break }
+                Start-Sleep -Milliseconds 80
+            } while ((Get-Date) -lt $deadline)
+            if ($updatedHeight -le $originalHeight + 8 -or ($updatedBox.GetRuntimeId() -join ',') -ne $originalBoxId) {
+                throw 'Streaming Markdown replaced the existing code box while growing'
+            }
+            Invoke-RestMethod -Method Post ($Fixture + '/start-markdown-callout') | Out-Null
+            $calloutCopy = Find 'Copy callout' -ByName
+            $originalCalloutId = $calloutCopy.GetRuntimeId() -join ','
+            if (((Find 'MarkdownCodeBox').GetRuntimeId() -join ',') -ne $originalBoxId) {
+                throw 'Streaming Markdown replaced the code box when the next block appeared'
+            }
+            Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-callout') | Out-Null
+            $deadline = (Get-Date).AddSeconds(5)
+            do {
+                $calloutText = ReadMarkdownBox (Find 'MarkdownCallout')
+                if ($calloutText -like '*New callout paragraph.*') { break }
+                Start-Sleep -Milliseconds 80
+            } while ((Get-Date) -lt $deadline)
+            if ($calloutText -notlike '*New callout paragraph.*' -or
+                ((Find 'Copy callout' -ByName).GetRuntimeId() -join ',') -ne $originalCalloutId) {
+                throw 'Streaming Markdown replaced the existing callout frame while growing'
+            }
+            Invoke-RestMethod -Method Post ($Fixture + '/finish-markdown') | Out-Null
+            WaitForRenderedReply 'After the fixture box.'
             Invoke '+ New chat' -ByName
             SetValue 'Composer' 'NATIVE_TITLE_PROOF'
             Invoke 'Send' -ByName

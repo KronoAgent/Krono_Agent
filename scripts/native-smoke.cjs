@@ -36,6 +36,7 @@ function complete(response, text) {
 let agentBrowserRan = false, profilesSeparate = false, agentCookiePresent = false
 let trayResponse = null
 let recoveryModelAvailable = true
+let markdownGrowth
 let delayRecoveryCatalog = false
 const server = http.createServer((request, response) => {
   const rest = request.url.match(/^\/rest\/v1\/([a-z_]+)\?/)
@@ -185,6 +186,23 @@ const server = http.createServer((request, response) => {
   }
   else if (request.url === '/expire-side') { fixtureDb(db => db.prepare('UPDATE side_chats SET expires_at=?').run(Date.now() - 1)); response.end('ok') }
   else if (request.url === '/release-parent') { for (const held of heldParents) complete(held, 'Native parent continued.'); heldParents.clear(); response.end('ok') }
+  else if (request.url === '/grow-markdown' && markdownGrowth) {
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'second line\nthird line\n' }) + '\n\n')
+    response.end('ok')
+  }
+  else if (request.url === '/start-markdown-callout' && markdownGrowth) {
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\x60\x60\x60\n\n> [!NOTE]\n> First callout line.\n' }) + '\n\n')
+    response.end('ok')
+  }
+  else if (request.url === '/grow-markdown-callout' && markdownGrowth) {
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '>\n> New callout paragraph.\n' }) + '\n\n')
+    response.end('ok')
+  }
+  else if (request.url === '/finish-markdown' && markdownGrowth) {
+    complete(markdownGrowth, '\nAfter the fixture box.')
+    markdownGrowth = undefined
+    response.end('ok')
+  }
   else if (request.url === '/local/v1/models') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ data: ['local-fixture-model', 'basic-fixture-model', 'native-keyboard-model'].map(id => ({ id })) })) }
   else if (request.url === '/seed-model-recovery' && request.method === 'POST') {
     fixtureDb(db => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
@@ -269,6 +287,13 @@ const server = http.createServer((request, response) => {
       }
       if (lastUser === 'NATIVE_TITLE_PROOF') {
         complete(response, 'The calculator buttons have been repaired.')
+        return
+      }
+      if (lastUser === 'NATIVE_MARKDOWN_GROWTH') {
+        markdownGrowth = response
+        response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\x60\x60\x60js\nfirst line\n' }) + '\n\n')
+        const timer = setTimeout(() => response.end(), 25000)
+        response.once('close', () => clearTimeout(timer))
         return
       }
       if (input.input.some(message => message.role === 'system' && message.content?.startsWith('Summarize this conversation'))) {

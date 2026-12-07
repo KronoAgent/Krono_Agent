@@ -7,7 +7,8 @@ namespace Krono_Agent;
 internal sealed class StreamingMarkdown : Grid
 {
     readonly StackPanel blocks = new();
-    readonly ContentControl tail = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    ContentControl tail = NewTail();
+    NativeMarkdown.StreamingBox? tailBox;
     readonly string palette;
     readonly FrameworkElement widthSource;
     readonly double inset;
@@ -37,27 +38,57 @@ internal sealed class StreamingMarkdown : Grid
             if (stable < renderedBlocks) {
                 while (blocks.Children.Count > 1) blocks.Children.RemoveAt(0);
                 renderedBlocks = 0;
+                tailBox = null;
+                tail.Content = null;
+            }
+            if (stable > renderedBlocks && tail.Content is not null) {
+                UpdateTail(document[renderedBlocks++]);
+                tailBox = null;
+                tail = NewTail();
+                blocks.Children.Add(tail);
             }
             if (stable > renderedBlocks) {
                 blocks.Children.Insert(blocks.Children.Count - 1, Render(document.Skip(renderedBlocks).Take(stable - renderedBlocks)));
                 renderedBlocks = stable;
             }
-            tail.Content = document.Count > stable ? Render(document.Skip(stable)) : null;
+            if (document.Count > stable) UpdateTail(document[stable]);
+            else {
+                tailBox = null;
+                tail.Content = null;
+            }
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, afterLayout.Invoke);
         } catch (Exception) {
             // Keep the latest text visible even if a partial block could not be rendered.
             if (IsLoaded) {
                 while (blocks.Children.Count > 1) blocks.Children.RemoveAt(0);
                 renderedBlocks = 0;
+                tailBox = null;
                 tail.Content = new TextBlock { Text = source, TextWrapping = TextWrapping.Wrap };
             }
         } finally { rendering = false; }
     }
 
-    FrameworkElement Render(IEnumerable<Markdig.Syntax.Block> source)
+    static ContentControl NewTail() => new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+
+    void UpdateTail(Markdig.Syntax.Block block)
     {
+        var kind = block switch {
+            Markdig.Extensions.Alerts.AlertBlock => "MarkdownCallout",
+            Markdig.Syntax.CodeBlock => "MarkdownCodeBox",
+            _ => null
+        };
+        if (kind is null) tailBox = null;
+        else if (tailBox?.Kind != kind) tailBox = new NativeMarkdown.StreamingBox();
+        var next = Render(new[] { block }, tailBox);
+        if (!ReferenceEquals(next, tail.Content)) tail.Content = next;
+    }
+
+    FrameworkElement Render(IEnumerable<Markdig.Syntax.Block> source, NativeMarkdown.StreamingBox? box = null)
+    {
+        var existing = box?.Root;
         var rendered = NativeMarkdown.RenderBlocks(source, KronoDesign.TextFont.Source, KronoDesign.TextSize,
-            KronoDesign.CodeFont.Source, KronoDesign.CodeSize, palette, widthSource, inset);
+            KronoDesign.CodeFont.Source, KronoDesign.CodeSize, palette, widthSource, inset, box);
+        if (ReferenceEquals(existing, rendered)) return rendered;
         KronoDesign.ColorAssistantMessage(rendered);
         AutomationProperties.SetAutomationId(rendered, "StreamingMarkdownBlock");
         return rendered;

@@ -575,12 +575,15 @@ public sealed partial class MainPage : Page
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
             AutomationProperties.SetAutomationId(map, "ConversationMapViewport");
             transcriptArea.Children.Add(map);
-            var end = HistoryAction("Scroll to bottom", new FontIcon { Glyph = "\uE74B", FontSize = 14 },
+            var end = HistoryAction("Scroll to bottom", new FontIcon { Glyph = "\uE74B", FontSize = 18 },
                 () => transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: false));
             AutomationProperties.SetAutomationId(end, "ScrollToChatBottom");
+            end.Style = (Style)Application.Current.Resources["KronoPrimaryButton"];
+            end.Width = end.Height = 36;
+            end.Padding = new Thickness(0);
             end.HorizontalAlignment = HorizontalAlignment.Right;
             end.VerticalAlignment = VerticalAlignment.Bottom;
-            end.Margin = new Thickness(0, 0, 5, 6);
+            end.Margin = new Thickness(0, 0, 20, 8);
             end.Visibility = Visibility.Collapsed;
             transcriptArea.Children.Add(end);
             void UpdateEndButton() => end.Visibility = transcript.ScrollableHeight - transcript.VerticalOffset > 1
@@ -592,8 +595,8 @@ public sealed partial class MainPage : Page
             transcriptArea.SizeChanged += (_, args) => {
                 var visible = args.NewSize.Width >= 430;
                 map.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                transcript.Margin = new Thickness(0, 0, visible ? 42 : 35, 0);
-                map.MaxHeight = Math.Max(0, args.NewSize.Height - 68);
+                transcript.Margin = new Thickness(0, 0, 60, 0);
+                map.MaxHeight = Math.Max(0, args.NewSize.Height - 88);
             };
             Grid.SetRow(transcriptArea, 1); conversation.Children.Add(transcriptArea);
             var input = new StackPanel { Spacing = 4 };
