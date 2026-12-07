@@ -1,4 +1,4 @@
-﻿param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
+param([string]$Executable, [string]$Fixture, [string]$ReportDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -78,6 +78,16 @@ public static class KronoWindowCapture {
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr window);
     [StructLayout(LayoutKind.Sequential)]
+    struct CursorInfo { public int Size, Flags; public IntPtr Cursor; public int X, Y; }
+    [DllImport("user32.dll")]
+    static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")]
+    static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    public static bool HasTextCursor() {
+        var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
+        return GetCursorInfo(ref info) && info.Cursor == LoadCursor(IntPtr.Zero, new IntPtr(32513));
+    }
+    [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
     [DllImport("user32.dll")]
     static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
@@ -136,6 +146,84 @@ function WaitForRenderedReply([string]$Text) {
         Start-Sleep -Milliseconds 100
     } while ((Get-Date) -lt $deadline)
     throw "Expected response text was not rendered: $Text"
+}
+function TestStreamingLayout([string]$scrollPrompt) {
+    SetValue 'Composer' $scrollPrompt
+    Invoke 'Send' -ByName
+    WaitForRenderedReply 'Scroll marker 40.'
+    $scroll = (Find 'ChatTranscript').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    $scroll.SetScrollPercent(-1, 0)
+    $endBounds = WaitForBounds 'ScrollToChatBottom'
+    $barId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'KronoPageScrollBar')
+    $transcriptBar = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $barId) |
+        ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { !$_.IsEmpty } |
+        Sort-Object Right -Descending | Select-Object -First 1
+    if (!$transcriptBar -or $endBounds.Right -ge $transcriptBar.Left) { throw 'Scroll to bottom overlaps the scroll bar' }
+    Invoke 'ScrollToChatBottom'
+    $deadline = (Get-Date).AddSeconds(5)
+    do { Start-Sleep -Milliseconds 100 } while ($scroll.Current.VerticalScrollPercent -lt 99.9 -and (Get-Date) -lt $deadline)
+    if ($scroll.Current.VerticalScrollPercent -lt 99.9 -or (FindOptional 'ScrollToChatBottom')) {
+        throw 'Scroll to bottom did not reach the end and hide the button'
+    }
+    Invoke '+ New chat' -ByName
+    SetValue 'Composer' 'NATIVE_MARKDOWN_GROWTH'
+    Invoke 'Send' -ByName
+    $liveBox = Find 'MarkdownCodeBox'
+    $originalBoxId = $liveBox.GetRuntimeId() -join ','
+    $originalHeight = (WaitForBounds 'MarkdownCodeBox').Height
+    Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown') | Out-Null
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $updatedBox = Find 'MarkdownCodeBox'
+        $updatedHeight = $updatedBox.Current.BoundingRectangle.Height
+        if ($updatedHeight -gt $originalHeight + 8) { break }
+        Start-Sleep -Milliseconds 80
+    } while ((Get-Date) -lt $deadline)
+    if ($updatedHeight -le $originalHeight + 8 -or ($updatedBox.GetRuntimeId() -join ',') -ne $originalBoxId) {
+        throw 'Streaming Markdown replaced the existing code box while growing'
+    }
+    Invoke-RestMethod -Method Post ($Fixture + '/start-markdown-callout') | Out-Null
+    $calloutCopy = Find 'Copy callout' -ByName
+    $originalCalloutId = $calloutCopy.GetRuntimeId() -join ','
+    if (((Find 'MarkdownCodeBox').GetRuntimeId() -join ',') -ne $originalBoxId) {
+        throw 'Streaming Markdown replaced the code box when the next block appeared'
+    }
+    Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-callout') | Out-Null
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $calloutText = (Find 'MarkdownCallout').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+        if ($calloutText -like '*New callout paragraph.*') { break }
+        Start-Sleep -Milliseconds 80
+    } while ((Get-Date) -lt $deadline)
+    if ($calloutText -notlike '*New callout paragraph.*' -or
+        ((Find 'Copy callout' -ByName).GetRuntimeId() -join ',') -ne $originalCalloutId) {
+        throw 'Streaming Markdown replaced the existing callout frame while growing'
+    }
+    Invoke-RestMethod -Method Post ($Fixture + '/start-markdown-text') | Out-Null
+    WaitForRenderedReply 'After the fixture box.'
+    $liveTextId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'StreamingMarkdownBlock')
+    function FindStreamingFixtureText {
+        $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $liveTextId) |
+            Where-Object { ($_.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)) -like '*After the fixture box.*' } | Select-Object -First 1
+    }
+    $plainText = FindStreamingFixtureText
+    $plainId = $plainText.GetRuntimeId() -join ','
+    $checkCursor = $env:KRONO_SMOKE_SCOPE -eq 'stream-polish-ui'
+    if ($checkCursor) {
+        $bounds = $plainText.Current.BoundingRectangle
+        (New-Object -ComObject WScript.Shell).AppActivate($script:process.Id) | Out-Null
+        [KronoWindowCapture]::SetPhysicalCursorPos([int]($bounds.Left + 12), [int]($bounds.Top + 11)) | Out-Null
+        Start-Sleep -Milliseconds 160
+        if (![KronoWindowCapture]::HasTextCursor()) { throw 'The streamed text did not show a text cursor' }
+    }
+    Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-text') | Out-Null
+    WaitForRenderedReply 'Additional streamed text.'
+    if (((FindStreamingFixtureText).GetRuntimeId() -join ',') -ne $plainId) {
+        throw 'Streaming Markdown replaced the selectable text surface during an update'
+    }
+    if ($checkCursor -and ![KronoWindowCapture]::HasTextCursor()) { throw 'The pointer stopped being a text cursor during a streaming update' }
+    Invoke-RestMethod -Method Post ($Fixture + '/finish-markdown') | Out-Null
+    WaitForRenderedReply 'After the fixture box.'
 }
 function InvokeAttachmentPath {
     $button = Find 'Attach path' -ByName
@@ -956,11 +1044,45 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'stream-polish-ui') {
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Models'
+            SelectChoice 'Provider' 'OpenAI'
+            SetValue 'ProviderKey' 'fixture-provider-key'
+            Invoke 'Save key' -ByName
+            Find 'gpt-native-fixture-model' -ByName | Out-Null
+            SelectConfiguredModel 'gpt-native-fixture-model'
+            SelectNav 'Chats'
+            SelectChoice 'Mode' 'agent'
+            SelectChoice 'Permissions' 'ask'
+            SetValue 'Composer' 'NATIVE_ACTIVITY_PROOF'
+            Invoke 'Send' -ByName
+            $messageBounds = WaitForBounds 'ApprovalMessage'
+            $buttons = @('Review details', 'Deny', 'Allow once') | ForEach-Object { (Find $_ -ByName).Current.BoundingRectangle }
+            $rowCenter = ($buttons[0].Left + $buttons[2].Right) / 2
+            $noticeCenter = ($messageBounds.Left + $messageBounds.Right) / 2
+            if ([Math]::Abs($rowCenter - $noticeCenter) -gt 2 -or $buttons[0].Top -ne $buttons[2].Top -or
+                $buttons[0].Height -ne $buttons[2].Height -or $buttons[0].Top -lt $messageBounds.Bottom) {
+                throw 'The approval buttons are not centered together below the message'
+            }
+            Invoke 'Allow once' -ByName
+            WaitForRenderedReply 'Activity fixture completed.'
+            $work = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
+                throw 'Work did not collapse when the answer started'
+            }
+            Invoke-RestMethod -Method Post ($Fixture + '/finish-activity-answer') | Out-Null
+            $final = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($final.Trim() -ne 'Activity fixture completed.') { throw 'The final answer included work narration' }
+            TestStreamingLayout 'NATIVE_SCROLL_LAYOUT_PROOF'
+            Write-Output 'NATIVE_SMOKE_PASS: centered approval, live work collapse, clean final answer, stable Markdown streaming and separate scroll shortcut'
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -eq 'chat-activity-ui') {
             SelectNav 'Settings'
             SelectSettingsCategory 'Notifications'
@@ -1061,8 +1183,14 @@ public static class PluginFixture {
                 Start-Sleep -Milliseconds 50
             } while ((Get-Date) -lt $deadline)
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
+            WaitForRenderedReply 'Activity fixture completed.'
+            $liveWork = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($liveWork.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
+                throw 'Work did not collapse when the answer started'
+            }
+            Invoke-RestMethod -Method Post ($Fixture + '/finish-activity-answer') | Out-Null
             $completed = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
-            if ($completed -notmatch 'Activity fixture completed\.') { throw 'The completed response was missing' }
+            if ($completed.Trim() -ne 'Activity fixture completed.') { throw 'The completed response included drafting or omitted the final answer' }
             $work = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Completed work did not collapse' }
             $work.Expand()
@@ -1318,59 +1446,7 @@ public static class PluginFixture {
             ClickTreeLabel 'TreeAlpha.txt'
             WaitForBounds 'SideFilePreview' | Out-Null
             Invoke 'ToolsWorkspaceLauncher'
-            SetValue 'Composer' 'NATIVE_SCROLL_PROOF'
-            Invoke 'Send' -ByName
-            WaitForRenderedReply 'Scroll marker 40.'
-            $scroll = (Find 'ChatTranscript').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-            $scroll.SetScrollPercent(-1, 0)
-            $endBounds = WaitForBounds 'ScrollToChatBottom'
-            $barId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'KronoPageScrollBar')
-            $transcriptBar = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $barId) |
-                ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { !$_.IsEmpty } |
-                Sort-Object Right -Descending | Select-Object -First 1
-            if (!$transcriptBar -or $endBounds.Right -ge $transcriptBar.Left) { throw 'Scroll to bottom overlaps the scroll bar' }
-            Invoke 'ScrollToChatBottom'
-            $deadline = (Get-Date).AddSeconds(5)
-            do { Start-Sleep -Milliseconds 100 } while ($scroll.Current.VerticalScrollPercent -lt 99.9 -and (Get-Date) -lt $deadline)
-            if ($scroll.Current.VerticalScrollPercent -lt 99.9 -or (FindOptional 'ScrollToChatBottom')) {
-                throw 'Scroll to bottom did not reach the end and hide the button'
-            }
-            Invoke '+ New chat' -ByName
-            SetValue 'Composer' 'NATIVE_MARKDOWN_GROWTH'
-            Invoke 'Send' -ByName
-            $liveBox = Find 'MarkdownCodeBox'
-            $originalBoxId = $liveBox.GetRuntimeId() -join ','
-            $originalHeight = (WaitForBounds 'MarkdownCodeBox').Height
-            Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown') | Out-Null
-            $deadline = (Get-Date).AddSeconds(5)
-            do {
-                $updatedBox = Find 'MarkdownCodeBox'
-                $updatedHeight = $updatedBox.Current.BoundingRectangle.Height
-                if ($updatedHeight -gt $originalHeight + 8) { break }
-                Start-Sleep -Milliseconds 80
-            } while ((Get-Date) -lt $deadline)
-            if ($updatedHeight -le $originalHeight + 8 -or ($updatedBox.GetRuntimeId() -join ',') -ne $originalBoxId) {
-                throw 'Streaming Markdown replaced the existing code box while growing'
-            }
-            Invoke-RestMethod -Method Post ($Fixture + '/start-markdown-callout') | Out-Null
-            $calloutCopy = Find 'Copy callout' -ByName
-            $originalCalloutId = $calloutCopy.GetRuntimeId() -join ','
-            if (((Find 'MarkdownCodeBox').GetRuntimeId() -join ',') -ne $originalBoxId) {
-                throw 'Streaming Markdown replaced the code box when the next block appeared'
-            }
-            Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-callout') | Out-Null
-            $deadline = (Get-Date).AddSeconds(5)
-            do {
-                $calloutText = ReadMarkdownBox (Find 'MarkdownCallout')
-                if ($calloutText -like '*New callout paragraph.*') { break }
-                Start-Sleep -Milliseconds 80
-            } while ((Get-Date) -lt $deadline)
-            if ($calloutText -notlike '*New callout paragraph.*' -or
-                ((Find 'Copy callout' -ByName).GetRuntimeId() -join ',') -ne $originalCalloutId) {
-                throw 'Streaming Markdown replaced the existing callout frame while growing'
-            }
-            Invoke-RestMethod -Method Post ($Fixture + '/finish-markdown') | Out-Null
-            WaitForRenderedReply 'After the fixture box.'
+            TestStreamingLayout 'NATIVE_SCROLL_PROOF'
             Invoke '+ New chat' -ByName
             SetValue 'Composer' 'NATIVE_TITLE_PROOF'
             Invoke 'Send' -ByName

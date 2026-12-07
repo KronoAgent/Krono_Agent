@@ -418,7 +418,7 @@ public sealed partial class MainPage : Page
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear();
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
-            activityChatId = null; RunActivity.IsOpen = false; Approval.IsOpen = false;
+            activityChatId = null; RunActivity.IsOpen = false; Approval.Visibility = Visibility.Collapsed;
             StopAgentSound();
             HideError();
             discoveredModels.Clear();
@@ -802,8 +802,16 @@ public sealed partial class MainPage : Page
             text = sent.Prompt;
         }
         var summary = role == "user" ? null : ReadRunSummary(messageId);
-        if (summary is not null) AddCompletedWork(box, messageId, summary);
         var visibleText = summary is { ResponseStart: > 0 } ? text[Math.Min(text.Length, summary.ResponseStart)..].TrimStart() : text;
+        if (summary is not null) {
+            var result = SplitFinalReply(visibleText);
+            visibleText = result.Answer;
+            if (result.Narration is { } narration) {
+                var calls = summary.Calls ?? summary.Actions.Select((name, index) => new RunCall(index.ToString(), name, null, null)).ToArray();
+                summary = summary with { Calls = [.. calls, new RunCall("final-narration", "", null, null, Narration: narration)] };
+            }
+            AddCompletedWork(box, messageId, summary);
+        }
         var body = Markdown(visibleText, messages, role == "user" ? 38 : 0);
         if (role != "user") {
             AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
@@ -812,7 +820,7 @@ public sealed partial class MainPage : Page
         if (text.Length > 0 || role != "user") box.Children.Add(body);
         if (summary is not null) AddChangeSummary(box, summary);
         if (role != "user") {
-            box.Children.Add(MessageActions(text, createdAt, responseModel));
+            box.Children.Add(MessageActions(visibleText, createdAt, responseModel));
             box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
         }
         else box.Children.Add(MessageActions(text, createdAt, user: true));
@@ -891,12 +899,13 @@ public sealed partial class MainPage : Page
             var titleEndpoint = ProviderEndpoint;
             await activeWorker.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
-            var answerId = workspace.AddMessage(runChat, "assistant", responseBuffer.ToString(), responseModel);
+            var answer = FinalizeRunResponse();
+            var answerId = workspace.AddMessage(runChat, "assistant", answer, responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
-            if (autoTitle && responseBuffer.Length > 0)
+            if (autoTitle && answer.Length > 0)
                 _ = GenerateChatTitle(activeWorker, generation, runChat, provisionalName, titleProvider, responseModel,
-                    titleEndpoint, apiKey, title, responseBuffer.ToString());
+                    titleEndpoint, apiKey, title, answer);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
@@ -916,7 +925,7 @@ public sealed partial class MainPage : Page
                 UpdateActivityVisibility();
             }
         }
-        finally { if (generation == sessionGeneration) { streamTimer.Stop(); if (filesDirty) RefreshRunFiles(); EndLiveWork(); streaming = null; runId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.IsOpen = false; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
+        finally { if (generation == sessionGeneration) { streamTimer.Stop(); if (filesDirty) RefreshRunFiles(); EndLiveWork(); streaming = null; runId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.Visibility = Visibility.Collapsed; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
     }
     void WorkerEvent(string id, string type, JsonNode? data) {
         ReceiveAgentWorkspace(id, type, data);
@@ -932,7 +941,7 @@ public sealed partial class MainPage : Page
         approvalId = id;
         approvalDetails = data["details"]?.DeepClone();
         var target = data["target"]?.ToString() ?? "";
-        Approval.Message = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target);
+        ApprovalMessage.Text = data["action"] + " · " + (target.Length > 240 ? target[..240] + "…" : target);
         UpdateActivityVisibility();
         if (newApproval) PlayAgentSound(AgentSound.Attention);
     }
@@ -942,7 +951,7 @@ public sealed partial class MainPage : Page
         RunActivity.IsOpen = activityChatId is not null && !inActivityChat;
         var showApproval = approvalId is not null && inActivityChat;
         if (!showApproval) approvalDialog?.Hide();
-        Approval.IsOpen = showApproval;
+        Approval.Visibility = showApproval ? Visibility.Visible : Visibility.Collapsed;
     }
     void ActivityClosed(InfoBar sender, InfoBarClosedEventArgs args) { if (runId is null && scheduledRun is null) activityChatId = null; }
     void OpenActivityChat(object sender, RoutedEventArgs args) {
@@ -951,10 +960,10 @@ public sealed partial class MainPage : Page
     }
     async void Approve(object sender, RoutedEventArgs args) { try { await AnswerApproval(true); } catch (Exception error) { Error(error); } }
     async void Deny(object sender, RoutedEventArgs args) { try { await AnswerApproval(false); } catch (Exception error) { Error(error); } }
-    async Task AnswerApproval(bool approved) { if (!Approval.IsOpen || approvalId is not { } id) return; await (scheduledWorker ?? worker)!.Send(Guid.NewGuid().ToString(), "approve", new { id, approved }); if (approvalId != id) return; approvalId = null; ClearApprovalDetails(); UpdateActivityVisibility(); }
+    async Task AnswerApproval(bool approved) { if (Approval.Visibility != Visibility.Visible || approvalId is not { } id) return; await (scheduledWorker ?? worker)!.Send(Guid.NewGuid().ToString(), "approve", new { id, approved }); if (approvalId != id) return; approvalId = null; ClearApprovalDetails(); UpdateActivityVisibility(); }
     void ClearApprovalDetails() { if (approvalDialog?.Content is TextBox content) content.Text = ""; approvalDialog?.Hide(); approvalDialog = null; approvalDetails = null; }
     async void ReviewApproval(object sender, RoutedEventArgs args) {
-        if (!Approval.IsOpen || approvalDetails is null || approvalDialog is not null) return;
+        if (Approval.Visibility != Visibility.Visible || approvalDetails is null || approvalDialog is not null) return;
         var details = new KronoTextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 350, MaxHeight = 480, FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize, Text = approvalDetails.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) };
         AutomationProperties.SetAutomationId(details, "ToolApprovalDetails");
         var dialog = new KronoDialog { XamlRoot = XamlRoot, Title = "Action details", Content = details, CloseButtonText = "Close details" }; approvalDialog = dialog;

@@ -111,7 +111,7 @@ public sealed partial class MainPage
                 RunActivity.Title = "Scheduled task stopped";
             }
             else {
-                SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", responseBuffer.ToString(), task.Model));
+                SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", FinalizeRunResponse(), task.Model));
                 transcriptSaved = true;
                 workspace.FinishScheduledRun(run.Id, "completed");
                 RunActivity.Title = "Scheduled result ready";
@@ -129,7 +129,7 @@ public sealed partial class MainPage
             if (generation == sessionGeneration) {
                 streamTimer.Stop(); EndLiveWork(); streaming = null;
                 scheduledWorker?.Dispose(); scheduledWorker = null; scheduledRun = null;
-                RefreshComposerAction(); approvalId = null; Approval.IsOpen = false; ClearApprovalDetails();
+                RefreshComposerAction(); approvalId = null; Approval.Visibility = Visibility.Collapsed; ClearApprovalDetails();
                 RunActivity.IsClosable = true; UpdateActivityVisibility();
                 if (ReferenceEquals(Body.Content, chatView)) { ReloadChats(); if (chatId == run.Chat) LoadChat(); }
                 if (ScheduleShowing) RefreshScheduleHistory();

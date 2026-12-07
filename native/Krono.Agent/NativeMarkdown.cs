@@ -46,6 +46,14 @@ public static partial class NativeMarkdown
         internal string? Code;
     }
 
+    internal static void ReplaceRenderedBlocks(RichTextBlock target, RichTextBlock source)
+    {
+        var blocks = source.Blocks.ToArray();
+        source.Blocks.Clear();
+        target.Blocks.Clear();
+        foreach (var block in blocks) target.Blocks.Add(block);
+    }
+
     internal static RichTextBlock RenderBlocks(IEnumerable<Markdig.Syntax.Block> blocks, string textFont, double textSize, string codeFont, double codeSize,
         string palette, FrameworkElement widthSource, double inset = 0, StreamingBox? streamingBox = null)
     {
@@ -67,10 +75,7 @@ public static partial class NativeMarkdown
                 var previousBody = (RichTextBlock)cached.Children[1];
                 if (code is not null) {
                     if (streamingBox.Code != code) {
-                        var paragraphs = body.Blocks.ToArray();
-                        body.Blocks.Clear();
-                        previousBody.Blocks.Clear();
-                        foreach (var codeParagraph in paragraphs) previousBody.Blocks.Add(codeParagraph);
+                        ReplaceRenderedBlocks(previousBody, body);
                     }
                     AutomationProperties.SetName(previousBody, title);
                 } else {

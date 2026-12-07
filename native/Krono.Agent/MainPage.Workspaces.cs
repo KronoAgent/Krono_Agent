@@ -130,7 +130,7 @@ public sealed partial class MainPage
     void SaveRunSummary(string messageId)
     {
         workspace.SetSetting("native.runSummary." + messageId,
-            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts(), narrationOffset)));
+            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts())));
     }
 
     LineChanges CurrentRunCounts()
@@ -164,6 +164,7 @@ public sealed partial class MainPage
         if (type == "chunk") {
             var kind = data?["type"]?.ToString();
             if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
+                SetLiveAnswerStarted(false);
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
                     RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
                 } else {
@@ -171,9 +172,10 @@ public sealed partial class MainPage
                     thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
                     RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta));
                 }
-            } else if (kind == "text") {
+            } else if (kind == "text" && !string.IsNullOrWhiteSpace(data?["content"]?.ToString())) {
                 thinkingEntry = null;
                 liveWork?.MarkModelOutput();
+                SetLiveAnswerStarted(true);
             }
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
@@ -185,6 +187,7 @@ public sealed partial class MainPage
                 RecordRunCall(call with { Name = name ?? call.Name, Target = data["target"]?.ToString() ?? call.Target,
                     Succeeded = result ?? call.Succeeded, InputJson = input ?? call.InputJson });
             } else if (!string.IsNullOrEmpty(name)) {
+                SetLiveAnswerStarted(false);
                 SealRunNarration();
                 thinkingEntry = null;
                 RecordRunCall(new(callId, name, data["target"]?.ToString(), result, input));

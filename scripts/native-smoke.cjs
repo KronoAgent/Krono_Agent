@@ -37,6 +37,7 @@ let agentBrowserRan = false, profilesSeparate = false, agentCookiePresent = fals
 let trayResponse = null
 let recoveryModelAvailable = true
 let markdownGrowth
+let pendingActivityAnswer
 let delayRecoveryCatalog = false
 const server = http.createServer((request, response) => {
   const rest = request.url.match(/^\/rest\/v1\/([a-z_]+)\?/)
@@ -198,9 +199,22 @@ const server = http.createServer((request, response) => {
     markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '>\n> New callout paragraph.\n' }) + '\n\n')
     response.end('ok')
   }
+  else if (request.url === '/start-markdown-text' && markdownGrowth) {
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\nAfter the fixture box.' }) + '\n\n')
+    response.end('ok')
+  }
+  else if (request.url === '/grow-markdown-text' && markdownGrowth) {
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: ' Additional streamed text.' }) + '\n\n')
+    response.end('ok')
+  }
   else if (request.url === '/finish-markdown' && markdownGrowth) {
-    complete(markdownGrowth, '\nAfter the fixture box.')
+    complete(markdownGrowth, '')
     markdownGrowth = undefined
+    response.end('ok')
+  }
+  else if (request.url === '/finish-activity-answer' && pendingActivityAnswer) {
+    complete(pendingActivityAnswer, '')
+    pendingActivityAnswer = undefined
     response.end('ok')
   }
   else if (request.url === '/local/v1/models') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ data: ['local-fixture-model', 'basic-fixture-model', 'native-keyboard-model'].map(id => ({ id })) })) }
@@ -305,7 +319,11 @@ const server = http.createServer((request, response) => {
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-activity-write')
         if (result) {
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
-          setTimeout(() => complete(response, '\n\n**Activity fixture completed.**'), 1600)
+          pendingActivityAnswer = response
+          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
+            delta: 'Internal drafting recap.\n\nI will respond with the result:\n\n> **Activity fixture completed.**' }) + '\n\n')
+          const timer = setTimeout(() => response.end(), 20000)
+          response.once('close', () => clearTimeout(timer))
         } else {
           fs.writeFileSync(path.join(home, 'activity-proof.txt'), 'old line\n')
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
@@ -348,8 +366,8 @@ const server = http.createServer((request, response) => {
         } else complete(response, 'Project folder context was missing.')
         return
       }
-      if (lastUser === 'NATIVE_SCROLL_PROOF') {
-        if (input.input.some(message => message.role === 'user' && message.content?.includes('The project file was read and written before the continuation.')))
+      if (lastUser === 'NATIVE_SCROLL_PROOF' || lastUser === 'NATIVE_SCROLL_LAYOUT_PROOF') {
+        if (lastUser === 'NATIVE_SCROLL_LAYOUT_PROOF' || input.input.some(message => message.role === 'user' && message.content?.includes('The project file was read and written before the continuation.')))
           complete(response, Array.from({ length: 40 }, (_, index) => 'Scroll marker ' + (index + 1) + '.').join('\n\n'))
         else response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
           error: { code: 'context_length_exceeded', message: 'Fixture provider context error' }

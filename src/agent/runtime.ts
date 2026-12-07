@@ -299,6 +299,8 @@ export class AgentRuntime {
     if (['agent','goal'].includes(config.mode) && config.permissions !== 'project') prompt += '\nExecution environment: ' + process.platform + '. Command shell: ' + (process.platform === 'win32' ? 'Windows PowerShell' : '/bin/sh') + '.'
     if (config.instructions) prompt += '\nUser project instructions:\n' + config.instructions
     if (config.memories?.length) prompt += '\nUser-saved memories:\n' + config.memories.join('\n')
+    if (config.mode === 'agent' || config.mode === 'goal')
+      prompt += '\nGive short progress updates before the relevant tool calls. When the work is complete, give the user your final answer directly. Omit repeated progress updates, draft answers, self-instructions, and lead-ins about how you plan to respond.'
     if (config.mode === 'chat') prompt += '\nChat mode deliberately provides no tools. Permission selections do not enable actions in this mode. Answer from the supplied conversation context only; do not request tool execution or claim to inspect files, browse, run commands or control the computer.'
     return prompt
   }

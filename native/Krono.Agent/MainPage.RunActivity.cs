@@ -16,6 +16,8 @@ public sealed partial class MainPage
     TextBlock? liveDuration;
     TextBlock? liveChanges;
     WorkView? liveWork;
+    KronoSection? liveWorkSection;
+    bool liveAnswerStarted;
     bool workScrollQueued;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
     const string WorkspaceHome = "New window";
@@ -78,8 +80,10 @@ public sealed partial class MainPage
         liveWork = new WorkView(RenderRunNarration, workspace.ProjectDirectories(project), live: true);
         liveTranscript = new StackPanel { Spacing = 6 };
         AutomationProperties.SetAutomationId(liveTranscript, "LiveRunTranscript");
-        liveTranscript.Children.Add(liveDuration);
-        liveTranscript.Children.Add(liveWork.LiveContent);
+        liveWorkSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
+        AutomationProperties.SetAutomationId(liveWorkSection, "LiveWorkDetails");
+        liveAnswerStarted = false;
+        liveTranscript.Children.Add(liveWorkSection);
         streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
         liveTranscript.Children.Add(streaming);
         liveChanges = WorkCaption("");
@@ -94,12 +98,20 @@ public sealed partial class MainPage
         workClock.Stop();
         liveDuration = liveChanges = null;
         liveWork = null;
+        liveWorkSection = null;
         liveTranscript = null;
+    }
+
+    void SetLiveAnswerStarted(bool value)
+    {
+        if (liveAnswerStarted == value || liveWorkSection is null) return;
+        liveAnswerStarted = value;
+        liveWorkSection.IsExpanded = !value;
     }
 
     FrameworkElement RenderRunNarration(string text)
     {
-        var body = Markdown(text, messages);
+        var body = Markdown(text, messages, 32);
         KronoDesign.ColorAssistantMessage(body);
         AutomationProperties.SetAutomationId(body, "RunNarration");
         return body;
@@ -131,8 +143,41 @@ public sealed partial class MainPage
     void SaveStoppedRun(string chat, string responseModel, string reason)
     {
         StopUnfinishedWork();
-        var partial = responseBuffer.Length > 0 ? responseBuffer + "\n\n" : "";
+        var response = responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset).Trim();
+        var partial = response.Length > 0 ? response + "\n\n" : "";
         SaveRunSummary(workspace.AddMessage(chat, "assistant", partial + "_Run stopped._ " + reason, responseModel));
+    }
+
+    static readonly System.Text.RegularExpressions.Regex FinalReply = new(
+        """(?im)^(?:(?:#{1,6}[ \t]+)?(?:\*\*)?final (?:answer|response)(?:\*\*)?[ \t]*:?[ \t]*\r?$|[^\r\n]{0,180}\b(?:I['’]ll|I will|let me) (?:respond|reply|answer)\b[^\r\n:]{0,140}:[ \t]*\r?$)""",
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    static (string Answer, string? Narration) SplitFinalReply(string text)
+    {
+        foreach (System.Text.RegularExpressions.Match match in FinalReply.Matches(text)) {
+            var answer = text[(match.Index + match.Length)..].Trim();
+            if (answer.Length == 0) continue;
+            var lines = answer.Split('\n');
+            var quoted = answer.StartsWith('>') && lines.All(line => string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith('>'));
+            if (!quoted && !match.Value.Contains("final ", StringComparison.OrdinalIgnoreCase)) continue;
+            if (quoted) answer = string.Join("\n", lines.Select(line => {
+                var quotedLine = line.TrimStart();
+                if (quotedLine.Length == 0) return "";
+                return quotedLine.StartsWith("> ", StringComparison.Ordinal) ? quotedLine[2..] : quotedLine[1..];
+            })).Trim();
+            if (answer.Length == 0) continue;
+            var narration = text[..match.Index].Trim();
+            return (answer, narration.Length > 0 ? narration : null);
+        }
+        return (text, null);
+    }
+
+    string FinalizeRunResponse()
+    {
+        var result = SplitFinalReply(responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset).Trim());
+        if (result.Narration is { } narration)
+            RecordRunCall(new(Guid.NewGuid().ToString("N"), "", null, null, Narration: narration));
+        return result.Answer;
     }
 
     void RecordRunCall(RunCall call)

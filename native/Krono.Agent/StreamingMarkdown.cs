@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Documents;
 
 namespace Krono_Agent;
 
@@ -80,8 +81,24 @@ internal sealed class StreamingMarkdown : Grid
         if (kind is null) tailBox = null;
         else if (tailBox?.Kind != kind) tailBox = new NativeMarkdown.StreamingBox();
         var next = Render(new[] { block }, tailBox);
+        if (tailBox is null && next is RichTextBlock replacement && tail.Content is RichTextBlock current &&
+            !ContainsBox(current) && !ContainsBox(replacement)) {
+            if (GetPlainRun(current) is { } existing && GetPlainRun(replacement) is { } updated &&
+                block is Markdig.Syntax.ParagraphBlock && existing.Paragraph.FontSize == updated.Paragraph.FontSize &&
+                existing.Paragraph.Margin.Equals(updated.Paragraph.Margin)) {
+                if (existing.Text.Text != updated.Text.Text) existing.Text.Text = updated.Text.Text;
+            } else NativeMarkdown.ReplaceRenderedBlocks(current, replacement);
+            return;
+        }
         if (!ReferenceEquals(next, tail.Content)) tail.Content = next;
     }
+
+    static bool ContainsBox(RichTextBlock text) => text.Blocks.OfType<Paragraph>()
+        .Any(paragraph => paragraph.Inlines.OfType<InlineUIContainer>().Any());
+
+    static (Paragraph Paragraph, Run Text)? GetPlainRun(RichTextBlock text) =>
+        text.Blocks.Count == 1 && text.Blocks[0] is Paragraph { Inlines.Count: 1 } paragraph &&
+        paragraph.Inlines[0] is Run run ? (paragraph, run) : null;
 
     FrameworkElement Render(IEnumerable<Markdig.Syntax.Block> source, NativeMarkdown.StreamingBox? box = null)
     {
