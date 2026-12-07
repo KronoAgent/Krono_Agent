@@ -2,13 +2,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Input;
 
 namespace Krono_Agent;
 
 internal sealed class StreamingMarkdown : Grid
 {
     readonly StackPanel blocks = new();
-    ContentControl tail = NewTail();
+    TextTail tail = new();
     NativeMarkdown.StreamingBox? tailBox;
     readonly string palette;
     readonly FrameworkElement widthSource;
@@ -45,7 +46,7 @@ internal sealed class StreamingMarkdown : Grid
             if (stable > renderedBlocks && tail.Content is not null) {
                 UpdateTail(document[renderedBlocks++]);
                 tailBox = null;
-                tail = NewTail();
+                tail = new TextTail();
                 blocks.Children.Add(tail);
             }
             if (stable > renderedBlocks) {
@@ -69,7 +70,19 @@ internal sealed class StreamingMarkdown : Grid
         } finally { rendering = false; }
     }
 
-    static ContentControl NewTail() => new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    sealed class TextTail : ContentControl
+    {
+        InputSystemCursor? textCursor;
+        bool textHover;
+        internal TextTail() => HorizontalContentAlignment = HorizontalAlignment.Stretch;
+
+        internal void SetTextHover(bool value)
+        {
+            if (textHover == value) return;
+            textHover = value;
+            ProtectedCursor = value ? textCursor ??= InputSystemCursor.Create(InputSystemCursorShape.IBeam) : null;
+        }
+    }
 
     void UpdateTail(Markdig.Syntax.Block block)
     {
@@ -81,8 +94,10 @@ internal sealed class StreamingMarkdown : Grid
         if (kind is null) tailBox = null;
         else if (tailBox?.Kind != kind) tailBox = new NativeMarkdown.StreamingBox();
         var next = Render(new[] { block }, tailBox);
-        if (tailBox is null && next is RichTextBlock replacement && tail.Content is RichTextBlock current &&
-            !ContainsBox(current) && !ContainsBox(replacement)) {
+        var replacement = (RichTextBlock)next;
+        var textOnly = tailBox is null && !ContainsBox(replacement);
+        tail.SetTextHover(textOnly);
+        if (textOnly && tail.Content is RichTextBlock current && !ContainsBox(current)) {
             if (GetPlainRun(current) is { } existing && GetPlainRun(replacement) is { } updated &&
                 block is Markdig.Syntax.ParagraphBlock && existing.Paragraph.FontSize == updated.Paragraph.FontSize &&
                 existing.Paragraph.Margin.Equals(updated.Paragraph.Margin)) {

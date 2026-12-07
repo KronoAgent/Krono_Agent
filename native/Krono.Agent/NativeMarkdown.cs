@@ -33,7 +33,9 @@ public static partial class NativeMarkdown
         Run run => run.Text,
         LineBreak => "\n",
         Span span => InlineText(span.Inlines),
-        InlineUIContainer { Child: Border { Child: StackPanel contents } } when contents.Children.LastOrDefault() is RichTextBlock body => BoxText(body),
+        InlineUIContainer { Child: StackPanel frame }
+            when frame.Children.FirstOrDefault() is Border { Child: StackPanel contents } &&
+                 contents.Children.LastOrDefault() is RichTextBlock body => BoxText(body),
         _ => ""
     }));
 
@@ -125,8 +127,9 @@ public static partial class NativeMarkdown
             box.Loaded += (_, _) => Paint();
             box.ActualThemeChanged += (_, _) => Paint();
             KronoDesign.ColorAssistantMessage(body);
-            var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 16) };
-            paragraph.Inlines.Add(new InlineUIContainer { Child = box });
+            var frame = new StackPanel { Children = { box, new Border { Height = 12, IsHitTestVisible = false } } };
+            var paragraph = new Paragraph { Margin = new Thickness(depth * 18, 4, 0, 8) };
+            paragraph.Inlines.Add(new InlineUIContainer { Child = frame });
             output.Blocks.Add(paragraph);
             if (streamingBox is not null) {
                 streamingBox.Root = output;

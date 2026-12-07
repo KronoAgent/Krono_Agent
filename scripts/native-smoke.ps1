@@ -211,10 +211,17 @@ function TestStreamingLayout([string]$scrollPrompt) {
     $checkCursor = $env:KRONO_SMOKE_SCOPE -eq 'stream-polish-ui'
     if ($checkCursor) {
         $bounds = $plainText.Current.BoundingRectangle
+        $ranges = $plainText.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetBoundingRectangles()
+        $x = if ($ranges.Count -ge 4) { $ranges[0] + 8 } else { $bounds.Left + 12 }
+        $y = if ($ranges.Count -ge 4) { $ranges[1] + $ranges[3] / 2 } else { $bounds.Top + $bounds.Height * .7 }
         (New-Object -ComObject WScript.Shell).AppActivate($script:process.Id) | Out-Null
-        [KronoWindowCapture]::SetPhysicalCursorPos([int]($bounds.Left + 12), [int]($bounds.Top + 11)) | Out-Null
+        [KronoWindowCapture]::SetPhysicalCursorPos([int]$x, [int]$y) | Out-Null
+        [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
         Start-Sleep -Milliseconds 160
-        if (![KronoWindowCapture]::HasTextCursor()) { throw 'The streamed text did not show a text cursor' }
+        if (![KronoWindowCapture]::HasTextCursor()) {
+            Capture 'streaming-cursor-check.png' -Screen
+            throw "The streamed text did not show a text cursor at ($x,$y) in $bounds"
+        }
     }
     Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-text') | Out-Null
     WaitForRenderedReply 'Additional streamed text.'
