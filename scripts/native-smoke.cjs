@@ -397,6 +397,8 @@ const server = http.createServer((request, response) => {
         return
       }
       if (lastUser === 'NATIVE_DETAILED_FAILURE_PROOF') {
+        response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
+          delta: '\x60\x60\x60js\nconst raw = a === b && c !== d;\n// **literal** [link](sample) <value> => &amp;\n\x60\x60\x60\n' }) + '\n\n')
         response.end('data: ' + JSON.stringify({ type: 'response.failed', response: {
           error: { code: 'fixture_buffer_exhausted', message: 'The fixture model cannot allocate memory for the requested batch.' }
         } }) + '\n\n')

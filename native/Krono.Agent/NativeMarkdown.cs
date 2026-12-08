@@ -65,6 +65,10 @@ public static partial class NativeMarkdown
         Run CodeRun(string text, SolidColorBrush? color = null)
         {
             var run = new Run { Text = text, FontFamily = resolvedCodeFont, FontSize = codeSize };
+            Typography.SetStandardLigatures(run, false);
+            Typography.SetContextualLigatures(run, false);
+            Typography.SetDiscretionaryLigatures(run, false);
+            Typography.SetContextualAlternates(run, false);
             if (color is not null) run.Foreground = color;
             return run;
         }
@@ -167,6 +171,7 @@ public static partial class NativeMarkdown
                 } else if (block is CodeBlock code) {
                     var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 4) };
                     var body = new RichTextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
+                        FlowDirection = FlowDirection.LeftToRight,
                         FontFamily = resolvedCodeFont, FontSize = codeSize, LineHeight = codeSize * 1.5 };
                     body.Blocks.Add(paragraph);
                     var content = code.Lines.ToString();

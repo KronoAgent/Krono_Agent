@@ -48,7 +48,6 @@
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#344D59" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#84E6B1" />
                     <SolidColorBrush x:Key="KronoDangerForeground" Color="#FF9292" />
-                    <SolidColorBrush x:Key="KronoErrorSurface" Color="#462927" />
                     <SolidColorBrush x:Key="KronoApprovalSurface" Color="#493923" />
                     <SolidColorBrush x:Key="KronoDiffAdded" Color="#84E6B1" />
                     <SolidColorBrush x:Key="KronoAccentFill" Color="#84E6B1" />
@@ -92,7 +91,6 @@
                     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#C3DDD6" />
                     <SolidColorBrush x:Key="KronoAccentForeground" Color="#17613E" />
                     <SolidColorBrush x:Key="KronoDangerForeground" Color="#A5262D" />
-                    <SolidColorBrush x:Key="KronoErrorSurface" Color="#FDE7E9" />
                     <SolidColorBrush x:Key="KronoApprovalSurface" Color="#FFF4CE" />
                     <SolidColorBrush x:Key="KronoDiffAdded" Color="#17613E" />
                     <SolidColorBrush x:Key="KronoAccentFill" Color="#84E6B1" />

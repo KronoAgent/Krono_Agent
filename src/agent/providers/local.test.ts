@@ -152,7 +152,7 @@ it('expands context for an explicitly configured local Ollama endpoint', async (
   expect(paths).toEqual(['/v1/chat/completions', '/api/chat'])
 })
 
-it('reports a truncated Ollama stream as a disconnect after context growth', async () => {
+it('distinguishes a stream without a completion marker after context growth', async () => {
   vi.stubGlobal('fetch', async (input: string) => {
     if (input.endsWith('/v1/chat/completions')) return Response.json({
       error: { message: 'request (4300 tokens) exceeds the available context size (4096 tokens)' },
@@ -165,5 +165,5 @@ it('reports a truncated Ollama stream as a disconnect after context growth', asy
     for await (const chunk of provider.createCompletion({ model: 'qwen:4b', messages: [{ role: 'user', content: 'Test' }] })) void chunk
   }
   const result = await run().then(() => null, error => describeFailure(error, 'run'))
-  expect(result).toMatchObject({ code: 'disconnected', message: 'Ollama disconnected before finishing its response.' })
+  expect(result).toMatchObject({ code: 'incomplete-response', message: 'Ollama closed the response without sending its completion marker.' })
 })

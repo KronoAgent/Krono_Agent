@@ -1058,6 +1058,8 @@ public static class PluginFixture {
         Find 'Sign out' -ByName | Out-Null
         if ($env:KRONO_SMOKE_SCOPE -eq 'error-detail-ui') {
             SelectNav 'Settings'
+            SelectSettingsCategory 'Appearance'
+            SelectChoice 'Appearance' 'halloween'
             SelectSettingsCategory 'Models'
             SelectChoice 'Provider' 'OpenAI'
             SetValue 'ProviderKey' 'fixture-provider-key'
@@ -1075,6 +1077,11 @@ public static class PluginFixture {
             $copy = WaitForBounds 'CopyError'
             $bounds = $message.Current.BoundingRectangle
             if ($copy.Bottom -ge $bounds.Top) { throw 'Error actions still share a row with the error text' }
+            Find 'CompletedResponseBody' | Out-Null
+            $code = Find 'MarkdownCodeBox'
+            $literal = "const raw = a === b && c !== d;`n// **literal** [link](sample) <value> => &amp;"
+            $codeText = $code.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($codeText.Replace("`r", '').Trim() -cne $literal) { throw 'The code box did not preserve literal text' }
             Capture 'native-error-notice.png'
             $log = Get-Content (Join-Path $ReportDirectory 'agent-activity.log') -Raw
             if (!$log.Contains($reason)) { throw 'The specific failure was missing from Diagnostics' }
@@ -1085,11 +1092,19 @@ public static class PluginFixture {
                 $deadline = (Get-Date).AddSeconds(3)
                 do { $copied = Get-Clipboard -Raw; if ($copied -like "*$reason*") { break }; Start-Sleep -Milliseconds 80 } while ((Get-Date) -lt $deadline)
                 if ($copied -notlike "*$reason*") { throw 'Copy error omitted the underlying failure' }
+                Invoke 'Copy code' -ByName
+                $deadline = (Get-Date).AddSeconds(3)
+                do {
+                    $copiedCode = Get-Clipboard -Raw
+                    if ($copiedCode -and $copiedCode.Replace("`r", '').TrimEnd("`n") -ceq $literal) { break }
+                    Start-Sleep -Milliseconds 80
+                } while ((Get-Date) -lt $deadline)
+                if (!$copiedCode -or $copiedCode.Replace("`r", '').TrimEnd("`n") -cne $literal) { throw 'Copy code changed the raw code' }
             } finally {
                 if ($previous) { [Windows.Forms.Clipboard]::SetDataObject($previous, $true) }
                 else { [Windows.Forms.Clipboard]::Clear() }
             }
-            Write-Output 'NATIVE_SMOKE_PASS: provider error in the notice, clipboard and Diagnostics, with a separate action row'
+            Write-Output 'NATIVE_SMOKE_PASS: Halloween error card layout, diagnostic details, and literal code display and clipboard'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'write-stop-ui') {

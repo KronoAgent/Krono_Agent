@@ -133,16 +133,20 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
         yield { type: 'done' }
         return
       }
-      throw new Error('Ollama disconnected before finishing its response.')
+      throw new Error('Ollama closed the response without sending its completion marker.')
     } finally {
       input.destroy()
     }
   } catch (error) {
     if (request.signal?.aborted) throw new Error('Run cancelled')
     if (timeout.aborted) throw new Error('Ollama timed out while generating with a larger context.')
-    if (error instanceof TypeError)
+    if (error instanceof TypeError) {
+      const code = (error.cause as { code?: unknown } | undefined)?.code
+      const cause = typeof code === 'string' && /^(?:UND_ERR_[A-Z_]+|ECONNRESET|ETIMEDOUT|EPIPE)$/.test(code)
+        ? new Error('Connection error: ' + code) : undefined
       throw new Error(error.message === 'fetch failed' ? 'Could not connect to Ollama while using a larger context.' :
-        'Ollama disconnected before finishing its response.')
+        'The connection to Ollama was interrupted while reading the response.', { cause })
+    }
     if (error instanceof SyntaxError || error instanceof z.ZodError)
       throw new Error('Krono could not read the response from Ollama while using a larger context.')
     throw error

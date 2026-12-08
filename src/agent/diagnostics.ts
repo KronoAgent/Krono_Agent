@@ -71,6 +71,8 @@ export function describeFailure(error: unknown, phase: 'run' | 'test' | 'models'
     ['Ollama’s model process stopped before finishing.', 'local-runner-stopped'],
     ['Ollama failed during generation with a larger context.', 'local-generation-failed'],
     ['Ollama disconnected before finishing its response.', 'disconnected'],
+    ['Ollama closed the response without sending its completion marker.', 'incomplete-response'],
+    ['The connection to Ollama was interrupted while reading the response.', 'disconnected'],
     ['Ollama returned an empty response.', 'incomplete-response'],
     ['Could not connect to Ollama while using a larger context.', 'connection-failed'],
     ['Krono could not read the response from Ollama while using a larger context.', 'invalid-response'],

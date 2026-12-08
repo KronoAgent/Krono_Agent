@@ -97,21 +97,26 @@ public sealed partial class MainPage
         var host = ErrorNotices;
         if (host.Children.OfType<ErrorNoticeCard>().Any(item => Equals(item.Tag, (message, details)))) return;
         var fullText = details is null ? message : message + "\n\n" + details;
-        var content = new StackPanel { Spacing = 10 };
-        var surface = new Border { Child = content, CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14, 10, 14, 14), BorderThickness = new Thickness(1) };
+        var content = new StackPanel { Spacing = 6 };
+        var surface = new Border { Child = content, CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 8, 14, 12), BorderThickness = new Thickness(1) };
         var notice = new ErrorNoticeCard { Tag = (message, details), Children = { surface } };
+        var icon = new FontIcon { Glyph = "\uEA39", FontSize = 16,
+            FontFamily = new FontFamily("Segoe Fluent Icons"), VerticalAlignment = VerticalAlignment.Center };
         void ApplyPalette() {
-            surface.Background = KronoDesign.ThemeBrush("KronoErrorSurface", notice.ActualTheme);
-            surface.BorderBrush = KronoDesign.ThemeBrush("KronoDangerForeground", notice.ActualTheme);
+            surface.Background = KronoDesign.ThemeBrush("KronoSurface", notice.ActualTheme);
+            surface.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", notice.ActualTheme);
+            icon.Foreground = KronoDesign.ThemeBrush("KronoDangerForeground", notice.ActualTheme);
         }
         notice.ActualThemeChanged += (_, _) => ApplyPalette();
         notice.Loaded += (_, _) => ApplyPalette();
         AutomationProperties.SetAutomationId(notice, "ErrorNotice");
         AutomationProperties.SetName(notice, "Error");
-        content.Children.Add(new TextBlock { Text = "Error", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-        content.Children.Add(actions);
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        header.Children.Add(icon);
+        header.Children.Add(new TextBlock { Text = "Error", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+        content.Children.Add(header);
         const int previewLimit = 420;
         var label = new TextBlock { Text = fullText.Length > previewLimit ? fullText[..(previewLimit - 1)] + "…" : fullText,
             TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -124,7 +129,7 @@ public sealed partial class MainPage
             Clipboard.SetContent(clipboard);
         });
         AutomationProperties.SetAutomationId(copy, "CopyError");
-        actions.Children.Add(copy);
+        header.Children.Add(copy);
         if (fullText.Length > previewLimit) {
             var full = new TextBlock { Text = fullText,
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -141,7 +146,7 @@ public sealed partial class MainPage
             });
         });
         AutomationProperties.SetAutomationId(close, "CloseButton");
-        actions.Children.Add(close);
+        header.Children.Add(close);
         host.Children.Insert(0, notice);
         ErrorNoticeScroll.Visibility = Visibility.Visible;
         AnimateNotice(notice);

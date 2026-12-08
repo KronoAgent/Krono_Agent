@@ -181,7 +181,7 @@
             </StackPanel>
         </StackPanel>
     </Border>
-    <ScrollViewer x:Name="ErrorNoticeScroll" MaxHeight="240" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+    <ScrollViewer x:Name="ErrorNoticeScroll" MaxWidth="540" MaxHeight="240" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
         <StackPanel x:Name="ErrorNotices" Spacing="8"/>
     </ScrollViewer>
     <InfoBar x:Name="RunActivity" IsOpen="False" IsClosable="False" IsIconVisible="False" Background="{ThemeResource KronoSurface}" BorderBrush="{ThemeResource KronoBorder}" Closed="ActivityClosed">
