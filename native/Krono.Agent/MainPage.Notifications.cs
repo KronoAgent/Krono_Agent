@@ -99,17 +99,13 @@ public sealed partial class MainPage
         var fullText = details is null ? message : message + "\n\n" + details;
         var content = new StackPanel { Spacing = 6 };
         var surface = new Border { Child = content, CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 8, 14, 12), BorderThickness = new Thickness(1) };
+            Padding = new Thickness(14, 8, 14, 12), BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 48, 33, 42)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 117, 76, 88)) };
         var notice = new ErrorNoticeCard { Tag = (message, details), Children = { surface } };
         var icon = new FontIcon { Glyph = "\uEA39", FontSize = 16,
-            FontFamily = new FontFamily("Segoe Fluent Icons"), VerticalAlignment = VerticalAlignment.Center };
-        void ApplyPalette() {
-            surface.Background = KronoDesign.ThemeBrush("KronoSurface", notice.ActualTheme);
-            surface.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", notice.ActualTheme);
-            icon.Foreground = KronoDesign.ThemeBrush("KronoDangerForeground", notice.ActualTheme);
-        }
-        notice.ActualThemeChanged += (_, _) => ApplyPalette();
-        notice.Loaded += (_, _) => ApplyPalette();
+            FontFamily = new FontFamily("Segoe Fluent Icons"), VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 155, 164)) };
         AutomationProperties.SetAutomationId(notice, "ErrorNotice");
         AutomationProperties.SetName(notice, "Error");
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -147,6 +143,16 @@ public sealed partial class MainPage
         });
         AutomationProperties.SetAutomationId(close, "CloseButton");
         header.Children.Add(close);
+        void ApplyTextColor() {
+            var color = notice.ActualTheme == ElementTheme.Light
+                ? Windows.UI.Color.FromArgb(255, 247, 228, 232)
+                : Windows.UI.Colors.White;
+            var foreground = new SolidColorBrush(color);
+            foreach (var text in KronoInputMotion.Descendants(content).OfType<TextBlock>()) text.Foreground = foreground;
+            foreach (var button in new[] { copy, close }) button.Foreground = foreground;
+        }
+        notice.ActualThemeChanged += (_, _) => ApplyTextColor();
+        notice.Loaded += (_, _) => ApplyTextColor();
         host.Children.Insert(0, notice);
         ErrorNoticeScroll.Visibility = Visibility.Visible;
         AnimateNotice(notice);
