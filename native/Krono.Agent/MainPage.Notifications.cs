@@ -146,7 +146,7 @@ public sealed partial class MainPage
         void ApplyTextColor() {
             var color = notice.ActualTheme == ElementTheme.Light
                 ? Windows.UI.Color.FromArgb(255, 247, 228, 232)
-                : Windows.UI.Colors.White;
+                : Windows.UI.Color.FromArgb(255, 255, 255, 255);
             var foreground = new SolidColorBrush(color);
             foreach (var text in KronoInputMotion.Descendants(content).OfType<TextBlock>()) text.Foreground = foreground;
             foreach (var button in new[] { copy, close }) button.Foreground = foreground;
