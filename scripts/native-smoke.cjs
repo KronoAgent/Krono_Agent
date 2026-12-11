@@ -30,7 +30,9 @@ function fixtureDb(action) {
   try { db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON'); return action(db) } finally { db.close() }
 }
 function complete(response, text) {
-  response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: text }) + '\n\n')
+  if (text) response.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
+    item: { type: 'message', id: 'fixture-final', phase: 'final_answer' } }) + '\n\n')
+  response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'fixture-final', delta: text }) + '\n\n')
   response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } }) + '\n\n')
 }
 let agentBrowserRan = false, profilesSeparate = false, agentCookiePresent = false
@@ -113,6 +115,8 @@ const server = http.createServer((request, response) => {
       const now = Date.now()
       db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at) VALUES(?,?,?,?,?)')
         .run('delete-proof', '33333333-3333-4333-8333-333333333333', 'Chat deletion fixture', now, now)
+      db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at,archived) VALUES(?,?,?,?,?,1)')
+        .run('archive-proof', '33333333-3333-4333-8333-333333333333', 'Archived chat fixture', now, now)
     })
     response.end('ok')
   }
@@ -196,23 +200,23 @@ const server = http.createServer((request, response) => {
   else if (request.url === '/expire-side') { fixtureDb(db => db.prepare('UPDATE side_chats SET expires_at=?').run(Date.now() - 1)); response.end('ok') }
   else if (request.url === '/release-parent') { for (const held of heldParents) complete(held, 'Native parent continued.'); heldParents.clear(); response.end('ok') }
   else if (request.url === '/grow-markdown' && markdownGrowth) {
-    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'second line\nthird line\n' }) + '\n\n')
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final', delta: 'second line\nthird line\n' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/start-markdown-callout' && markdownGrowth) {
-    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\x60\x60\x60\n\n> [!NOTE]\n> First callout line.\n' }) + '\n\n')
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final', delta: '\x60\x60\x60\n\n> [!NOTE]\n> First callout line.\n' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/grow-markdown-callout' && markdownGrowth) {
-    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '>\n> New callout paragraph.\n' }) + '\n\n')
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final', delta: '>\n> New callout paragraph.\n' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/start-markdown-text' && markdownGrowth) {
-    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\nAfter the fixture box.' }) + '\n\n')
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final', delta: '\nAfter the fixture box.' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/grow-markdown-text' && markdownGrowth) {
-    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: ' Additional streamed text.' }) + '\n\n')
+    markdownGrowth.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final', delta: ' Additional streamed text.' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/finish-markdown' && markdownGrowth) {
@@ -223,6 +227,13 @@ const server = http.createServer((request, response) => {
   else if (request.url === '/finish-activity-answer' && pendingActivityAnswer) {
     complete(pendingActivityAnswer, '')
     pendingActivityAnswer = undefined
+    response.end('ok')
+  }
+  else if (request.url === '/start-activity-answer' && pendingActivityAnswer) {
+    pendingActivityAnswer.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
+      item: { type: 'message', id: 'activity-final', phase: 'final_answer' } }) + '\n\n')
+    pendingActivityAnswer.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'activity-final',
+      delta: '**Activity fixture completed.**' }) + '\n\n')
     response.end('ok')
   }
   else if (request.url === '/local/v1/models') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ data: ['local-fixture-model', 'basic-fixture-model', 'native-keyboard-model'].map(id => ({ id })) })) }
@@ -327,7 +338,10 @@ const server = http.createServer((request, response) => {
       }
       if (lastUser === 'NATIVE_MARKDOWN_GROWTH') {
         markdownGrowth = response
-        response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '\x60\x60\x60js\nfirst line\n' }) + '\n\n')
+        response.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
+          item: { type: 'message', id: 'markdown-final', phase: 'final_answer' } }) + '\n\n')
+        response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'markdown-final',
+          delta: '\x60\x60\x60js\nfirst line\n' }) + '\n\n')
         const timer = setTimeout(() => response.end(), 25000)
         response.once('close', () => clearTimeout(timer))
         return
@@ -342,11 +356,14 @@ const server = http.createServer((request, response) => {
         if (result) {
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
           pendingActivityAnswer = response
-          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
-            delta: 'Internal drafting recap.\n\nI will respond with the result:\n\n> **Activity fixture completed.**' }) + '\n\n')
+          response.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
+            item: { type: 'message', id: 'activity-progress', phase: 'commentary' } }) + '\n\n')
+          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'activity-progress',
+            delta: 'Internal drafting recap.' }) + '\n\n')
           const timer = setTimeout(() => response.end(), 20000)
           response.once('close', () => clearTimeout(timer))
         } else {
+          const sendActivity = () => {
           fs.writeFileSync(path.join(home, 'activity-proof.txt'), 'old line\n')
           response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning before the fixture write.' }) + '\n\n')
           response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
@@ -359,6 +376,9 @@ const server = http.createServer((request, response) => {
             } }) + '\n\n')
             complete(response, '')
           }, 2500)
+          }
+          if (process.env.KRONO_SMOKE_SCOPE === 'stream-polish-ui') setTimeout(sendActivity, 1800)
+          else sendActivity()
         }
         return
       }

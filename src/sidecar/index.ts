@@ -46,11 +46,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     let scratchDir: string | undefined
     let text = ''
     let textKind: 'text' | 'reasoning' = 'text'
+    let textPhase: 'commentary' | 'final' | undefined
     let textTimer: ReturnType<typeof setTimeout> | undefined
     const flushText = () => {
       clearTimeout(textTimer); textTimer = undefined
       if (!text) return
-      send({ id, event: 'chunk', data: { type: textKind, content: text } })
+      send({ id, event: 'chunk', data: { type: textKind, content: text, textPhase } })
       text = ''
     }
     try {
@@ -236,8 +237,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           })
         } })) {
           if (chunk.type === 'text' || chunk.type === 'reasoning') {
-            if (textKind !== chunk.type) flushText()
+            if (textKind !== chunk.type || textPhase !== chunk.textPhase) flushText()
             textKind = chunk.type
+            textPhase = chunk.textPhase
             text += chunk.content ?? ''
             if (text.length >= 8192) flushText()
             else textTimer ??= setTimeout(flushText, 16)

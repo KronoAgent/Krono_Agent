@@ -140,6 +140,16 @@ export class AgentRuntime {
     let calls = 0
     let compactions = 0
     const latestTask = [...messages].reverse().find(message => message.role === 'user')
+    const taskText = latestTask?.content ?? ''
+    const explicitlyRequestsWrite = (config.providerId === 'ollama' || config.providerId === 'local') &&
+      /\bwrite_file\b/i.test(taskText) &&
+      /\b(?:use|using|call|invoke|replace|save|overwrite|apply)\b|(?:תכתוב|כתוב|תשתמש|השתמש|תשמור|שמור|תחליף|החלף)/i.test(taskText) &&
+      !/\b(?:do not|don't|never|without using)\b[^.!?\n]{0,50}\bwrite_file\b|(?:אל|בלי)\s+(?:תכתוב|תשתמש|לכתוב|להשתמש)/i.test(taskText) &&
+      availableTools.some(tool => tool.name === 'write_file')
+    let wroteFile = false
+    let writeDeclined = false
+    let retryWrite = false
+    let retriedWrite = false
     let invalidLocalCalls = 0
     const failures = new Map<string, number>()
     const deniedActions = new Set<string>()
@@ -150,14 +160,59 @@ export class AgentRuntime {
       const pending: ToolCall[] = []
       const announced = new Map<string, string>()
       let text = ''
+      let prefix = ''
+      let lineStart = true
+      let markedFinal = false
+      let skipMarkerNewline = false
+      const marker = '[[FINAL]]'
       let providerState: Record<string, unknown> | undefined
+      if (config.mode !== 'chat') yield { type: 'thinking' }
       try {
-        for await (const chunk of provider.createCompletion({ ...request, signal: config.signal })) {
+        const callRequest = retryWrite
+          ? { ...request, tools: request.tools?.filter(tool => tool.name === 'write_file'), requiredTool: 'write_file' }
+          : request
+        retryWrite = false
+        for await (const chunk of provider.createCompletion({ ...callRequest, signal: config.signal })) {
           if (config.signal?.aborted) throw new Error('Run cancelled')
           if (chunk.type === 'error') throw chunk.error || new Error('Provider request failed')
           if (chunk.type === 'provider_state') { providerState = chunk.providerState; continue }
           if (chunk.type === 'reasoning') { yield { ...chunk, content: redact(chunk.content) }; continue }
-          if (chunk.type === 'text') text += chunk.content ?? ''
+          if (chunk.type === 'text') {
+            let content = prefix + (chunk.content ?? '')
+            prefix = ''
+            while (content) {
+              if (skipMarkerNewline) {
+                content = content.replace(/^\r?\n/, '')
+                skipMarkerNewline = false
+              }
+              if (!content) break
+              const canMark = config.mode !== 'chat' && chunk.textPhase !== 'commentary' && !markedFinal && lineStart
+              if (canMark && marker.startsWith(content) && content !== marker) {
+                prefix = content
+                break
+              }
+              if (canMark && content.startsWith(marker) && /^(?:[\r\n]|$)/.test(content.slice(marker.length))) {
+                content = content.slice(marker.length)
+                markedFinal = true
+                skipMarkerNewline = true
+                if (content === '\r') content = ''
+                continue
+              }
+              const end = content.indexOf('\n') + 1
+              const part = end ? content.slice(0, end) : content
+              content = end ? content.slice(end) : ''
+              lineStart = end > 0
+              text += part
+              const textPhase = chunk.textPhase ?? (markedFinal || config.mode === 'chat' ? 'final' : undefined)
+              if (textPhase !== 'final' || !explicitlyRequestsWrite || wroteFile)
+                yield { ...chunk, content: part, textPhase }
+            }
+            continue
+          }
+          if (prefix) {
+            yield { type: 'text', content: prefix }
+            prefix = ''
+          }
           if (chunk.type === 'tool_call_start' && chunk.toolStart) {
             if (!announced.has(chunk.toolStart.id)) {
               announced.set(chunk.toolStart.id, chunk.toolStart.name)
@@ -182,9 +237,21 @@ export class AgentRuntime {
         await compactContext(provider, { ...request, signal: config.signal }, latestTask, error, compactions++, text)
         continue
       }
+      if (prefix) yield { type: 'text', content: prefix }
       if (config.signal?.aborted) throw new Error('Run cancelled')
       if (announced.size) throw new Error('Model did not finish sending a tool call')
-      if (!pending.length) { yield { type: 'done' }; return }
+      if (!pending.length) {
+        if (explicitlyRequestsWrite && !wroteFile) {
+          if (!retriedWrite && !writeDeclined) {
+            retryWrite = retriedWrite = true
+            request.messages.push({ role: 'user', content: 'The requested write was not executed. Use the write_file tool now with the requested path and complete content. Do not report success until the tool returns success.' })
+            continue
+          }
+          yield { type: 'text', textPhase: 'final', content: writeDeclined
+            ? 'No file was saved. The write was declined.' : 'No file was saved. The requested write did not complete successfully.' }
+        }
+        yield { type: 'done' }; return
+      }
       request.messages.push({ role: 'assistant', content: text, toolCalls: pending, providerState })
       for (const call of pending) {
         if (++calls > (config.maxToolCalls ?? 100)) throw new Error('Tool-call budget exceeded')
@@ -225,6 +292,7 @@ export class AgentRuntime {
           const approved = !deniedActions.has(step) && (await context.requestApproval({ id: call.id, action: call.name, target: String(details.command ?? details.path ?? details.url ?? details.link ?? details.repository ?? details.projectId ?? (call.name === 'capture_screenshot' ? 'Primary display' : '')), details })).approved
           if (config.signal?.aborted) throw new Error('Run cancelled')
           if (!approved) {
+            if (call.name === 'write_file') writeDeclined = true
             config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
             deniedActions.add(step)
             request.messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({
@@ -241,6 +309,7 @@ export class AgentRuntime {
           throw error
         })
         config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: raw.success })
+        if (call.name === 'write_file' && raw.success) wroteFile = true
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
         if (!result.success) {
           const count = (failures.get(step) ?? 0) + 1; failures.set(step, count)
@@ -295,13 +364,15 @@ export class AgentRuntime {
       prompt += '\nNo configured project folder is available on this device. If the task requires the project files, ask the user to attach a source folder to the project.'
     }
     if (tools.some(tool => tool.name === 'write_file')) {
-      prompt += '\nWhen the user asks you to apply changes, call write_file to write the complete updated contents to the local file. Read the existing file if you need its current contents. For a new file or an explicit complete replacement, call write_file directly. The app handles permissions and any required approval when you call the tool. Report whether the write succeeded based on the tool result.'
+      prompt += '\nWhen the user asks you to apply changes, call write_file for each relevant file with its complete updated contents. Code and diffs in the chat do not change files. Do not finish an implementation request after only reading or proposing changes: write them, check the tool result, and report what was actually saved or what prevented the write. For a new file or an explicit complete replacement, call write_file directly. The app handles permissions and approvals.'
     }
     if (['agent','goal'].includes(config.mode) && config.permissions !== 'project') prompt += '\nExecution environment: ' + process.platform + '. Command shell: ' + (process.platform === 'win32' ? 'Windows PowerShell' : '/bin/sh') + '.'
     if (config.instructions) prompt += '\nUser project instructions:\n' + config.instructions
     if (config.memories?.length) prompt += '\nUser-saved memories:\n' + config.memories.join('\n')
     if (config.mode === 'agent' || config.mode === 'goal')
       prompt += '\nGive short progress updates before the relevant tool calls. When the work is complete, give the user your final answer directly. Omit repeated progress updates, draft answers, self-instructions, and lead-ins about how you plan to respond.'
+    if (config.mode !== 'chat')
+      prompt += '\nStart your final text turn with [[FINAL]] on its own line, followed by the answer. Use this marker only when you are done with tools and ready to address the user.'
     if (config.mode === 'chat') prompt += '\nChat mode deliberately provides no tools. Permission selections do not enable actions in this mode. Answer from the supplied conversation context only; do not request tool execution or claim to inspect files, browse, run commands or control the computer.'
     return prompt
   }

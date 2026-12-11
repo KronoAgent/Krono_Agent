@@ -18,7 +18,58 @@ public sealed partial class MainPage
     bool contextVisible;
     int contextTransition;
     bool clearContextWhenHidden;
+    bool chatButtonHovered, chatRailHovered, chatHoverSession;
+    int chatMenusOpen;
+    readonly DispatcherTimer chatHoverClose = new() { Interval = TimeSpan.FromMilliseconds(160) };
     readonly UISettings sidebarMotionSettings = new();
+
+    void QueueChatHoverClose()
+    {
+        if (chatHoverSession && !chatButtonHovered && !chatRailHovered && chatMenusOpen == 0 && !chatHoverClose.IsEnabled)
+            chatHoverClose.Start();
+    }
+
+    void InitializeChatHover(NavigationViewItem button)
+    {
+        chatHoverClose.Tick += (_, _) => {
+            chatHoverClose.Stop();
+            if (activeSection != "chats" || chatButtonHovered || chatRailHovered || chatMenusOpen != 0) return;
+            chatHoverSession = false;
+            contextOpen = false;
+            RefreshContextVisibility();
+        };
+        bool IsChatMouse(PointerRoutedEventArgs args) => args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && activeSection == "chats" && workspace.AccountId.Length != 0;
+        void EnterButton(object sender, PointerRoutedEventArgs args)
+        {
+            if (!IsChatMouse(args)) return;
+            chatButtonHovered = true;
+            chatHoverClose.Stop();
+            if (!chatHoverSession || !contextOpen) {
+                chatHoverSession = contextOpen = true;
+                RefreshContextVisibility();
+            }
+        }
+        button.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(EnterButton), true);
+        button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(EnterButton), true);
+        button.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, args) => {
+            if (!IsChatMouse(args)) return;
+            chatButtonHovered = false;
+            QueueChatHoverClose();
+        }), true);
+        ContextViewport.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler((_, args) => {
+            if (!IsChatMouse(args)) return;
+            chatRailHovered = true;
+            chatHoverClose.Stop();
+        }), true);
+        ContextViewport.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, args) => {
+            if (!IsChatMouse(args)) return;
+            var point = args.GetCurrentPoint(ContextViewport).Position;
+            if (point.X >= 0 && point.Y >= 0 && point.X < ContextViewport.ActualWidth && point.Y < ContextViewport.ActualHeight) return;
+            chatRailHovered = false;
+            QueueChatHoverClose();
+        }), true);
+    }
 
     void ShowContext(FrameworkElement? content)
     {
@@ -105,6 +156,7 @@ public sealed partial class MainPage
     {
         KronoToolTips.TrackNavigationItems(Nav);
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>()) {
+            if (item.Tag is "chats") InitializeChatHover(item);
             if (item.Tag is "chats" or "settings")
                 AutomationProperties.SetAutomationId(item, "Nav-" + item.Tag);
             if (item.Icon is PathIcon icon) {

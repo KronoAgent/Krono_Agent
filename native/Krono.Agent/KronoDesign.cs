@@ -417,7 +417,13 @@ public static class KronoDesign
 
     internal static void MarkDestructive(Control control)
     {
-        void Refresh() => control.Foreground = ThemeBrush("KronoDangerForeground", control.ActualTheme);
+        void Refresh()
+        {
+            if (new AccessibilitySettings().HighContrast) return;
+            control.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 169, 39, 53));
+            control.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 122, 28, 39));
+            control.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
+        }
         Refresh();
         control.Loaded += (_, _) => Refresh();
         control.ActualThemeChanged += (_, _) => Refresh();

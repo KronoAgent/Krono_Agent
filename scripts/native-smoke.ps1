@@ -81,11 +81,20 @@ public static class KronoWindowCapture {
     struct CursorInfo { public int Size, Flags; public IntPtr Cursor; public int X, Y; }
     [DllImport("user32.dll")]
     static extern bool GetCursorInfo(ref CursorInfo info);
-    [DllImport("user32.dll")]
-    static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
-    public static bool HasTextCursor() {
+    public static IntPtr CursorHandle() {
         var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
-        return GetCursorInfo(ref info) && info.Cursor == LoadCursor(IntPtr.Zero, new IntPtr(32513));
+        return GetCursorInfo(ref info) ? info.Cursor : IntPtr.Zero;
+    }
+    public static System.Threading.Tasks.Task<bool> ObserveCursor() {
+        var initial = CursorHandle();
+        return System.Threading.Tasks.Task.Run(() => {
+            if (initial == IntPtr.Zero) return false;
+            for (var frame = 0; frame < 40; frame++) {
+                System.Threading.Thread.Sleep(10);
+                if (CursorHandle() != initial) return false;
+            }
+            return true;
+        });
     }
     [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
@@ -201,6 +210,7 @@ function TestStreamingLayout([string]$scrollPrompt) {
     }
     Invoke-RestMethod -Method Post ($Fixture + '/start-markdown-text') | Out-Null
     WaitForRenderedReply 'After the fixture box.'
+    Start-Sleep -Milliseconds 220
     $liveTextId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'StreamingMarkdownBlock')
     function FindStreamingFixtureText {
         $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $liveTextId) |
@@ -211,24 +221,23 @@ function TestStreamingLayout([string]$scrollPrompt) {
     $checkCursor = $env:KRONO_SMOKE_SCOPE -eq 'stream-polish-ui'
     if ($checkCursor) {
         $bounds = $plainText.Current.BoundingRectangle
-        $ranges = $plainText.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetBoundingRectangles()
-        $x = if ($ranges.Count -ge 4) { $ranges[0] + 8 } else { $bounds.Left + 12 }
-        $y = if ($ranges.Count -ge 4) { $ranges[1] + $ranges[3] / 2 } else { $bounds.Top + $bounds.Height * .7 }
-        (New-Object -ComObject WScript.Shell).AppActivate($script:process.Id) | Out-Null
-        [KronoWindowCapture]::SetPhysicalCursorPos([int]$x, [int]$y) | Out-Null
-        [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
-        Start-Sleep -Milliseconds 160
-        if (![KronoWindowCapture]::HasTextCursor()) {
-            Capture 'streaming-cursor-check.png' -Screen
-            throw "The streamed text did not show a text cursor at ($x,$y) in $bounds"
+        $textPattern = $plainText.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        $ranges = $textPattern.DocumentRange.GetBoundingRectangles()
+        $x = if ($ranges.Count -ge 4) { $ranges[0] + $ranges[2] / 2 } else { $bounds.Left + 48 }
+        $y = if ($ranges.Count -ge 4) { $ranges[1] + $ranges[3] / 2 } else { $bounds.Top + $bounds.Height / 2 }
+        if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate the streaming fixture' }
+        if (![KronoWindowCapture]::SetPhysicalCursorPos([int]$x, [int]$y) -or ![KronoWindowCapture]::MouseStep(1, 0, 1)) {
+            throw 'Windows did not move the pointer onto the streamed text'
         }
+        Start-Sleep -Milliseconds 160
+        $cursorObservation = [KronoWindowCapture]::ObserveCursor()
     }
     Invoke-RestMethod -Method Post ($Fixture + '/grow-markdown-text') | Out-Null
     WaitForRenderedReply 'Additional streamed text.'
     if (((FindStreamingFixtureText).GetRuntimeId() -join ',') -ne $plainId) {
         throw 'Streaming Markdown replaced the selectable text surface during an update'
     }
-    if ($checkCursor -and ![KronoWindowCapture]::HasTextCursor()) { throw 'The pointer stopped being a text cursor during a streaming update' }
+    if ($checkCursor -and !$cursorObservation.GetAwaiter().GetResult()) { throw 'The pointer changed shape during a streaming update' }
     Invoke-RestMethod -Method Post ($Fixture + '/finish-markdown') | Out-Null
     WaitForRenderedReply 'After the fixture box.'
 }
@@ -1059,11 +1068,14 @@ public static class PluginFixture {
         if ($env:KRONO_SMOKE_SCOPE -eq 'delete-chat-ui') {
             Invoke-RestMethod -Method Post ($Fixture + '/seed-delete-chat') | Out-Null
             SelectNav 'Settings'
+            SelectSettingsCategory 'Appearance'
+            SelectChoice 'Appearance' 'dark'
             SelectNav 'Chats'
             Find 'Chat deletion fixture' -ByName | Out-Null
             Invoke 'Chat actions' -ByName
             Invoke 'Delete chat' -ByName
             Find 'Delete this chat?' -ByName | Out-Null
+            Capture 'native-dark-delete-dialog.png'
             Invoke 'Cancel' -ByName
             Find 'Chat deletion fixture' -ByName | Out-Null
             Invoke 'Chat actions' -ByName
@@ -1074,7 +1086,45 @@ public static class PluginFixture {
             SelectNav 'Chats'
             $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat deletion fixture')
             if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) { throw 'Deleted chat returned after reloading' }
-            Write-Output 'NATIVE_SMOKE_PASS: chat deletion can be cancelled and confirmed'
+            $archived = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Archived chat fixture')
+            if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $archived)) { throw 'An archived chat appeared in the regular rail' }
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Conversations'
+            $archiveSection = Find 'Archived chats' -ByName
+            $archiveSection.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            Find 'Archived chat fixture' -ByName | Out-Null
+            $restore = $archiveSection.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Restore'))
+            $restore.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            SelectNav 'Chats'
+            $restored = Find 'Archived chat fixture' -ByName
+            if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate the chat rail fixture' }
+            Start-Sleep -Milliseconds 180
+            if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) { throw 'Chat rail fixture was not in the foreground' }
+            $navBounds = (Find 'Nav-chats').Current.BoundingRectangle
+            function HoverAt($x, $y) {
+                [KronoWindowCapture]::SetPhysicalCursorPos([int]$x, [int]$y) | Out-Null
+                [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
+                Start-Sleep -Milliseconds 280
+            }
+            HoverAt ($navBounds.Left + $navBounds.Width / 2) ($navBounds.Top + $navBounds.Height / 2)
+            $railBounds = $restored.Current.BoundingRectangle
+            $openComposer = (Find 'Composer').Current.BoundingRectangle
+            HoverAt ($railBounds.Left + 35) ($railBounds.Top + $railBounds.Height / 2)
+            if ((Find 'Composer').Current.BoundingRectangle.Left -lt $openComposer.Left - 10) {
+                throw 'The chat rail hid while the pointer moved into it'
+            }
+            HoverAt ($openComposer.Left + $openComposer.Width / 2) ($openComposer.Top + $openComposer.Height / 2)
+            Start-Sleep -Milliseconds 250
+            if ((Find 'Composer').Current.BoundingRectangle.Left -gt $openComposer.Left - 100) {
+                Capture 'chat-hover-stayed-open.png' -Screen
+                throw 'The chat rail remained open after hover ended'
+            }
+            HoverAt ($navBounds.Left + $navBounds.Width / 2) ($navBounds.Top + $navBounds.Height / 2)
+            if ((Find 'Composer').Current.BoundingRectangle.Left -lt $openComposer.Left - 10) {
+                throw 'Hovering Chats did not reopen the chat rail'
+            }
+            Write-Output 'NATIVE_SMOKE_PASS: chat deletion, archive management and chat rail hover'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'error-detail-ui') {
@@ -1173,6 +1223,9 @@ public static class PluginFixture {
             SelectChoice 'Permissions' 'ask'
             SetValue 'Composer' 'NATIVE_ACTIVITY_PROOF'
             Invoke 'Send' -ByName
+            Find 'LiveThinking' | Out-Null
+            Find 'In progress' -ByName | Out-Null
+            if (FindOptional 'LiveThinking') { throw 'The thinking indicator stayed visible during tool execution' }
             $messageBounds = WaitForBounds 'ApprovalMessage'
             $buttons = @('Review details', 'Deny', 'Allow once') | ForEach-Object { (Find $_ -ByName).Current.BoundingRectangle }
             $rowCenter = ($buttons[0].Left + $buttons[2].Right) / 2
@@ -1182,6 +1235,13 @@ public static class PluginFixture {
                 throw 'The approval buttons are not centered together below the message'
             }
             Invoke 'Allow once' -ByName
+            WaitForRenderedReply 'Internal drafting recap.'
+            $section = Find 'LiveWorkDetails'
+            $expand = $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Progress text closed the workflow' }
+            $streamCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'StreamingMarkdownBlock')
+            if (!$section.FindFirst([Windows.Automation.TreeScope]::Descendants, $streamCondition)) { throw 'Progress text was rendered outside workflow' }
+            Invoke-RestMethod -Method Post ($Fixture + '/start-activity-answer') | Out-Null
             WaitForRenderedReply 'Activity fixture completed.'
             $work = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($work.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
@@ -1191,6 +1251,10 @@ public static class PluginFixture {
             $final = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($final.Trim() -ne 'Activity fixture completed.') { throw 'The final answer included work narration' }
             TestStreamingLayout 'NATIVE_SCROLL_LAYOUT_PROOF'
+            Invoke '+ New chat' -ByName
+            SetValue 'Composer' 'NATIVE_TITLE_PROOF'
+            Invoke 'Send' -ByName
+            Find 'Fixture calculator repair' -ByName | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: centered approval, live work collapse, clean final answer, stable Markdown streaming and separate scroll shortcut'
             return
         }
@@ -1294,6 +1358,13 @@ public static class PluginFixture {
                 Start-Sleep -Milliseconds 50
             } while ((Get-Date) -lt $deadline)
             if ($changes.Current.Name -notmatch '1\s+\+2') { throw 'Live file counts did not update during the run' }
+            WaitForRenderedReply 'Internal drafting recap.'
+            $section = Find 'LiveWorkDetails'
+            $expand = $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Progress text closed the workflow' }
+            $streamCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'StreamingMarkdownBlock')
+            if (!$section.FindFirst([Windows.Automation.TreeScope]::Descendants, $streamCondition)) { throw 'Progress text was rendered outside workflow' }
+            Invoke-RestMethod -Method Post ($Fixture + '/start-activity-answer') | Out-Null
             WaitForRenderedReply 'Activity fixture completed.'
             $liveWork = (Find 'LiveWorkDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($liveWork.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
@@ -1490,8 +1561,7 @@ public static class PluginFixture {
             Invoke 'Send' -ByName
             WaitForRenderedReply 'Run stopped. The request exceeded the model'
             $stopped = (Find 'Work details' -ByName).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-            if ($stopped.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { throw 'Stopped work did not collapse' }
-            $stopped.Expand()
+            if ($stopped.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Work closed when the run stopped without a final answer' }
             Find 'Reasoning retained before the stop.' -ByName | Out-Null
             Invoke 'Projects' -ByName
             Invoke 'New project' -ByName

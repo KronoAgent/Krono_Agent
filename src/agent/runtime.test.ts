@@ -21,6 +21,50 @@ function provider(responses: any[][]) {
 }
 const call = { type: 'tool_call', toolCall: { id: 'call-1', name: 'write_test', arguments: { value: 'ok' } } }
 describe('agent execution boundaries', () => {
+  it('checks a claimed local write against tool results and retries an explicit write request', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'krono-write-retry-'))
+    try {
+      const fake = provider([
+        [{ type: 'text', content: 'I will write it.\n\n[[FINAL]]\nSaved already.' }],
+        [{ type: 'tool_call', toolCall: { id: 'save', name: 'write_file', arguments: { path: 'proof.txt', content: 'saved' } } }],
+        [{ type: 'text', content: '[[FINAL]]\nThe file is saved.' }],
+      ])
+      const runtime = new AgentRuntime()
+      runtime.registerProvider({ ...fake.adapter, id: 'ollama' })
+      const final: string[] = []
+      for await (const chunk of runtime.execute([{ role: 'user', content: 'Use write_file to save proof.txt' }],
+        { mode: 'agent', permissions: 'project', providerId: 'ollama', modelId: 'test', projectDirs: [folder] }))
+        if (chunk.textPhase === 'final') final.push(chunk.content!)
+      expect(final).toEqual(['The file is saved.'])
+      expect(fake.requests[1].requiredTool).toBe('write_file')
+      expect(await readFile(join(folder, 'proof.txt'), 'utf8')).toBe('saved')
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+
+  it('labels only a declared final reply and announces immediate read tools before completing them', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'krono-workflow-test-'))
+    try {
+      await writeFile(join(folder, 'input.txt'), 'example')
+      const fake = provider([
+        [{ type: 'text', content: 'Checking the folder.' },
+          { type: 'tool_call', toolCall: { id: 'list', name: 'list_files', arguments: { path: '.' } } },
+          { type: 'tool_call', toolCall: { id: 'read', name: 'read_file', arguments: { path: 'input.txt' } } }],
+        [{ type: 'text', content: '[[FI' }, { type: 'text', content: 'NAL]]\n' }, { type: 'text', content: 'Finished.' }],
+      ])
+      const runtime = new AgentRuntime()
+      runtime.registerProvider(fake.adapter)
+      const timeline: string[] = []
+      for await (const chunk of runtime.execute([{ role: 'user', content: 'Check the folder' }],
+        { mode: 'agent', permissions: 'project', providerId: 'test', modelId: 'test', projectDirs: [folder],
+          emitToolActivity: call => timeline.push(call.id + ':' + (call.succeeded ?? 'in progress')) })) {
+        if (chunk.type === 'text') timeline.push((chunk.textPhase ?? 'work') + ':' + chunk.content)
+        if (chunk.type === 'thinking') timeline.push('thinking')
+      }
+      expect(timeline).toEqual(['thinking', 'work:Checking the folder.', 'list:in progress', 'read:in progress',
+        'list:true', 'read:true', 'thinking', 'final:Finished.'])
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+
   it('reports cancellation when the provider closes its stream without a final chunk', async () => {
     const controller = new AbortController()
     const runtime = new AgentRuntime()

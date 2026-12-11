@@ -15,7 +15,7 @@ public sealed partial class MainPage
     readonly HashSet<string> collapsedChatProjects = new(StringComparer.Ordinal);
     readonly HashSet<string> expandedChatProjects = new(StringComparer.Ordinal);
     KronoTextBox? chatSearchInput;
-    bool loadingChatHistory, chatArchiveOpen;
+    bool loadingChatHistory;
     readonly ObservableCollection<RailEntry> chatRailEntries = [];
     readonly Queue<RailEntry> disclosureQueue = new();
     bool processingDisclosures;
@@ -86,6 +86,8 @@ public sealed partial class MainPage
     MenuFlyout ChatActions(RailEntry chat, FrameworkElement anchor)
     {
         var menu = KronoDesign.CreateMenu();
+        menu.Opened += (_, _) => { chatMenusOpen++; chatHoverClose.Stop(); };
+        menu.Closed += (_, _) => { chatMenusOpen = Math.Max(0, chatMenusOpen - 1); QueueChatHoverClose(); };
         var pin = new MenuFlyoutItem { Text = chat.PinLabel, Visibility = chat.PinVisibility, Icon = new SymbolIcon(Symbol.Pin) };
         var rename = new MenuFlyoutItem { Text = "Rename chat…", Icon = new SymbolIcon(Symbol.Edit) };
         var archive = new MenuFlyoutItem { Text = chat.ArchiveLabel, Icon = new SymbolIcon(Symbol.Folder) };
@@ -99,7 +101,10 @@ public sealed partial class MainPage
                 try { await RenameChat(chat.Id); } catch (Exception error) { Error(error); }
             });
         };
-        archive.Click += async (_, _) => await ToggleChatArchive(chat);
+        archive.Click += (_, _) => {
+            menu.Hide();
+            DispatcherQueue.TryEnqueue(async () => await ToggleChatArchive(chat));
+        };
         move.Click += (_, _) => {
             menu.Hide();
             DispatcherQueue.TryEnqueue(() => {
@@ -223,9 +228,8 @@ public sealed partial class MainPage
 
     async Task ToggleDisclosure(RailEntry entry, int generation)
     {
-        bool HasChild(RailEntry row) => entry.Archived ? row.Kind == RailKind.Chat && row.Archived :
-            (row.Indented && row.ProjectId == entry.Id) || (row.Kind == RailKind.More && row.Id == entry.Id);
-        var collapsing = entry.Archived ? chatArchiveOpen : !collapsedChatProjects.Contains(entry.Id);
+        bool HasChild(RailEntry row) => (row.Indented && row.ProjectId == entry.Id) || (row.Kind == RailKind.More && row.Id == entry.Id);
+        var collapsing = !collapsedChatProjects.Contains(entry.Id);
         var animate = sidebarMotionSettings.AnimationsEnabled && chatList.IsLoaded;
         var rows = new Dictionary<RailEntry, double>(ReferenceEqualityComparer.Instance);
         if (animate) {
@@ -237,8 +241,7 @@ public sealed partial class MainPage
             if (collapsing && rows.Keys.Any(HasChild)) await Task.Delay(95);
         }
         if (generation != sessionGeneration) return;
-        if (entry.Archived) chatArchiveOpen = !collapsing;
-        else if (collapsing) collapsedChatProjects.Add(entry.Id);
+        if (collapsing) collapsedChatProjects.Add(entry.Id);
         else collapsedChatProjects.Remove(entry.Id);
         ReloadChats();
         if (!animate || !chatList.IsLoaded) return;
@@ -317,11 +320,12 @@ public sealed partial class MainPage
     async Task ToggleChatArchive(RailEntry chat)
     {
         var account = workspace.AccountId;
-        if (runId is not null || scheduledRun?.Chat == chat.Id) return;
+        bool Running() => (runId is not null || scheduledRun is not null) && activityChatId == chat.Id;
+        if (Running()) return;
         try {
             if (!chat.Archived && !await Confirm("Archive this chat?",
-                "You can restore the conversation from Archived.", "Move to archive")) return;
-            if (workspace.AccountId != account || runId is not null || scheduledRun?.Chat == chat.Id) return;
+                "You can restore the conversation in Settings → Conversations → Archived chats.", "Move to archive")) return;
+            if (workspace.AccountId != account || Running()) return;
             workspace.Execute("UPDATE chats SET archived=$p0, updated_at=$p1 WHERE id=$p2 AND deleted_at IS NULL",
                 chat.Archived ? 0 : 1, Workspace.Now, chat.Id);
             if (!chat.Archived && chatId == chat.Id) {
@@ -331,6 +335,37 @@ public sealed partial class MainPage
             }
             ReloadChats();
         } catch (Exception error) { Error(error); }
+    }
+
+    void AddArchivedChatSettings(StackPanel panel)
+    {
+        var list = new StackPanel { Spacing = 8 };
+        var archive = new KronoSection("Archived chats", list);
+        void Refresh()
+        {
+            list.Children.Clear();
+            foreach (var row in workspace.Query("""
+                SELECT id,name FROM chats WHERE account_id=$p0 AND archived=1 AND deleted_at IS NULL
+                AND NOT EXISTS(SELECT 1 FROM side_chats WHERE chat_id=chats.id) ORDER BY updated_at DESC
+                """, workspace.AccountId)) {
+                var id = row["id"]!.ToString();
+                var name = row["name"]!.ToString();
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                actions.Children.Add(Button("Open", () => OpenNormalChat(id)));
+                actions.Children.Add(Button("Restore", async () => { await ToggleChatArchive(new(RailKind.Chat, name, id, Archived: true)); Refresh(); }));
+                var delete = Button("Delete chat", async () => {
+                    try { await DeleteChat(id); Refresh(); } catch (Exception error) { Error(error); }
+                });
+                KronoDesign.MarkDestructive(delete);
+                actions.Children.Add(delete);
+                list.Children.Add(new StackPanel { Spacing = 4, Children = {
+                    new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, actions
+                } });
+            }
+            if (list.Children.Count == 0) list.Children.Add(new TextBlock { Text = "No archived chats." });
+        }
+        archive.Expanding += (_, _) => Refresh();
+        panel.Children.Add(archive);
     }
 
     List<JsonObject> ChatOrderRows()
@@ -387,11 +422,6 @@ public sealed partial class MainPage
         if (recent.Length > 0) {
             entries.Add(new(RailKind.Heading, "Recent"));
             entries.AddRange(recent.Select(row => Chat(row)));
-        }
-        var archived = rows.Where(Archived).ToArray();
-        if (archived.Length > 0) {
-            entries.Add(new(RailKind.Disclosure, "Archived", Archived: true, Expanded: chatArchiveOpen));
-            if (chatArchiveOpen) entries.AddRange(archived.Select(row => Chat(row)));
         }
 
         loadingChatHistory = true;

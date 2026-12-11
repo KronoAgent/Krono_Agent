@@ -77,6 +77,8 @@ export class CompatibleProvider implements ProviderAdapter {
     try {
       const stream = await this.client.chat.completions.create({ model: request.model, messages, stream: true,
         ...(request.tools?.length ? { tools: request.tools.map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } })) } : {}),
+        ...(request.requiredTool && (this.id === 'ollama' || this.id === 'local')
+          ? { tool_choice: { type: 'function' as const, function: { name: request.requiredTool } } } : {}),
         ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
       }, { signal: request.signal, timeout: 30 * 60 * 1000 })
       let finished = false

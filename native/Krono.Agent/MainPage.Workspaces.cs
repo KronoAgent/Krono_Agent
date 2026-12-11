@@ -21,7 +21,7 @@ public sealed partial class MainPage
 {
     sealed record RunFileChange(string Path, string Before, string After, bool Partial = false);
     sealed record RunCall(string Id, string Name, string? Target, bool? Succeeded, string? InputJson = null, string? Reasoning = null, bool Stopped = false, string? Narration = null);
-    sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null, int ResponseStart = 0);
+    sealed record RunSummary(string[] Actions, RunFileChange[] Changes, RunCall[]? Calls = null, long? WorkSeconds = null, LineChanges? Totals = null, int ResponseStart = 0, bool WorkExpanded = false);
     readonly Dictionary<string, RunFileChange> runChanges = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, RunCall> runCalls = new();
     readonly List<string> runActivityOrder = [];
@@ -130,7 +130,8 @@ public sealed partial class MainPage
     void SaveRunSummary(string messageId)
     {
         workspace.SetSetting("native.runSummary." + messageId,
-            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(), WorkSeconds, CurrentRunCounts())));
+            JsonSerializer.Serialize(new RunSummary([], runChanges.Values.ToArray(), runActivityOrder.Select(id => runCalls[id]).ToArray(),
+                WorkSeconds, CurrentRunCounts(), WorkExpanded: liveWorkSection?.IsExpanded == true)));
     }
 
     LineChanges CurrentRunCounts()
@@ -163,23 +164,25 @@ public sealed partial class MainPage
         if (id != runId && id != scheduledRun?.Id) return;
         if (type == "chunk") {
             var kind = data?["type"]?.ToString();
+            if (kind == "thinking") liveWork?.ShowThinking(true);
             if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
-                SetLiveAnswerStarted(false);
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
                     RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
                 } else {
                     SealRunNarration();
+                    SetLiveAnswerStarted(false);
                     thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
                     RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta));
                 }
+                liveWork?.ShowThinking(true);
             } else if (kind == "text" && !string.IsNullOrWhiteSpace(data?["content"]?.ToString())) {
                 thinkingEntry = null;
-                liveWork?.MarkModelOutput();
-                SetLiveAnswerStarted(true);
+                BeginStreamingText(data?["textPhase"]?.ToString());
             }
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
         if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
+            liveWork?.ShowThinking(false);
             var name = data["name"]?.ToString();
             var result = data["succeeded"]?.GetValue<bool>();
             var input = data["inputJson"]?.ToString();

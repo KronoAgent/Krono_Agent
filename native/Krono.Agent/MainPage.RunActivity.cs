@@ -18,6 +18,7 @@ public sealed partial class MainPage
     WorkView? liveWork;
     KronoSection? liveWorkSection;
     bool liveAnswerStarted;
+    bool workAutoCollapsed;
     bool workScrollQueued;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
     const string WorkspaceHome = "New window";
@@ -83,9 +84,8 @@ public sealed partial class MainPage
         liveWorkSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(liveWorkSection, "LiveWorkDetails");
         liveAnswerStarted = false;
+        workAutoCollapsed = false;
         liveTranscript.Children.Add(liveWorkSection);
-        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
-        liveTranscript.Children.Add(streaming);
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
         liveTranscript.Children.Add(liveChanges);
@@ -106,7 +106,27 @@ public sealed partial class MainPage
     {
         if (liveAnswerStarted == value || liveWorkSection is null) return;
         liveAnswerStarted = value;
-        liveWorkSection.IsExpanded = !value;
+        if (value) {
+            workAutoCollapsed = liveWorkSection.IsExpanded;
+            liveWorkSection.IsExpanded = false;
+        } else if (workAutoCollapsed) {
+            workAutoCollapsed = false;
+            liveWorkSection.IsExpanded = true;
+        }
+    }
+
+    void BeginStreamingText(string? phase)
+    {
+        var final = phase == "final" || (phase is null && liveAnswerStarted);
+        if (final != liveAnswerStarted) {
+            SealRunNarration();
+            SetLiveAnswerStarted(final);
+        }
+        liveWork?.ShowThinking(false);
+        if (streaming is not null || liveTranscript is null || liveWork is null) return;
+        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages, final ? 0 : 32);
+        var host = final ? liveTranscript : liveWork.LiveContent;
+        host.Children.Insert(host.Children.Count - 1, streaming);
     }
 
     FrameworkElement RenderRunNarration(string text)
@@ -124,11 +144,8 @@ public sealed partial class MainPage
         narrationOffset = responseBuffer.Length;
         if (!string.IsNullOrWhiteSpace(segment))
             RecordRunCall(new(Guid.NewGuid().ToString("N"), "", null, null, Narration: segment));
-        if (liveTranscript is null || streaming is null) return;
-        var index = liveTranscript.Children.IndexOf(streaming);
-        liveTranscript.Children.RemoveAt(index);
-        streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages);
-        liveTranscript.Children.Insert(index, streaming);
+        if (streaming?.Parent is Panel host) host.Children.Remove(streaming);
+        streaming = null;
         streamDirty = false;
     }
 
@@ -143,6 +160,7 @@ public sealed partial class MainPage
     void SaveStoppedRun(string chat, string responseModel, string reason)
     {
         StopUnfinishedWork();
+        if (!liveAnswerStarted) SealRunNarration();
         var response = responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset).Trim();
         var partial = response.Length > 0 ? response + "\n\n" : "";
         SaveRunSummary(workspace.AddMessage(chat, "assistant", partial + "_Run stopped._ " + reason, responseModel));
@@ -174,6 +192,7 @@ public sealed partial class MainPage
 
     string FinalizeRunResponse()
     {
+        if (!liveAnswerStarted) SealRunNarration();
         var result = SplitFinalReply(responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset).Trim());
         if (result.Narration is { } narration)
             RecordRunCall(new(Guid.NewGuid().ToString("N"), "", null, null, Narration: narration));
@@ -229,6 +248,7 @@ public sealed partial class MainPage
             body.Children.Add(view.LiveContent);
         };
         box.Children.Add(section);
+        section.IsExpanded = summary.WorkExpanded;
     }
 
     void AddChangeSummary(StackPanel box, RunSummary summary)
@@ -357,7 +377,8 @@ public sealed partial class MainPage
 
     sealed class WorkView
     {
-        readonly TextBlock waiting;
+        readonly FrameworkElement waiting;
+        readonly ProgressRing? spinner;
         readonly Dictionary<string, Action<RunCall>> refreshTools = new();
         readonly Dictionary<string, RunCall> entries = new();
         readonly Dictionary<string, TextBlock> openReasoning = new();
@@ -371,11 +392,22 @@ public sealed partial class MainPage
             this.live = live;
             this.projectDirectories = projectDirectories;
             this.renderNarration = renderNarration;
-            waiting = WorkCaption(live ? "Waiting for model activity…" : "No activity was reported by the model.");
+            if (live) {
+                spinner = new ProgressRing { Width = 15, Height = 15, IsActive = true, VerticalAlignment = VerticalAlignment.Center };
+                var caption = WorkCaption("Thinking…");
+                AutomationProperties.SetAutomationId(caption, "LiveThinking");
+                waiting = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children = { spinner, caption } };
+            } else waiting = WorkCaption("No activity was reported by the model.");
             LiveContent.Children.Add(waiting);
         }
 
-        internal void MarkModelOutput() => waiting.Visibility = Visibility.Collapsed;
+        internal void ShowThinking(bool show)
+        {
+            show &= !entries.Values.Any(call => call.Reasoning is null && call.Narration is null && call.Succeeded is null && !call.Stopped);
+            if (spinner is not null) spinner.IsActive = show;
+            waiting.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         internal void SetCall(RunCall call)
         {
@@ -383,7 +415,7 @@ public sealed partial class MainPage
             entries[call.Id] = call;
             if (call.Narration is { } narration) {
                 waiting.Visibility = Visibility.Collapsed;
-                if (first) LiveContent.Children.Add(renderNarration(narration));
+                if (first) LiveContent.Children.Insert(LiveContent.Children.Count - 1, renderNarration(narration));
                 return;
             }
             if (call.Reasoning is not null) {
@@ -398,6 +430,7 @@ public sealed partial class MainPage
 
             waiting.Visibility = Visibility.Collapsed;
             var status = WorkCaption(Status(call));
+            var shownAt = Stopwatch.GetTimestamp();
             status.Margin = new Thickness(6, 0, 8, 0);
 
             var details = new StackPanel { Spacing = 6 };
@@ -407,10 +440,18 @@ public sealed partial class MainPage
             Button? copy = null;
             void RefreshTool(RunCall current) {
                 row.SetTitle(CallTitle(current));
-                status.Text = Status(current);
+                if (live && current.Succeeded is not null && Stopwatch.GetElapsedTime(shownAt) < TimeSpan.FromMilliseconds(150))
+                    _ = FinishStatus(current);
+                else status.Text = Status(current);
                 if (code is not null) code.Text = current.InputJson ?? (live && !current.Stopped && current.Succeeded is null
                     ? "Waiting for tool input…" : "No complete JSON input was received for this call.");
                 if (copy is not null) copy.IsEnabled = current.InputJson is not null;
+            }
+            async Task FinishStatus(RunCall current)
+            {
+                var remaining = TimeSpan.FromMilliseconds(150) - Stopwatch.GetElapsedTime(shownAt);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
+                if (entries[current.Id] == current) status.Text = Status(current);
             }
             refreshTools.Add(call.Id, RefreshTool);
             row.Expanding += (_, _) => {
@@ -439,12 +480,12 @@ public sealed partial class MainPage
                 details.Children.Add(new ScrollViewer { Content = code, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
                 RefreshTool(entries[call.Id]);
             };
-            LiveContent.Children.Add(row);
+            LiveContent.Children.Insert(LiveContent.Children.Count - 1, row);
         }
 
         void AddReasoning(string id)
         {
-            waiting.Visibility = Visibility.Collapsed;
+            if (!live) waiting.Visibility = Visibility.Collapsed;
             var body = new StackPanel();
             var row = new KronoSection("Reasoning", body, compact: true);
             AutomationProperties.SetAutomationId(row, "ModelReasoningBlock");
@@ -456,7 +497,7 @@ public sealed partial class MainPage
                 openReasoning.Add(id, text);
                 body.Children.Add(live ? text : new ScrollViewer { Content = text, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             };
-            LiveContent.Children.Add(row);
+            LiveContent.Children.Insert(LiveContent.Children.Count - 1, row);
             row.IsExpanded = true;
         }
 

@@ -25,7 +25,7 @@ public sealed partial class MainPage : Page
     string? activityChatId;
     string provider = "openai", model = "", mode = "agent", permissions = "ask";
     readonly ListView chatList = new() { Width = 220, SelectionMode = ListViewSelectionMode.Single };
-    readonly StackPanel messages = new() { Spacing = 20, MaxWidth = 850, HorizontalAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
+    readonly StackPanel messages = new() { Spacing = 16, MaxWidth = 1250, HorizontalAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
     readonly Grid welcomeChat = new() { ColumnSpacing = 12, MaxWidth = 520, Margin = new Thickness(20, 0, 20, 132),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     readonly Image welcomeLogo = new() { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
@@ -336,6 +336,7 @@ public sealed partial class MainPage : Page
         else if (ReferenceEquals(args.InvokedItemContainer, UpdateButton)) UpdateAction();
         else if (activeSection != "settings" && !sectionChangedThisDispatch && args.InvokedItemContainer?.Tag as string == activeSection &&
             ContextBody.Content is not null) {
+            if (activeSection == "chats" && chatButtonHovered) return;
             contextOpen = !contextOpen;
             RefreshContextVisibility();
         }
@@ -359,6 +360,8 @@ public sealed partial class MainPage : Page
         try {
             var section = item.Tag as string;
             if (section != activeSection) {
+                chatHoverClose.Stop();
+                chatHoverSession = false;
                 activeSection = section ?? "";
                 contextOpen = true;
                 sectionChangedThisDispatch = true;
@@ -406,7 +409,6 @@ public sealed partial class MainPage : Page
             chatList.IsEnabled = true; RefreshComposerAction();
             collapsedChatProjects.Clear();
             expandedChatProjects.Clear();
-            chatArchiveOpen = false;
             if (chatSearchInput is not null) chatSearchInput.Text = "";
             ResetRenderedChat(); composer.Text = ""; offlineStatus.Visibility = Visibility.Collapsed;
             UpdateToolsLauncher(false);
@@ -856,7 +858,7 @@ public sealed partial class MainPage : Page
             if (files.Any(file => file.Text is null && (provider != "openai" || file.MediaType is null)) &&
                 (mode is "chat" or "plan" || !ProviderToolsEnabled))
                 throw new InvalidOperationException("Use Agent mode with tools to work with unsupported files, or choose an OpenAI model for supported documents and images.");
-            var title = string.IsNullOrWhiteSpace(composer.Text) ? "Attached files" : composer.Text;
+            var title = string.IsNullOrWhiteSpace(composer.Text) ? string.Join(", ", files.Select(file => file.Name)) : composer.Text;
             var text = TextAttachment.Compose(composer.Text, files.Select(file => file.Text).OfType<TextAttachment>().ToArray());
             foreach (var file in files.Where(file => file.Text is null))
                 text += (text.Length == 0 ? "" : "\n\n") + "[Attached file: " + file.Name + "]";
@@ -873,8 +875,12 @@ public sealed partial class MainPage : Page
             var messageId = workspace.AddMessage(chatId, "user", text, attachmentDisplay: display);
             NativeMarkdown.Clear(composer); ClearAttachments();
             var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
-            var provisionalName = title[..Math.Min(42, title.Length)];
-            var autoTitle = firstMessage && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
+            var normalizedTitle = System.Text.RegularExpressions.Regex.Replace(title.Trim(), @"\s+", " ");
+            var titleElements = new System.Globalization.StringInfo(normalizedTitle);
+            var provisionalName = normalizedTitle.Length == 0 ? "Conversation" :
+                titleElements.SubstringByTextElements(0, Math.Min(56, titleElements.LengthInTextElements));
+            var unnamed = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString() is null or "" or "New chat";
+            var autoTitle = (firstMessage || unnamed) && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
             if (autoTitle) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", provisionalName, chatId);
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
@@ -900,13 +906,14 @@ public sealed partial class MainPage : Page
             var titleEndpoint = ProviderEndpoint;
             await activeWorker.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
+            var titleContext = responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset);
             var answer = FinalizeRunResponse();
             var answerId = workspace.AddMessage(runChat, "assistant", answer, responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
-            if (autoTitle && answer.Length > 0)
+            if (autoTitle)
                 _ = GenerateChatTitle(activeWorker, generation, runChat, provisionalName, titleProvider, responseModel,
-                    titleEndpoint, apiKey, title, answer);
+                    titleEndpoint, apiKey, title, answer.Length > 0 ? answer : titleContext);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
@@ -1310,6 +1317,7 @@ public sealed partial class MainPage : Page
         panel.Children.Add(projectOrder);
         AddNewChatProjectSettings(panel);
         AddNewProjectDefaults(panel);
+        AddArchivedChatSettings(panel);
         AddAgentSoundSettings(AddCategory("Notifications"));
         AddCategory("Plugins");
         AddUpdateSettings(AddCategory("Updates"));

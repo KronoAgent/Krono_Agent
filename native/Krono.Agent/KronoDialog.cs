@@ -36,6 +36,8 @@ internal sealed class KronoDialog : ContentDialog
             var overlay = VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot)
                 .Select(popup => popup.Child).OfType<Rectangle>().FirstOrDefault();
             if (overlay is not null) {
+                if (ActualTheme == ElementTheme.Dark && !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+                    overlay.Fill = KronoDesign.ThemeBrush("ContentDialogSmokeFill", ElementTheme.Dark);
                 PointerEventHandler dismiss = DismissFromOverlay;
                 overlay.AddHandler(UIElement.PointerReleasedEvent, dismiss, true);
                 Closed += DetachOverlay;

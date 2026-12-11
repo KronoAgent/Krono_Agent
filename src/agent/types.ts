@@ -53,6 +53,7 @@ export interface ModelCapabilities {
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface CompletionRequest {
+  requiredTool?: string
   model: string
   messages: Message[]
   tools?: Tool[]
@@ -81,7 +82,8 @@ export interface Tool {
 }
 
 export interface CompletionChunk {
-  type: 'text' | 'reasoning' | 'tool_call_start' | 'tool_call' | 'done' | 'error' | 'provider_state'
+  type: 'text' | 'reasoning' | 'thinking' | 'tool_call_start' | 'tool_call' | 'done' | 'error' | 'provider_state'
+  textPhase?: 'commentary' | 'final'
   content?: string
   providerState?: Record<string, unknown>
   toolCall?: ToolCall

@@ -56,7 +56,7 @@ describe('OpenAI-compatible providers over real HTTP', () => {
     const runtime = new AgentRuntime(); runtime.registerProvider(provider)
     const result: CompletionChunk[] = []
     for await (const chunk of runtime.execute([{ role: 'user', content: 'Hi' }], { providerId: 'ollama', modelId: 'local-model', mode: 'agent', permissions: 'full', toolsEnabled: false })) result.push(chunk)
-    expect(result[0].content).toBe('Local reply')
+    expect(result.find(chunk => chunk.type === 'text')?.content).toBe('Local reply')
     expect(requests[0].tools).toBeUndefined()
     expect(JSON.stringify(requests[0].messages)).toContain('Tool calling is disabled')
   })

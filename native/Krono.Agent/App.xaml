@@ -22,6 +22,7 @@
             </ResourceDictionary.MergedDictionaries>
             <ResourceDictionary.ThemeDictionaries>
                 <ColorPaletteResources x:Key="Default" Accent="#51BB82">
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#99000000" />
                     <SolidColorBrush x:Key="KronoBackground" Color="#10151D" />
                     <SolidColorBrush x:Key="KronoSidebar" Color="#141B24" />
                     <SolidColorBrush x:Key="KronoContextRail" Color="#1A2430" />
@@ -68,6 +69,7 @@
                     <SolidColorBrush x:Key="KronoBackground" Color="#F2F5F7" />
                     <SolidColorBrush x:Key="KronoSidebar" Color="#E7EEF0" />
                     <SolidColorBrush x:Key="KronoContextRail" Color="#DCE7E8" />
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#66000000" />
                     <SolidColorBrush x:Key="KronoSurface" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KronoInputFace" Color="#F7FAF9"/>
                     <StaticResource x:Key="TabViewItemHeaderBackground" ResourceKey="KronoSidebar" />
