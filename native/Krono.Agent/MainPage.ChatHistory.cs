@@ -106,8 +106,11 @@ public sealed partial class MainPage
                 try { ShowChatProjectPicker(anchor, chat.Id); } catch (Exception error) { Error(error); }
             });
         };
-        delete.Click += async (_, _) => {
-            try { await DeleteChat(chat.Id); } catch (Exception error) { Error(error); }
+        delete.Click += (_, _) => {
+            menu.Hide();
+            DispatcherQueue.TryEnqueue(async () => {
+                try { await DeleteChat(chat.Id); } catch (Exception error) { Error(error); }
+            });
         };
         menu.Items.Add(pin);
         menu.Items.Add(rename);

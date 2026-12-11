@@ -1051,11 +1051,32 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'error-detail-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'error-detail-ui', 'delete-chat-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'delete-chat-ui') {
+            Invoke-RestMethod -Method Post ($Fixture + '/seed-delete-chat') | Out-Null
+            SelectNav 'Settings'
+            SelectNav 'Chats'
+            Find 'Chat deletion fixture' -ByName | Out-Null
+            Invoke 'Chat actions' -ByName
+            Invoke 'Delete chat' -ByName
+            Find 'Delete this chat?' -ByName | Out-Null
+            Invoke 'Cancel' -ByName
+            Find 'Chat deletion fixture' -ByName | Out-Null
+            Invoke 'Chat actions' -ByName
+            Invoke 'Delete chat' -ByName
+            Find 'Delete this chat?' -ByName | Out-Null
+            Invoke 'Delete chat' -ByName
+            SelectNav 'Settings'
+            SelectNav 'Chats'
+            $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat deletion fixture')
+            if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) { throw 'Deleted chat returned after reloading' }
+            Write-Output 'NATIVE_SMOKE_PASS: chat deletion can be cancelled and confirmed'
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -eq 'error-detail-ui') {
             SelectNav 'Settings'
             SelectSettingsCategory 'Appearance'

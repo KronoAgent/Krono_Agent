@@ -108,6 +108,14 @@ const server = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
     response.end(JSON.stringify({ project }))
   }
+  else if (request.url === '/seed-delete-chat' && request.method === 'POST') {
+    fixtureDb(db => {
+      const now = Date.now()
+      db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at) VALUES(?,?,?,?,?)')
+        .run('delete-proof', '33333333-3333-4333-8333-333333333333', 'Chat deletion fixture', now, now)
+    })
+    response.end('ok')
+  }
   else if (request.url === '/seed-project-order-chats' && request.method === 'POST') {
     fixtureDb(db => {
       const project = db.prepare("SELECT id,account_id FROM projects WHERE name='Alpha project'").get()

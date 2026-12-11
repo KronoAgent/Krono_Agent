@@ -697,13 +697,14 @@ public sealed partial class MainPage : Page
     async Task DeleteChat(string id)
     {
         var account = workspace.AccountId;
-        if (runId is not null || scheduledRun?.Chat == id) return;
+        bool Running() => (runId is not null || scheduledRun is not null) && activityChatId == id;
+        if (Running()) { ShowNotice("Stop the active run before deleting this chat.", success: false); return; }
         if (!await Confirm("Delete this chat?", "This conversation will be removed from your history.", "Delete chat", destructive: true)) return;
-        if (workspace.AccountId != account || runId is not null || scheduledRun?.Chat == id) return;
-        workspace.Execute("UPDATE chats SET deleted_at=$p0 WHERE id=$p1", Workspace.Now, id);
-        if (chatId == id) chatId = null;
-        ReloadChats();
-        LoadChat();
+        if (workspace.AccountId != account) return;
+        if (Running()) { ShowNotice("Stop the active run before deleting this chat.", success: false); return; }
+        workspace.Execute("UPDATE chats SET deleted_at=$p0,updated_at=$p0 WHERE id=$p1 AND account_id=$p2 AND deleted_at IS NULL", Workspace.Now, id, account);
+        if (chatId == id) OpenDraft(draftProject);
+        else ReloadChats();
     }
 
     static Button HistoryAction(string name, FrameworkElement icon, Action action)
