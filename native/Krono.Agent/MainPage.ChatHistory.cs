@@ -86,8 +86,7 @@ public sealed partial class MainPage
     MenuFlyout ChatActions(RailEntry chat, FrameworkElement anchor)
     {
         var menu = KronoDesign.CreateMenu();
-        menu.Opened += (_, _) => { chatMenusOpen++; chatHoverClose.Stop(); };
-        menu.Closed += (_, _) => { chatMenusOpen = Math.Max(0, chatMenusOpen - 1); QueueChatHoverClose(); };
+        TrackSidebarMenu(menu);
         var pin = new MenuFlyoutItem { Text = chat.PinLabel, Visibility = chat.PinVisibility, Icon = new SymbolIcon(Symbol.Pin) };
         var rename = new MenuFlyoutItem { Text = "Rename chat…", Icon = new SymbolIcon(Symbol.Edit) };
         var archive = new MenuFlyoutItem { Text = chat.ArchiveLabel, Icon = new SymbolIcon(Symbol.Folder) };
@@ -326,8 +325,11 @@ public sealed partial class MainPage
             if (!chat.Archived && !await Confirm("Archive this chat?",
                 "You can restore the conversation in Settings → Conversations → Archived chats.", "Move to archive")) return;
             if (workspace.AccountId != account || Running()) return;
-            workspace.Execute("UPDATE chats SET archived=$p0, updated_at=$p1 WHERE id=$p2 AND deleted_at IS NULL",
-                chat.Archived ? 0 : 1, Workspace.Now, chat.Id);
+            var now = Workspace.Now;
+            if (workspace.Execute("""
+                UPDATE chats SET archived=$p0, archived_at=$p1, updated_at=$p2
+                WHERE id=$p3 AND account_id=$p4 AND deleted_at IS NULL AND archived<>$p0
+                """, chat.Archived ? 0 : 1, chat.Archived ? null : now, now, chat.Id, account) == 0) return;
             if (!chat.Archived && chatId == chat.Id) {
                 chatId = null;
                 draftProject = null;
@@ -335,37 +337,6 @@ public sealed partial class MainPage
             }
             ReloadChats();
         } catch (Exception error) { Error(error); }
-    }
-
-    void AddArchivedChatSettings(StackPanel panel)
-    {
-        var list = new StackPanel { Spacing = 8 };
-        var archive = new KronoSection("Archived chats", list);
-        void Refresh()
-        {
-            list.Children.Clear();
-            foreach (var row in workspace.Query("""
-                SELECT id,name FROM chats WHERE account_id=$p0 AND archived=1 AND deleted_at IS NULL
-                AND NOT EXISTS(SELECT 1 FROM side_chats WHERE chat_id=chats.id) ORDER BY updated_at DESC
-                """, workspace.AccountId)) {
-                var id = row["id"]!.ToString();
-                var name = row["name"]!.ToString();
-                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                actions.Children.Add(Button("Open", () => OpenNormalChat(id)));
-                actions.Children.Add(Button("Restore", async () => { await ToggleChatArchive(new(RailKind.Chat, name, id, Archived: true)); Refresh(); }));
-                var delete = Button("Delete chat", async () => {
-                    try { await DeleteChat(id); Refresh(); } catch (Exception error) { Error(error); }
-                });
-                KronoDesign.MarkDestructive(delete);
-                actions.Children.Add(delete);
-                list.Children.Add(new StackPanel { Spacing = 4, Children = {
-                    new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, actions
-                } });
-            }
-            if (list.Children.Count == 0) list.Children.Add(new TextBlock { Text = "No archived chats." });
-        }
-        archive.Expanding += (_, _) => Refresh();
-        panel.Children.Add(archive);
     }
 
     List<JsonObject> ChatOrderRows()

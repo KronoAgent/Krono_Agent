@@ -179,6 +179,7 @@ public sealed partial class MainPage
             var item = Button(task.Name, () => ShowSchedules(task.Id));
             item.HorizontalAlignment = HorizontalAlignment.Stretch;
             var menu = KronoDesign.CreateMenu();
+            TrackSidebarMenu(menu);
             var edit = new MenuFlyoutItem { Text = "Edit task" };
             edit.Click += (_, _) => ShowSchedules(task.Id, true);
             menu.Items.Add(edit);

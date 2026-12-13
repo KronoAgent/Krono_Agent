@@ -169,7 +169,13 @@ public sealed partial class Workspace
         var keyField = table.Key;
         if (table.Name == "game_saves") { fields.Add("id"); args.Add("native-v1:" + id); keyField = "id"; }
         if (table.Name != "messages") { fields.Add("account_id"); args.Add(AccountId); }
-        var updates = fields.Where(field => field != keyField && field != "account_id").Select(field => field + "=excluded." + field);
+        if (table.Name == "chats") {
+            fields.Add("archived_at");
+            args.Add(row["archived"]!.GetValue<bool>() ? row["updated_at"]!.GetValue<long>() : null);
+        }
+        var updates = fields.Where(field => field != keyField && field != "account_id").Select(field => field == "archived_at"
+            ? "archived_at=CASE WHEN excluded.archived=1 THEN COALESCE(chats.archived_at,excluded.archived_at) END"
+            : field + "=excluded." + field);
         Execute($"INSERT INTO {table.Name}({string.Join(',', fields)}) VALUES({string.Join(',', fields.Select((_, i) => "$p" + i))}) ON CONFLICT({keyField}) DO UPDATE SET {string.Join(',', updates)}", args.ToArray());
     }
     void RemoveLocalSyncRow(SyncTable table, string id)

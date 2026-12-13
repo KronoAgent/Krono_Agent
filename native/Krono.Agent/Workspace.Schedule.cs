@@ -137,8 +137,7 @@ public sealed partial class Workspace
                 Execute("INSERT INTO scheduled_runs(id,task_id,due_at,started_at,heartbeat_at,finished_at,state,error) VALUES($p0,$p1,$p2,$p3,$p3,$p3,'failed','The task project no longer exists.')", runId, task.Id, task.NextRun, now);
                 Execute("COMMIT"); return null;
             }
-            var chat = task.Chat ?? CreateChat(project);
-            if (task.Chat is null) Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Scheduled · " + task.Name, chat);
+            var chat = task.Chat ?? CreateChat(project, "Scheduled · " + task.Name);
             AddMessage(chat, "user", task.Prompt);
             var run = new ScheduledRun(runId, task, chat);
             Execute("INSERT INTO scheduled_runs(id,task_id,due_at,started_at,heartbeat_at,state,chat_id) VALUES($p0,$p1,$p2,$p3,$p3,'running',$p4)", run.Id, task.Id, task.NextRun, now, chat);

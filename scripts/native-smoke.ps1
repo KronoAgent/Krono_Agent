@@ -104,6 +104,22 @@ public static class KronoWindowCapture {
     static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, [In, Out] int[] info, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr ProbeMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+    public static System.Threading.Tasks.Task<double[]> ObserveUiLatency(IntPtr window) {
+        return System.Threading.Tasks.Task.Run(() => {
+            var elapsed = new System.Collections.Generic.List<double>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 4000) {
+                var before = clock.Elapsed.TotalMilliseconds;
+                IntPtr result;
+                ProbeMessage(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 250, out result);
+                elapsed.Add(clock.Elapsed.TotalMilliseconds - before);
+                System.Threading.Thread.Sleep(12);
+            }
+            return elapsed.ToArray();
+        });
+    }
     public static bool HasHalfScreenMinimumWidth(IntPtr window) {
         var monitor = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
         if (!GetMonitorInfo(MonitorFromWindow(window, 2), ref monitor)) return false;
@@ -1060,11 +1076,41 @@ public static class PluginFixture {
             Find 'EmailInput' | Out-Null
         }
     }
-    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'error-detail-ui', 'delete-chat-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
+    if ($env:KRONO_SMOKE_SCOPE -in @('workspace-ui', 'runtime-workspaces', 'games-lifecycle', 'tray-lifecycle', 'arcade-ui', 'attachment-ui', 'chat-activity-ui', 'stream-polish-ui', 'write-stop-ui', 'error-detail-ui', 'delete-chat-ui', 'navigation-timing-ui', 'menus-ui', 'settings-ui', 'visual-ui', 'navigation-ui', 'title-navigation-ui', 'mixed-model-ui', 'models-focus-scroll-ui', 'tooltip-input-ui', 'dropdown-ui', 'plugins-ui', 'local-model-ui', 'model-recovery-ui', 'markdown-ui', 'browser-feedback', 'plugins-layout', 'plugins-install-ui', 'appearance-layout', 'dropdown-empty-ui', 'desktop-notices', 'project-list-ui', 'project-draft-ui')) {
         SetValue 'EmailInput' 'native-fixture@example.com'
         SetValue 'PasswordInput' 'fixture-password'
         Invoke 'LoginButton'
         Find 'Sign out' -ByName | Out-Null
+        if ($env:KRONO_SMOKE_SCOPE -eq 'navigation-timing-ui') {
+            WaitForBounds 'Composer' | Out-Null
+            $closeClock = [Diagnostics.Stopwatch]::StartNew()
+            if (!$script:process.CloseMainWindow()) { throw 'Could not request fixture close' }
+            if (!$script:process.WaitForExit(5000)) { throw 'Responsive close did not exit' }
+            $closeClock.Stop()
+            if ($script:process.ExitCode -ne 0) { throw ("Fixture close crashed after {0} ms with code 0x{1:X8}" -f $closeClock.ElapsedMilliseconds, $script:process.ExitCode) }
+            $startupClock = [Diagnostics.Stopwatch]::StartNew()
+            Launch
+            Find 'Composer' | Out-Null
+            $startupClock.Stop()
+            $samplesTask = [KronoWindowCapture]::ObserveUiLatency($script:process.MainWindowHandle)
+            $path = foreach ($entry in @(@('Settings', 'SettingsCategories'), @('Scheduled tasks', 'ScheduleEnabled'), @('Chats', 'Composer'))) {
+                $element = Find $entry[0] -ByName
+                @{ selector = $element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern); target = $entry[1] }
+            }
+            $switches = [Diagnostics.Stopwatch]::StartNew()
+            for ($repeat = 0; $repeat -lt 8; $repeat++) {
+                foreach ($section in $path) {
+                    $section.selector.Select()
+                    Find $section.target | Out-Null
+                }
+            }
+            $switches.Stop()
+            $samples = @($samplesTask.GetAwaiter().GetResult() | Sort-Object)
+            $p95 = $samples[[Math]::Min($samples.Count - 1, [int][Math]::Floor($samples.Count * 0.95))]
+            Write-Output ("NATIVE_TIMING startup-ms={0} close-ms={1} navigation-24-ms={2} ui-p95-ms={3:F1} ui-max-ms={4:F1} samples={5}" -f
+                $startupClock.ElapsedMilliseconds, $closeClock.ElapsedMilliseconds, $switches.ElapsedMilliseconds, $p95, $samples[-1], $samples.Count)
+            return
+        }
         if ($env:KRONO_SMOKE_SCOPE -eq 'delete-chat-ui') {
             Invoke-RestMethod -Method Post ($Fixture + '/seed-delete-chat') | Out-Null
             SelectNav 'Settings'
@@ -1086,45 +1132,45 @@ public static class PluginFixture {
             SelectNav 'Chats'
             $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat deletion fixture')
             if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) { throw 'Deleted chat returned after reloading' }
-            $archived = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Archived chat fixture')
+            $archiveName = 'Archived chat fixture with its complete long name in the archive'
+            $archived = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $archiveName)
             if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $archived)) { throw 'An archived chat appeared in the regular rail' }
             SelectNav 'Settings'
             SelectSettingsCategory 'Conversations'
-            $archiveSection = Find 'Archived chats' -ByName
-            $archiveSection.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-            Find 'Archived chat fixture' -ByName | Out-Null
-            $restore = $archiveSection.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            Invoke 'OpenArchivedChats'
+            Find 'ArchivedChatsHeading' | Out-Null
+            Find 'Archive test project' -ByName | Out-Null
+            $emptyProject = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Project without archived chats')
+            if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $emptyProject)) { throw 'Archive showed a project with no archived chats' }
+            $archivedRow = Find 'ArchivedChat-archive-proof'
+            if ($archivedRow.Current.Name -ne $archiveName) { throw 'Archive did not show the full chat name' }
+            Capture 'native-archive-projects.png'
+            $restore = $archivedRow.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Restore'))
             $restore.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Find 'Expired archive fixture' -ByName | Out-Null
+            Invoke 'Back to Conversations' -ByName
+            SelectChoice 'ArchiveRetention' 'After 30 days'
+            $proof = Invoke-RestMethod ($Fixture + '/archive-proof')
+            if (!(($proof | Where-Object id -eq 'archive-expired').deleted_at)) { throw 'The old archived chat did not expire by its archive time' }
+            if (($proof | Where-Object id -eq 'archive-proof').archived -ne 0 -or ($proof | Where-Object id -eq 'archive-proof').deleted_at) {
+                throw 'Restoring a chat did not remove it from retention'
+            }
+            CloseApp
+            Launch
+            Find 'A title recovered from this first message' -ByName | Out-Null
+            SelectNav 'Settings'
+            SelectSettingsCategory 'Diagnostics'
+            $logWidth = (WaitForBounds 'DiagnosticLogContents').Width
+            $pageWidth = (WaitForBounds 'DiagnosticsPageScroll').Width
+            if ($logWidth -lt $pageWidth * 0.90) { throw "Diagnostic log width $logWidth is too small for a $pageWidth viewport" }
             SelectNav 'Chats'
-            $restored = Find 'Archived chat fixture' -ByName
-            if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not activate the chat rail fixture' }
-            Start-Sleep -Milliseconds 180
-            if ([KronoWindowCapture]::GetForegroundWindow() -ne $script:process.MainWindowHandle) { throw 'Chat rail fixture was not in the foreground' }
-            $navBounds = (Find 'Nav-chats').Current.BoundingRectangle
-            function HoverAt($x, $y) {
-                [KronoWindowCapture]::SetPhysicalCursorPos([int]$x, [int]$y) | Out-Null
-                [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
-                Start-Sleep -Milliseconds 280
-            }
-            HoverAt ($navBounds.Left + $navBounds.Width / 2) ($navBounds.Top + $navBounds.Height / 2)
-            $railBounds = $restored.Current.BoundingRectangle
-            $openComposer = (Find 'Composer').Current.BoundingRectangle
-            HoverAt ($railBounds.Left + 35) ($railBounds.Top + $railBounds.Height / 2)
-            if ((Find 'Composer').Current.BoundingRectangle.Left -lt $openComposer.Left - 10) {
-                throw 'The chat rail hid while the pointer moved into it'
-            }
-            HoverAt ($openComposer.Left + $openComposer.Width / 2) ($openComposer.Top + $openComposer.Height / 2)
-            Start-Sleep -Milliseconds 250
-            if ((Find 'Composer').Current.BoundingRectangle.Left -gt $openComposer.Left - 100) {
-                Capture 'chat-hover-stayed-open.png' -Screen
-                throw 'The chat rail remained open after hover ended'
-            }
-            HoverAt ($navBounds.Left + $navBounds.Width / 2) ($navBounds.Top + $navBounds.Height / 2)
-            if ((Find 'Composer').Current.BoundingRectangle.Left -lt $openComposer.Left - 10) {
-                throw 'Hovering Chats did not reopen the chat rail'
-            }
-            Write-Output 'NATIVE_SMOKE_PASS: chat deletion, archive management and chat rail hover'
+            WaitForBounds 'Composer' | Out-Null
+            if ((Find 'ContextRailScroll').Current.ItemStatus -ne 'Open') { throw 'Chats did not keep its sidebar open after navigation' }
+            SelectNav 'Scheduled tasks'
+            Find '+ New task' -ByName | Out-Null
+            if ((Find 'ContextRailScroll').Current.ItemStatus -ne 'Open') { throw 'Scheduled tasks did not keep its sidebar open after navigation' }
+            Write-Output 'NATIVE_SMOKE_PASS: grouped archive, expiry, name recovery, full-width logs and sidebar navigation'
             return
         }
         if ($env:KRONO_SMOKE_SCOPE -eq 'error-detail-ui') {

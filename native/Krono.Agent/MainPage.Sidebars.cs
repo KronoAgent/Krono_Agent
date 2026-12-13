@@ -14,61 +14,95 @@ public sealed partial class MainPage
     FrameworkElement? chatHistory;
     string activeSection = "chats";
     bool sectionChangedThisDispatch;
-    bool contextOpen = true;
+    bool contextPinned = true, contextHovered;
     bool contextVisible;
     int contextTransition;
     bool clearContextWhenHidden;
-    bool chatButtonHovered, chatRailHovered, chatHoverSession;
-    int chatMenusOpen;
-    readonly DispatcherTimer chatHoverClose = new() { Interval = TimeSpan.FromMilliseconds(160) };
+    NavigationViewItem? previewButton;
+    bool suppressPreviewUntilExit;
+    int contextMenusOpen;
     readonly UISettings sidebarMotionSettings = new();
 
-    void QueueChatHoverClose()
+    static bool HasHoverSidebar(string? section) => section is "chats" or "schedule" or "projects";
+
+    static bool IsMouse(PointerRoutedEventArgs args) => args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse;
+
+    void InitializeSidebarHover(NavigationViewItem button)
     {
-        if (chatHoverSession && !chatButtonHovered && !chatRailHovered && chatMenusOpen == 0 && !chatHoverClose.IsEnabled)
-            chatHoverClose.Start();
+        uint? togglePointer = null;
+        button.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) => {
+            if (args.GetCurrentPoint(button).Properties.IsLeftButtonPressed && CanToggle(button))
+                togglePointer = args.Pointer.PointerId;
+        }), true);
+        button.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, args) => {
+            var point = args.GetCurrentPoint(button);
+            var pressedHere = togglePointer == args.Pointer.PointerId;
+            togglePointer = null;
+            if (pressedHere && CanToggle(button) && point.Position.X >= 0 && point.Position.X < button.ActualWidth &&
+                point.Position.Y >= 0 && point.Position.Y < button.ActualHeight)
+                ToggleSidebar(IsMouse(args));
+        }), true);
+        button.PointerCanceled += (_, _) => togglePointer = null;
+        button.AddHandler(KeyUpEvent, new KeyEventHandler((_, args) => {
+            if (CanToggle(button) && args.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space) {
+                ToggleSidebar(false);
+                args.Handled = true;
+            }
+        }), true);
+        button.AddHandler(PointerEnteredEvent, new PointerEventHandler((_, args) => {
+            if (!IsMouse(args) || contextPinned || suppressPreviewUntilExit || contextHovered ||
+                activeSection != button.Tag as string || !ReferenceEquals(Nav.SelectedItem, button) ||
+                workspace.AccountId.Length == 0 || clearContextWhenHidden || ContextBody.Content is null) return;
+            previewButton = button;
+            contextHovered = true;
+            RefreshContextVisibility();
+        }), true);
+        button.AddHandler(PointerExitedEvent, new PointerEventHandler((_, args) => {
+            if (IsMouse(args) && activeSection == button.Tag as string) suppressPreviewUntilExit = false;
+        }), true);
     }
 
-    void InitializeChatHover(NavigationViewItem button)
+    bool CanToggle(NavigationViewItem button) => !sectionChangedThisDispatch &&
+        ReferenceEquals(Nav.SelectedItem, button) && activeSection == button.Tag as string &&
+        !clearContextWhenHidden && ContextBody.Content is not null;
+
+    void ToggleSidebar(bool mouse)
     {
-        chatHoverClose.Tick += (_, _) => {
-            chatHoverClose.Stop();
-            if (activeSection != "chats" || chatButtonHovered || chatRailHovered || chatMenusOpen != 0) return;
-            chatHoverSession = false;
-            contextOpen = false;
-            RefreshContextVisibility();
+        contextPinned = !contextPinned;
+        contextHovered = false;
+        previewButton = null;
+        suppressPreviewUntilExit = mouse && !contextPinned;
+        RefreshContextVisibility();
+    }
+
+    void CheckSidebarHover(PointerRoutedEventArgs args)
+    {
+        if (!IsMouse(args) || !contextHovered || contextMenusOpen > 0 || previewButton is not { } button) return;
+        var rail = args.GetCurrentPoint(ContextViewport).Position;
+        if (rail.X >= 0 && rail.X < ContextViewport.Width && rail.Y >= 0 && rail.Y < ContextViewport.ActualHeight) return;
+        var nav = args.GetCurrentPoint(button).Position;
+        // The navigation item has a small margin before the rail. Treat that strip as part of the route between them.
+        if (nav.X >= 0 && rail.X < 0 && nav.Y >= 0 && nav.Y < button.ActualHeight) return;
+        CloseSidebarPreview();
+    }
+
+    void CloseSidebarPreview()
+    {
+        if (!contextHovered) return;
+        contextHovered = false;
+        previewButton = null;
+        RefreshContextVisibility();
+    }
+
+    void TrackSidebarMenu(MenuFlyout menu)
+    {
+        menu.Opened += (_, _) => contextMenusOpen++;
+        menu.Closed += (_, _) => {
+            contextMenusOpen = Math.Max(0, contextMenusOpen - 1);
+            if (contextMenusOpen == 0 && previewButton is { } button &&
+                !KronoToolTips.IsPointerOver(ContextViewport) && !KronoToolTips.IsPointerOver(button))
+                CloseSidebarPreview();
         };
-        bool IsChatMouse(PointerRoutedEventArgs args) => args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
-            && activeSection == "chats" && workspace.AccountId.Length != 0;
-        void EnterButton(object sender, PointerRoutedEventArgs args)
-        {
-            if (!IsChatMouse(args)) return;
-            chatButtonHovered = true;
-            chatHoverClose.Stop();
-            if (!chatHoverSession || !contextOpen) {
-                chatHoverSession = contextOpen = true;
-                RefreshContextVisibility();
-            }
-        }
-        button.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(EnterButton), true);
-        button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(EnterButton), true);
-        button.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, args) => {
-            if (!IsChatMouse(args)) return;
-            chatButtonHovered = false;
-            QueueChatHoverClose();
-        }), true);
-        ContextViewport.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler((_, args) => {
-            if (!IsChatMouse(args)) return;
-            chatRailHovered = true;
-            chatHoverClose.Stop();
-        }), true);
-        ContextViewport.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, args) => {
-            if (!IsChatMouse(args)) return;
-            var point = args.GetCurrentPoint(ContextViewport).Position;
-            if (point.X >= 0 && point.Y >= 0 && point.X < ContextViewport.ActualWidth && point.Y < ContextViewport.ActualHeight) return;
-            chatRailHovered = false;
-            QueueChatHoverClose();
-        }), true);
     }
 
     void ShowContext(FrameworkElement? content)
@@ -85,17 +119,21 @@ public sealed partial class MainPage
     void RefreshContextVisibility(bool? hasContent = null)
     {
         if (hasContent is not null) clearContextWhenHidden = hasContent == false;
-        var show = contextOpen && (hasContent ?? ContextBody.Content is not null);
+        var hasSidebar = !clearContextWhenHidden && ContextBody.Content is not null;
+        var pinned = contextPinned && hasSidebar;
+        var width = new GridLength(pinned ? ContextViewport.Width : 0);
+        if (ContextColumn.Width != width) ContextColumn.Width = width;
+        WorkspaceSurface.CornerRadius = pinned ? new CornerRadius(0) : new CornerRadius(14, 0, 0, 0);
+        var show = (contextPinned || contextHovered) && hasSidebar;
         if (show == contextVisible) {
             if (hasContent == false && ContextRail.Visibility == Visibility.Collapsed) ContextBody.Content = null;
             return;
         }
         contextVisible = show;
+        AutomationProperties.SetItemStatus(ContextScroll, show ? "Open" : "Closed");
         var transition = ++contextTransition;
         var wasVisible = ContextRail.Visibility == Visibility.Visible;
-        ContextColumn.Width = new GridLength(show ? ContextViewport.Width : 0);
         ContextViewport.IsHitTestVisible = show;
-        WorkspaceSurface.CornerRadius = show ? new CornerRadius(0) : new CornerRadius(14, 0, 0, 0);
         if (show) {
             ContextRail.Visibility = Visibility.Visible;
         }
@@ -155,9 +193,11 @@ public sealed partial class MainPage
     void InitializeNavigationIconMotion()
     {
         KronoToolTips.TrackNavigationItems(Nav);
+        AddHandler(PointerMovedEvent, new PointerEventHandler((_, args) => CheckSidebarHover(args)), true);
+        AddHandler(PointerExitedEvent, new PointerEventHandler((_, args) => CheckSidebarHover(args)), true);
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>()) {
-            if (item.Tag is "chats") InitializeChatHover(item);
-            if (item.Tag is "chats" or "settings")
+            if (HasHoverSidebar(item.Tag as string)) InitializeSidebarHover(item);
+            if (item.Tag is "chats" or "settings" or "schedule")
                 AutomationProperties.SetAutomationId(item, "Nav-" + item.Tag);
             if (item.Icon is PathIcon icon) {
                 icon.Width = icon.Height = 20;

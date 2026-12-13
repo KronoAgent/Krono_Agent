@@ -35,7 +35,10 @@ public sealed partial class MainWindow : Window
         RootFrame.Navigate(typeof(MainPage));
         InitializeAppNavigation();
         AppWindow.Closing += (_, args) => {
-            if (closeApproved || !tray.IsAvailable || Environment.GetEnvironmentVariable("KRONO_SMOKE_CLOSE_WINDOW") == "1") return;
+            if (closeApproved || !tray.IsAvailable || Environment.GetEnvironmentVariable("KRONO_SMOKE_CLOSE_WINDOW") == "1") {
+                if (RootFrame.Content is MainPage page) page.PrepareWindowClose();
+                return;
+            }
             args.Cancel = true;
             HideToTray();
         };
@@ -48,7 +51,6 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => {
             systemColors.ColorValuesChanged -= OnSystemColorsChanged;
             tray.Dispose();
-            if (RootFrame.Content is MainPage page) page.PauseGames("Krono window closed");
         };
     }
     internal void RestoreFromTray()
@@ -114,8 +116,11 @@ public sealed partial class MainWindow : Window
 
     internal void CloseApproved()
     {
+        if (closeApproved) return;
         closeApproved = true;
-        Close();
+        if (RootFrame.Content is MainPage page) page.PrepareWindowClose();
+        if (AppWindow.IsVisible) AppWindow.Hide();
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Close)) Close();
     }
     public void ShowHalloween(bool enabled)
     {

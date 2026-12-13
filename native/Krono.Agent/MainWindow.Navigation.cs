@@ -10,10 +10,8 @@ namespace Krono_Agent;
 public sealed partial class MainWindow
 {
     const uint AppCommandMessage = 0x0319;
-    const uint XButtonDown = 0x020B, XButtonUp = 0x020C;
     const nuint NavigationSubclass = 2;
     NavigationWindowProc? navigationWindowProc;
-    MessageHook? navigationMouseHook;
 
     void InitializeAppNavigation()
     {
@@ -26,55 +24,31 @@ public sealed partial class MainWindow
         if (Content is UIElement root) {
             AddShortcut(root, VirtualKey.Left, -1);
             AddShortcut(root, VirtualKey.Right, 1);
+            int captured = 0;
+            root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) => {
+                var update = args.GetCurrentPoint(root).Properties.PointerUpdateKind;
+                var button = update == PointerUpdateKind.XButton1Pressed && AppBack.IsEnabled ? 1
+                    : update == PointerUpdateKind.XButton2Pressed && AppForward.IsEnabled ? 2 : 0;
+                if (button == 0) return;
+                captured |= button;
+                args.Handled = true;
+            }), true);
+            root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => {
+                var update = args.GetCurrentPoint(root).Properties.PointerUpdateKind;
+                var button = update == PointerUpdateKind.XButton1Released ? 1
+                    : update == PointerUpdateKind.XButton2Released ? 2 : 0;
+                if ((captured & button) == 0) return;
+                captured &= ~button;
+                args.Handled = QueueNavigation(button == 1 ? -1 : 1);
+            }), true);
+            Activated += (_, args) => {
+                if (args.WindowActivationState == WindowActivationState.Deactivated) captured = 0;
+            };
         }
         var window = WinRT.Interop.WindowNative.GetWindowHandle(this);
         navigationWindowProc = HandleNavigationCommand;
         if (SetWindowSubclass(window, navigationWindowProc, NavigationSubclass, 0))
             Closed += (_, _) => RemoveWindowSubclass(window, navigationWindowProc, NavigationSubclass);
-        uint capturedSideButtons = 0;
-        navigationMouseHook = (code, message, address) => {
-            if (code >= 0 && message is XButtonDown or XButtonUp && GetForegroundWindow() == window) {
-                var click = Marshal.PtrToStructure<MouseHookData>(address);
-                var button = click.MouseData >> 16;
-                if (button is 1 or 2) {
-                    var direction = button == 1 ? -1 : 1;
-                    var action = direction < 0 ? AppBack : AppForward;
-                    if (message == XButtonDown && action.IsEnabled) {
-                        capturedSideButtons |= button;
-                        return 1;
-                    }
-                    // Consume both halves of the click to keep WinUI's pointer state balanced.
-                    if (message == XButtonUp && (capturedSideButtons & button) != 0) {
-                        capturedSideButtons &= ~button;
-                        QueueNavigation(direction);
-                        return 1;
-                    }
-                }
-            }
-            return CallNextHookEx(0, code, message, address);
-        };
-        // WinUI may consume extended mouse messages before forwarding an app command.
-        // Handle only side buttons while Krono is the foreground window.
-        nint hook = 0;
-        void RemoveMouseHook()
-        {
-            if (hook == 0) return;
-            UnhookWindowsHookEx(hook);
-            hook = 0;
-            capturedSideButtons = 0;
-        }
-        void InstallMouseHook()
-        {
-            if (hook != 0) return;
-            hook = SetWindowsHookExW(14, navigationMouseHook, GetModuleHandleW(null), 0);
-            if (hook == 0) App.RecordFault("Mouse navigation hook", new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
-        }
-        if (GetForegroundWindow() == window) InstallMouseHook();
-        Activated += (_, args) => {
-            if (args.WindowActivationState == WindowActivationState.Deactivated) RemoveMouseHook();
-            else InstallMouseHook();
-        };
-        Closed += (_, _) => RemoveMouseHook();
     }
 
     void InitializeNavigationHitRegion()
@@ -210,21 +184,6 @@ public sealed partial class MainWindow
     [StructLayout(LayoutKind.Sequential)]
     struct NativePoint { public int X, Y; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct MouseHookData
-    {
-        public NativePoint Position;
-        public uint MouseData;
-        public uint Flags;
-        public uint Time;
-        public nuint ExtraInfo;
-    }
-
-    delegate nint MessageHook(int code, nuint wParam, nint lParam);
-    [DllImport("user32.dll", SetLastError = true)] static extern nint SetWindowsHookExW(int id, MessageHook callback, nint module, uint thread);
-    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(nint hook);
-    [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nuint wParam, nint lParam);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool GetCursorPos(out NativePoint point);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] static extern nint GetModuleHandleW(string? module);
 }

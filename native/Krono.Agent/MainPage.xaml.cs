@@ -95,21 +95,67 @@ public sealed partial class MainPage : Page
             finally { refreshingSession = false; }
         };
         Loaded += async (_, _) => await StartSession();
-        Unloaded += (_, _) => { HideError(); StopAgentSound(); confirmationWait?.Cancel(); sessionGeneration++; sessionTimer.Stop(); modelDiscoveryTimer.Stop(); StopSync(); StopSchedules(); sideChat?.Dispose(); worker?.Dispose(); browser?.Dispose(); terminal?.Dispose(); games?.Dispose(); workspace.Dispose(); };
+        archiveTimer.Tick += (_, _) => { try { PurgeArchivedChats(); } catch (Exception error) { App.RecordFault("Archive retention", error); } };
+        Unloaded += (_, _) => {
+            PrepareWindowClose();
+            HideError(); StopAgentSound(); confirmationWait?.Cancel(); sessionGeneration++;
+            sessionTimer.Stop(); modelDiscoveryTimer.Stop(); archiveTimer.Stop(); StopSync(); StopSchedules();
+            sideChat?.Dispose(); worker?.Dispose(); browser?.Dispose(); terminal?.Dispose(); games?.Dispose();
+            if (openingWorkspace is { } opening) _ = DisposeStartingWorkspace(opening);
+            else workspace.Dispose();
+        };
     }
-    bool sessionStarted;
+    bool sessionStarted, pageClosing;
+    Task<AgentWorker?>? openingWorkspace;
+
+    internal void PrepareWindowClose()
+    {
+        if (pageClosing) return;
+        pageClosing = true;
+        streamTimer.Stop();
+        updateTimer.Stop();
+        trayUpdateTimer.Stop();
+        _ = updateLifetime.CancelAsync();
+        foreach (var backdrop in WorkspacePattern.Children.OfType<GameBackdrop>().Concat(LoginPattern.Children.OfType<GameBackdrop>()))
+            backdrop.Stop();
+    }
+
+    async Task DisposeStartingWorkspace(Task<AgentWorker?> opening)
+    {
+        try { (await opening.ConfigureAwait(false))?.Dispose(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { App.RecordFault("Startup cleanup", error); }
+        finally { workspace.Dispose(); }
+    }
+
     internal async Task StartSession()
     {
         if (sessionStarted) return;
         sessionStarted = true;
         ApplyTheme("system");
-        try { if (await workspace.Restore()) Enter(); }
-        catch (Exception error) { Error(error); }
+        var dispatcher = DispatcherQueue;
+        var lifetime = updateLifetime.Token;
+        openingWorkspace = Task.Run(async () => {
+            if (!await workspace.Restore().ConfigureAwait(false)) return null;
+            lifetime.ThrowIfCancellationRequested();
+            workspace.NameUntitledChats();
+            return new AgentWorker(dispatcher);
+        });
+        try {
+            var restored = await openingWorkspace;
+            if (!pageClosing && restored is not null) {
+                openingWorkspace = null;
+                Enter(restored);
+            }
+        } catch (Exception error) { if (!pageClosing) Error(error); }
         finally {
-            StartupProgress.IsActive = false;
-            StartupProgress.Visibility = Visibility.Collapsed;
-            if (Nav.Visibility != Visibility.Visible) SignIn.Visibility = Visibility.Visible;
-            if (!updateLifetime.IsCancellationRequested) StartUpdateChecks();
+            if (!pageClosing) {
+                openingWorkspace = null;
+                StartupProgress.IsActive = false;
+                StartupProgress.Visibility = Visibility.Collapsed;
+                if (Nav.Visibility != Visibility.Visible) SignIn.Visibility = Visibility.Visible;
+                if (!updateLifetime.IsCancellationRequested) StartUpdateChecks();
+            }
         }
     }
     async void Login(object sender, RoutedEventArgs e) => await Authenticate(false);
@@ -301,10 +347,10 @@ public sealed partial class MainPage : Page
             ResendConfirmationButton.IsEnabled = BackToLoginButton.IsEnabled = true;
         }
     }
-    void Enter()
+    void Enter(AgentWorker? restoredWorker = null)
     {
         if (Nav.Visibility != Visibility.Visible) HideError();
-        worker = new AgentWorker(); worker.Event += WorkerEvent;
+        worker = restoredWorker ?? new AgentWorker(); worker.Event += WorkerEvent;
         ConfigureWorkspaceWorker(worker);
         SignIn.Visibility = Visibility.Collapsed; Nav.Visibility = Visibility.Visible;
         provider = workspace.Setting("native.provider"); if (provider.Length == 0) provider = "openai";
@@ -320,26 +366,26 @@ public sealed partial class MainPage : Page
         RestoreModelCatalogs();
         _ = RefreshModelCatalogs();
         PluginCatalog.RestoreInstallations(workspace);
-        workspace.FlushSideTransfers(); draftProject = ResolveNewChatProject(); ShowChats();
+        workspace.FlushSideTransfers();
+        if (restoredWorker is null) workspace.NameUntitledChats();
+        PurgeArchivedChats(); archiveTimer.Start();
+        draftProject = ResolveNewChatProject(); ShowChats();
         if (workspace.IsOfflineSession) offlineStatus.Text = "Offline · local workspace restored; account validation will retry.";
         offlineStatus.Visibility = workspace.IsOfflineSession ? Visibility.Visible : Visibility.Collapsed;
         sessionTimer.Start();
         modelDiscoveryTimer.Tick -= RetryChatModel;
         modelDiscoveryTimer.Tick += RetryChatModel;
         modelDiscoveryTimer.Start();
-        accountSyncTimer.Start(); _ = SyncAccount(false);
+        accountSyncTimer.Start();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (!pageClosing) _ = SyncAccount(false); });
         scheduleTimer.Start();
     }
     void InvokeNavigationAction(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         if (ReferenceEquals(args.InvokedItemContainer, SignOutButton)) SignOut();
         else if (ReferenceEquals(args.InvokedItemContainer, UpdateButton)) UpdateAction();
-        else if (activeSection != "settings" && !sectionChangedThisDispatch && args.InvokedItemContainer?.Tag as string == activeSection &&
-            ContextBody.Content is not null) {
-            if (activeSection == "chats" && chatButtonHovered) return;
-            contextOpen = !contextOpen;
-            RefreshContextVisibility();
-        }
+        else if (activeSection == "settings" && archivedChatsPage is not null && ReferenceEquals(Body.Content, archivedChatsPage) &&
+            args.InvokedItemContainer?.Tag as string == "settings") ShowSettings("Conversations");
     }
 
     async void SignOut()
@@ -360,10 +406,10 @@ public sealed partial class MainPage : Page
         try {
             var section = item.Tag as string;
             if (section != activeSection) {
-                chatHoverClose.Stop();
-                chatHoverSession = false;
+                contextHovered = suppressPreviewUntilExit = false;
+                previewButton = null;
                 activeSection = section ?? "";
-                contextOpen = true;
+                contextPinned = true;
                 sectionChangedThisDispatch = true;
                 DispatcherQueue.TryEnqueue(() => sectionChangedThisDispatch = false);
                 if (section is not ("chats" or "settings" or "schedule")) ShowContext(null);
@@ -375,7 +421,7 @@ public sealed partial class MainPage : Page
                 case "settings":
                     var category = nextSettingsCategory;
                     nextSettingsCategory = null;
-                    ShowSettings(category);
+                    ShowSettings(category, reuse: true);
                     break;
                 case "browser": browser ??= new BrowserWorkspace(workspace, this); DetachWorkspace(browser); browser.SetBrowserHost(split: false); KronoDesign.Present(Body, browser); break;
                 case "terminal": terminal ??= new TerminalWorkspace(worker!); DetachWorkspace(terminal); KronoDesign.Present(Body, terminal); break;
@@ -391,6 +437,10 @@ public sealed partial class MainPage : Page
     {
         sessionGeneration++;
         modelDiscoveryTimer.Stop();
+        archiveTimer.Stop();
+        settingsView = null;
+        archivedChatsPage = null;
+        archivedChatGroups = null;
         StopSync();
         StopSchedules();
         ClearApprovalDetails();
@@ -681,10 +731,8 @@ public sealed partial class MainPage : Page
         ShowContext(chatHistory);
         RefreshChatModelLabel();
         KronoDesign.Present(Body, chatView); ReloadChats(); LoadChat(opening: reopening);
-        RestoreSideWorkspaceForChat();
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag?.ToString() == "chats");
         UpdateActivityVisibility();
-        _ = SelectInitialModel();
     }
     bool ComposerCanStop => activityChatId == chatId && chatId is not null && (runId is not null || scheduledRun is not null) && string.IsNullOrWhiteSpace(composer.Text);
     void RefreshComposerAction()
@@ -862,7 +910,9 @@ public sealed partial class MainPage : Page
             var text = TextAttachment.Compose(composer.Text, files.Select(file => file.Text).OfType<TextAttachment>().ToArray());
             foreach (var file in files.Where(file => file.Text is null))
                 text += (text.Length == 0 ? "" : "\n\n") + "[Attached file: " + file.Name + "]";
-            chatId ??= workspace.CreateChat(draftProject);
+            var provisionalName = Workspace.ConversationTitle(title);
+            var newChat = chatId is null;
+            chatId ??= workspace.CreateChat(draftProject, provisionalName);
             runChat = chatId;
             var reasoning = reasoningEffort;
             var context = workspace.Setting("native.chatContext");
@@ -875,13 +925,9 @@ public sealed partial class MainPage : Page
             var messageId = workspace.AddMessage(chatId, "user", text, attachmentDisplay: display);
             NativeMarkdown.Clear(composer); ClearAttachments();
             var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
-            var normalizedTitle = System.Text.RegularExpressions.Regex.Replace(title.Trim(), @"\s+", " ");
-            var titleElements = new System.Globalization.StringInfo(normalizedTitle);
-            var provisionalName = normalizedTitle.Length == 0 ? "Conversation" :
-                titleElements.SubstringByTextElements(0, Math.Min(56, titleElements.LengthInTextElements));
-            var unnamed = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString() is null or "" or "New chat";
+            var unnamed = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString()?.Trim() is null or "" or "New chat";
             var autoTitle = (firstMessage || unnamed) && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
-            if (autoTitle) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", provisionalName, chatId);
+            if (autoTitle && !newChat) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", provisionalName, chatId);
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
@@ -988,6 +1034,7 @@ public sealed partial class MainPage : Page
 
     async void ApplyTheme(string value, bool animate = false)
     {
+        if (pageClosing) return;
         themePreference = value is "light" or "dark" or "halloween" ? value : "system";
         var window = MainWindow.Instance;
         var root = window?.Content as FrameworkElement ?? this;
@@ -1001,7 +1048,7 @@ public sealed partial class MainPage : Page
         var transition = ++themeTransition;
         var session = sessionGeneration;
         if (animate && window?.AppWindow.IsVisible == true) await KronoDesign.BeginThemeChange(root);
-        if (transition != themeTransition) return;
+        if (pageClosing || transition != themeTransition) return;
         if (session != sessionGeneration) { appearanceTarget = null; KronoDesign.FinishThemeChange(root); return; }
         KronoDesign.ApplyPalette(halloween);
         root.RequestedTheme = theme;
@@ -1011,7 +1058,7 @@ public sealed partial class MainPage : Page
             backdrop.SetHalloween(halloween);
         void Finish()
         {
-            if (transition != themeTransition) return;
+            if (pageClosing || transition != themeTransition) return;
             KronoDesign.ApplyControlAccents(root);
             window?.ShowHalloween(halloween);
             KronoInputMotion.RefreshPalette(root);
@@ -1046,17 +1093,78 @@ public sealed partial class MainPage : Page
         }
     }
 
-    void ShowSettings(string? category = null)
+    (StackPanel Sidebar, ContentControl Page, ListView Categories)? settingsView;
+
+    void ShowSettings(string? category = null, bool reuse = false)
     {
-        var pages = new Dictionary<string, StackPanel>();
-        StackPanel AddCategory(string name)
-        {
-            var section = name == "Plugins" ? new StackPanel { Spacing = 16 } : FormPanel();
-            section.Children.Add(Heading(name));
-            pages.Add(name, section);
-            return section;
+        if (category == "Archived chats") { ShowArchivedChats(); return; }
+        string[] names = ["Account", "Models", "Appearance", "Conversations", "Notifications", "Instructions", "Plugins", "Updates", "Diagnostics"];
+        var selectedCategory = names.Contains(category) ? category! : names[0];
+        if (reuse && settingsView is { } cached) {
+            ShowContext(cached.Sidebar);
+            cached.Categories.SelectedItem = selectedCategory;
+            KronoDesign.Present(Body, cached.Page);
+            RememberNavigation(new("settings", selectedCategory));
+            return;
         }
-        var panel = AddCategory("Account");
+        var categories = new ListView {
+            // The sidebar already animates its entrance horizontally.
+            ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection(),
+            ItemsSource = names,
+            SelectionMode = ListViewSelectionMode.Single
+        };
+        AutomationProperties.SetAutomationId(categories, "SettingsCategories");
+        KronoDesign.StyleSidebarSelection(categories);
+        var sidebar = new StackPanel { Spacing = 4 };
+        sidebar.Children.Add(Heading("Settings"));
+        sidebar.Children.Add(categories);
+        ShowContext(sidebar);
+        var page = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+        var views = new Dictionary<string, FrameworkElement>();
+        categories.SelectionChanged += (_, _) => {
+            if (categories.SelectedItem is not string selected) return;
+            if (!views.TryGetValue(selected, out var view)) {
+                view = BuildSettingsCategory(selected, page);
+                views.Add(selected, view);
+            }
+            KronoDesign.Present(page, view);
+            RememberNavigation(new("settings", selected));
+        };
+        settingsView = (sidebar, page, categories);
+        categories.SelectedItem = selectedCategory;
+        KronoDesign.Present(Body, page);
+    }
+
+    FrameworkElement BuildSettingsCategory(string category, ContentControl host)
+    {
+        if (category == "Instructions") return BuildInstructionsSettings(host);
+        var panel = category is "Plugins" or "Diagnostics" ? new StackPanel { Spacing = 16 } : FormPanel();
+        panel.Children.Add(Heading(category));
+        switch (category) {
+            case "Account": BuildAccountSettings(panel); break;
+            case "Appearance": BuildAppearanceSettings(panel); break;
+            case "Conversations": BuildConversationSettings(panel); break;
+            case "Notifications": AddAgentSoundSettings(panel); break;
+            case "Plugins": AddPluginSettings(panel); break;
+            case "Updates": AddUpdateSettings(panel); break;
+            case "Models":
+                BuildModelSettings(panel);
+                var modelScroll = new ScrollViewer { Content = panel, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                modelScroll.SizeChanged += (_, args) => panel.Width = Math.Min(panel.MaxWidth, args.NewSize.Width);
+                return KronoDesign.ScrollPage(modelScroll);
+            case "Diagnostics":
+                AddDiagnosticsSettings(panel);
+                var diagnostics = new ScrollViewer { Content = panel, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+                AutomationProperties.SetAutomationId(diagnostics, "DiagnosticsPageScroll");
+                return KronoDesign.ScrollPage(diagnostics);
+        }
+        return KronoDesign.ScrollPage(panel);
+    }
+
+    void BuildAccountSettings(StackPanel panel)
+    {
         panel.Children.Add(new TextBlock { Text = workspace.Email, Opacity = .65 });
         var googleStatus = new TextBlock { Opacity = .65, TextWrapping = TextWrapping.Wrap };
         var googleLink = Button("Link Google account", async () => {
@@ -1069,9 +1177,11 @@ public sealed partial class MainPage : Page
         } else panel.Children.Add(googleLink);
         panel.Children.Add(Button("Sign out on all devices", async () => { if (await Confirm("Sign out on all devices?", "You’ll need to sign in again on each device.", "Sign out everywhere")) await Leave(true); }));
         AddSyncSettings(panel);
-        panel = AddCategory("Models");
-        var modelPanel = panel;
-        AutomationProperties.SetAutomationId(modelPanel.Children[0], "ModelsHeading");
+    }
+
+    void BuildModelSettings(StackPanel panel)
+    {
+        AutomationProperties.SetAutomationId(panel.Children[0], "ModelsHeading");
         var secret = new PasswordBox { HorizontalAlignment = HorizontalAlignment.Stretch, PasswordRevealMode = PasswordRevealMode.Hidden,
             Padding = new Thickness(12, 8, 46, 8) };
         var eyeIcon = new FontIcon { Glyph = "\uE890", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 14 };
@@ -1225,7 +1335,12 @@ public sealed partial class MainPage : Page
                 if (Current()) status.Text = "Could not load models";
             }
         }
-        panel = AddCategory("Appearance");
+        var preferred = ProviderCatalog.Name(workspace.Setting("native.catalogProvider") is { Length: > 0 } saved ? saved : "openai");
+        catalogPicker.SelectedItem = providerNames.Contains(preferred) ? preferred : "OpenAI";
+    }
+
+    void BuildAppearanceSettings(StackPanel panel)
+    {
         panel.Children.Add(Choices("Appearance", ["system", "dark", "light", "halloween"], workspace.Setting("native.theme") is { Length: > 0 } t ? t : "system", value => { workspace.SetSetting("native.theme", value); ApplyTheme(value, animate: true); }));
         KronoComboBox FontChoice(string header, string key, string[] choices) {
             var value = workspace.Setting(key) is { Length: > 0 } saved ? saved : choices[0];
@@ -1308,7 +1423,10 @@ public sealed partial class MainPage : Page
             NativeMarkdown.RefreshEditors(workspace);
         };
         panel.Children.Add(liveMarkdown);
-        panel = AddCategory("Conversations");
+    }
+
+    void BuildConversationSettings(StackPanel panel)
+    {
         panel.Children.Add(Choices("Send message shortcut", ["Enter", "Ctrl+Enter", "None"],
             NativeMarkdown.SendShortcut(workspace), value => workspace.SetSetting(NativeMarkdown.SendShortcutSetting, value)));
         var projectOrder = Choices("Project conversation order", ["Recent activity", "Manual"],
@@ -1318,51 +1436,5 @@ public sealed partial class MainPage : Page
         AddNewChatProjectSettings(panel);
         AddNewProjectDefaults(panel);
         AddArchivedChatSettings(panel);
-        AddAgentSoundSettings(AddCategory("Notifications"));
-        AddCategory("Plugins");
-        AddUpdateSettings(AddCategory("Updates"));
-        AddDiagnosticsSettings(AddCategory("Diagnostics"));
-        var names = pages.Keys.ToList();
-        names.Insert(names.IndexOf("Plugins"), "Instructions");
-        var categories = new ListView {
-            // The sidebar already animates its entrance horizontally.
-            ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection(),
-            ItemsSource = names,
-            SelectionMode = ListViewSelectionMode.Single
-        };
-        AutomationProperties.SetAutomationId(categories, "SettingsCategories");
-        KronoDesign.StyleSidebarSelection(categories);
-        var sidebar = new StackPanel { Spacing = 4 };
-        sidebar.Children.Add(Heading("Settings"));
-        sidebar.Children.Add(categories);
-        ShowContext(sidebar);
-        var page = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
-        var modelScroll = new ScrollViewer { Content = modelPanel, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        modelScroll.SizeChanged += (_, args) => modelPanel.Width = Math.Min(modelPanel.MaxWidth, args.NewSize.Width);
-        var diagnostics = new ScrollViewer { Content = pages["Diagnostics"], HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        AutomationProperties.SetAutomationId(diagnostics, "DiagnosticsPageScroll");
-        var views = pages.ToDictionary(entry => entry.Key,
-            entry => KronoDesign.ScrollPage(entry.Key switch { "Models" => modelScroll, "Diagnostics" => diagnostics, _ => entry.Value }));
-        views.Add("Instructions", BuildInstructionsSettings(page));
-        var pluginsLoaded = false;
-        var modelsLoaded = false;
-        categories.SelectionChanged += (_, _) => {
-            if (categories.SelectedItem is not string selected) return;
-            if (selected == "Models" && !modelsLoaded) {
-                modelsLoaded = true;
-                var preferred = ProviderCatalog.Name(workspace.Setting("native.catalogProvider") is { Length: > 0 } saved ? saved : "openai");
-                catalogPicker.SelectedItem = providerNames.Contains(preferred) ? preferred : "OpenAI";
-            }
-            if (selected == "Plugins" && !pluginsLoaded) {
-                pluginsLoaded = true;
-                AddPluginSettings(pages[selected]);
-            }
-            KronoDesign.Present(page, views[selected]);
-            RememberNavigation(new("settings", selected));
-        };
-        if (category is null) categories.SelectedIndex = 0;
-        else categories.SelectedItem = category;
-        KronoDesign.Present(Body, page);
     }
 }

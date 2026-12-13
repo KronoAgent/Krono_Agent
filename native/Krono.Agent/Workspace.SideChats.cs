@@ -16,8 +16,8 @@ public sealed partial class Workspace
         var context = new JsonObject { ["instructions"] = projectConfig.Length == 0 ? "" : JsonNode.Parse(projectConfig)?["instructions"]?.ToString() ?? "", ["memories"] = new JsonArray(Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(row => (JsonNode?)JsonValue.Create(row["content"]!.ToString())).ToArray()) };
         Execute("BEGIN");
         try {
-            var id = CreateChat(source["project_id"]?.ToString());
-            Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Side · " + source["name"], id);
+            var parentName = source["name"]?.ToString();
+            var id = CreateChat(project, "Side · " + (string.IsNullOrWhiteSpace(parentName) ? "Conversation" : parentName));
             Execute("INSERT INTO messages(id,chat_id,role,content,created_at,version,deleted_at,model) SELECT lower(hex(randomblob(16))),$p0,role,content,created_at,version,deleted_at,model FROM messages WHERE chat_id=$p1 AND deleted_at IS NULL AND ($p2 IS NULL OR rowid<=(SELECT rowid FROM messages WHERE id=$p2 AND chat_id=$p1)) ORDER BY created_at,rowid", id, parent, throughMessage);
             if (throughMessage is null) context["copiedMessages"] = Query("SELECT COUNT(*) AS count FROM messages WHERE chat_id=$p0", id).First()["count"]!.GetValue<long>();
             Execute("INSERT INTO side_chats(chat_id,parent_chat_id,context,expires_at) VALUES($p0,$p1,$p2,$p3)", id, parent, context.ToJsonString(), Now + SideLifetime);

@@ -27,13 +27,17 @@ public sealed class AgentWorker : IDisposable
     internal Func<string, JsonNode, Task<object>>? BrowserRequest { get; set; }
     internal Action<JsonNode>? PluginCredentialsChanged { get; set; }
     private readonly SemaphoreSlim writer = new(1);
-    private readonly Microsoft.UI.Dispatching.DispatcherQueue dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread() ?? throw new InvalidOperationException("Create the worker on the UI thread.");
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue dispatcher;
     private readonly Task output;
     private readonly Task diagnostics;
     private volatile bool disposed;
     private volatile bool stopped;
-    public AgentWorker()
+    public AgentWorker() : this(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()
+        ?? throw new InvalidOperationException("Create the worker on the UI thread.")) { }
+
+    internal AgentWorker(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
     {
+        this.dispatcher = dispatcher;
         var folder = Path.Combine(AppContext.BaseDirectory, "Engine");
         process = new Process { StartInfo = new ProcessStartInfo(Path.Combine(folder, "node.exe")) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,

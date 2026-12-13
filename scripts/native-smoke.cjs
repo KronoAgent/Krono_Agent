@@ -115,10 +115,23 @@ const server = http.createServer((request, response) => {
       const now = Date.now()
       db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at) VALUES(?,?,?,?,?)')
         .run('delete-proof', '33333333-3333-4333-8333-333333333333', 'Chat deletion fixture', now, now)
-      db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at,archived) VALUES(?,?,?,?,?,1)')
-        .run('archive-proof', '33333333-3333-4333-8333-333333333333', 'Archived chat fixture', now, now)
+      const project = db.prepare('INSERT INTO projects(id,account_id,name,created_at,updated_at) VALUES(?,?,?,?,?)')
+      project.run('archive-project', user.id, 'Archive test project', now, now)
+      project.run('empty-project', user.id, 'Project without archived chats', now, now)
+      const archived = db.prepare('INSERT INTO chats(id,account_id,project_id,name,created_at,updated_at,archived,archived_at) VALUES(?,?,?,?,?,?,1,?)')
+      archived.run('archive-proof', user.id, 'archive-project', 'Archived chat fixture with its complete long name in the archive', now, now, now)
+      archived.run('archive-expired', user.id, null, 'Expired archive fixture', now - 31 * 86_400_000, now, now - 31 * 86_400_000)
+      const untitled = db.prepare('INSERT INTO chats(id,account_id,name,created_at,updated_at) VALUES(?,?,?,?,?)')
+      untitled.run('unnamed-proof', user.id, 'New chat', now, now)
+      db.prepare("INSERT INTO messages(id,chat_id,role,content,created_at) VALUES(?,?,'user',?,?)")
+        .run('unnamed-message', 'unnamed-proof', 'A title recovered from this first message', now)
     })
     response.end('ok')
+  }
+  else if (request.url === '/archive-proof') {
+    const rows = fixtureDb(db => db.prepare("SELECT id,name,archived,deleted_at FROM chats WHERE id IN ('archive-proof','archive-expired','unnamed-proof')").all())
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify(rows))
   }
   else if (request.url === '/seed-project-order-chats' && request.method === 'POST') {
     fixtureDb(db => {

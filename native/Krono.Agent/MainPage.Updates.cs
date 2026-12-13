@@ -58,23 +58,26 @@ public sealed partial class MainPage
             streamTimer.Stop();
             workClock.Stop();
         } else trayUpdateTimer.Stop();
-        browser?.SetBackgroundMode(hidden);
-        terminal?.SetBackgroundMode(hidden);
-        sideChat?.SetBackgroundMode(hidden);
-        if (hidden) _ = CheckAndDownloadFromTray();
-        if (!hidden) {
-            RefreshUpdateButton();
-            if (runId is not null || scheduledRun is not null) { streamTimer.Start(); if (liveWork is not null) workClock.Start(); }
-            if (liveWork is not null) foreach (var id in runActivityOrder) liveWork.SetCall(runCalls[id]);
-            if (streamDirty) FlushStream();
-        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => {
+            if (pageClosing || inTray != hidden) return;
+            browser?.SetBackgroundMode(hidden);
+            terminal?.SetBackgroundMode(hidden);
+            sideChat?.SetBackgroundMode(hidden);
+            if (hidden) _ = CheckAndDownloadFromTray();
+            else {
+                RefreshUpdateButton();
+                if (runId is not null || scheduledRun is not null) { streamTimer.Start(); if (liveWork is not null) workClock.Start(); }
+                if (liveWork is not null) foreach (var id in runActivityOrder) liveWork.SetCall(runCalls[id]);
+                if (streamDirty) FlushStream();
+            }
+        });
     }
 
     void InitializeUpdates()
     {
         updateTimer.Tick += async (_, _) => { if (!inTray) await CheckUpdates(); };
         trayUpdateTimer.Tick += async (_, _) => await CheckAndDownloadFromTray();
-        Unloaded += (_, _) => { updateTimer.Stop(); trayUpdateTimer.Stop(); updateLifetime.Cancel(); DeleteDownload(stagedInstaller?.Path); };
+        Unloaded += (_, _) => ForgetInstaller();
     }
 
     void StartUpdateChecks()
@@ -107,7 +110,7 @@ public sealed partial class MainPage
             if (availableUpdate is { } stagedUpdate && IsStaged(stagedUpdate) && stagedInstaller is { } staged &&
                 Stopwatch.GetTimestamp() >= nextTrayInstall && CanInstallFromTray) {
                 nextTrayInstall = NextTrayCheck(TrayUpdateRetry);
-                LaunchUpdate(staged.Path, background: true);
+                await LaunchUpdate(staged.Path, background: true);
             }
         } catch (Exception error) {
             if (!updateLifetime.IsCancellationRequested) App.RecordFault("Background update", error);
@@ -196,8 +199,7 @@ public sealed partial class MainPage
     void SetAvailableUpdate(AvailableUpdate? update)
     {
         if (stagedInstaller is { } staged && staged.Update != update) {
-            DeleteDownload(staged.Path);
-            stagedInstaller = null;
+            ForgetInstaller();
         }
         availableUpdate = update;
     }
@@ -239,17 +241,17 @@ public sealed partial class MainPage
             RefreshUpdateButton();
             installingUpdate = true;
             RefreshUpdateButton();
-            LaunchUpdate(installer, background: false);
+            await LaunchUpdate(installer, background: false);
         } catch (Exception error) {
             if (!updateLifetime.IsCancellationRequested) Error(error);
         } finally {
             updateInProgress = installingUpdate = false;
             updateDownloadPercent = null;
-            RefreshUpdateButton();
+            if (!pageClosing) RefreshUpdateButton();
         }
     }
 
-    void LaunchUpdate(string installer, bool background)
+    async Task LaunchUpdate(string installer, bool background)
     {
         updateLifetime.Token.ThrowIfCancellationRequested();
         var window = MainWindow.Instance ?? throw new InvalidOperationException("Krono Agent is closing.");
@@ -258,28 +260,40 @@ public sealed partial class MainPage
             "/NORESTARTAPPLICATIONS", "/CLOSEAPPLICATIONS", "/KRONOUPDATE=1", $"/KRONOPID={Environment.ProcessId}" })
             setupInfo.ArgumentList.Add(argument);
         if (background) setupInfo.ArgumentList.Add("/KRONOBACKGROUND=1");
-        using var setup = Process.Start(setupInfo);
-        if (setup is null) throw new InvalidOperationException("The update installer could not be started.");
-        stagedInstaller = null; // The setup process still needs the file.
-        window.CloseApproved();
+        stagedInstaller = null; // Keep the verified installer while Windows opens it.
+        try {
+            await Task.Run(() => {
+                using var setup = Process.Start(setupInfo);
+                if (setup is null) throw new InvalidOperationException("The update installer could not be started.");
+            });
+        } catch {
+            _ = Task.Run(() => DeleteDownload(installer));
+            throw;
+        }
+        if (!pageClosing) window.CloseApproved();
     }
 
     async Task<string> StageInstaller(AvailableUpdate update)
     {
         if (IsStaged(update) && stagedInstaller is { } staged) return staged.Path;
-        var path = await DownloadInstaller(update);
+        updateDownloadPercent = 0;
+        if (!inTray) RefreshUpdateButton();
+        var progress = new Progress<int>(percent => {
+            if (pageClosing || !updateInProgress || updateDownloadPercent == percent || updateDownloadPercent is null) return;
+            updateDownloadPercent = percent;
+            if (settingsUpdateProgress is { } bar) bar.Value = percent;
+        });
+        var path = await Task.Run(() => DownloadInstaller(update, progress));
         if (updateLifetime.IsCancellationRequested) {
-            DeleteDownload(path);
+            _ = Task.Run(() => DeleteDownload(path));
             updateLifetime.Token.ThrowIfCancellationRequested();
         }
         stagedInstaller = (update, path);
         return path;
     }
 
-    async Task<string> DownloadInstaller(AvailableUpdate update)
+    async Task<string> DownloadInstaller(AvailableUpdate update, IProgress<int> progress)
     {
-        updateDownloadPercent = 0;
-        if (!inTray) RefreshUpdateButton();
         var path = Path.Combine(Path.GetTempPath(), $"Krono-{Guid.NewGuid():N}-Setup.exe");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
         timeout.CancelAfter(TimeSpan.FromMinutes(15));
@@ -292,16 +306,16 @@ public sealed partial class MainPage
             await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true)) {
                 var buffer = new byte[65536];
                 long received = 0;
-                int count;
+                int count, lastPercent = 0;
                 while ((count = await source.ReadAsync(buffer, token)) != 0) {
                     received += count;
                     if (received > update.Size) throw new InvalidDataException("Unexpected update size.");
                     hash.AppendData(buffer, 0, count);
                     await file.WriteAsync(buffer.AsMemory(0, count), token);
                     var percent = (int)(100 * received / update.Size);
-                    if (percent != updateDownloadPercent) {
-                        updateDownloadPercent = percent;
-                        if (settingsUpdateProgress is { } progress) progress.Value = percent;
+                    if (percent != lastPercent) {
+                        lastPercent = percent;
+                        progress.Report(percent);
                     }
                 }
                 if (received != update.Size || Convert.ToHexString(hash.GetHashAndReset()) != update.Hash)
@@ -312,6 +326,13 @@ public sealed partial class MainPage
             DeleteDownload(path);
             throw;
         }
+    }
+
+    void ForgetInstaller()
+    {
+        if (stagedInstaller is not { } staged) return;
+        stagedInstaller = null;
+        _ = Task.Run(() => DeleteDownload(staged.Path));
     }
 
     static void DeleteDownload(string? path)

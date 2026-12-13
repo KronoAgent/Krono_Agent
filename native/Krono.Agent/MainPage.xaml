@@ -80,7 +80,7 @@
 <Grid.ColumnDefinitions><ColumnDefinition x:Name="ContextColumn" Width="0"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 <Grid x:Name="ContextViewport" Grid.ColumnSpan="2" Canvas.ZIndex="1" HorizontalAlignment="Left" Width="252" IsHitTestVisible="False">
 <Border x:Name="ContextRail" CornerRadius="14,0,0,0" Background="{ThemeResource KronoContextRail}" Visibility="Collapsed">
-<ScrollViewer x:Name="ContextScroll" Width="252" HorizontalAlignment="Left" Padding="16,20,16,16" VerticalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto"><ContentControl x:Name="ContextBody" Width="220" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/></ScrollViewer>
+<ScrollViewer x:Name="ContextScroll" AutomationProperties.AutomationId="ContextRailScroll" Width="252" HorizontalAlignment="Left" Padding="16,20,16,16" VerticalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto"><ContentControl x:Name="ContextBody" Width="220" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/></ScrollViewer>
 </Border>
 </Grid>
 <Border x:Name="WorkspaceSurface" Grid.Column="1" CornerRadius="14,0,0,0" Background="{ThemeResource KronoBackground}">

@@ -113,8 +113,17 @@ public sealed partial class Workspace : IDisposable
     }
     private void Open(JsonNode user)
     {
-        AccountId = Guid.Parse(user["id"]!.GetValue<string>()).ToString(); Email = user["email"]!.GetValue<string>();
+        var account = Guid.Parse(user["id"]!.GetValue<string>()).ToString();
+        var email = user["email"]!.GetValue<string>();
         GoogleEmail = ReadGoogleEmail(user);
+        if (db is not null && db.State == System.Data.ConnectionState.Open && AccountId == account) {
+            if (Email != email) {
+                Execute("UPDATE accounts SET email=$p0 WHERE id=$p1", email, account);
+                Email = email;
+            }
+            return;
+        }
+        AccountId = account; Email = email;
         db?.Dispose(); Directory.CreateDirectory(Path.Combine(dataHome, "databases"));
         db = new SqliteConnection($"Data Source={Path.Combine(dataHome, "databases", AccountId + ".db")}"); db.Open();
         Execute("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
@@ -123,11 +132,14 @@ public sealed partial class Workspace : IDisposable
             Execute("ALTER TABLE messages ADD COLUMN model TEXT");
         if (Query("SELECT name FROM pragma_table_info('messages') WHERE name='attachment_display'").Count == 0)
             Execute("ALTER TABLE messages ADD COLUMN attachment_display TEXT");
+        if (Query("SELECT name FROM pragma_table_info('chats') WHERE name='archived_at'").Count == 0)
+            Execute("ALTER TABLE chats ADD COLUMN archived_at INTEGER");
+        Execute("UPDATE chats SET archived_at=updated_at WHERE account_id=$p0 AND archived=1 AND archived_at IS NULL", AccountId);
         Execute("INSERT INTO accounts(id,email,created_at) VALUES($p0,$p1,$p2) ON CONFLICT(id) DO UPDATE SET email=excluded.email", AccountId, Email, Now);
         PurgeExpiredSideChats();
     }
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-    public void Execute(string sql, params object?[] args) { using var command = Command(sql, args); command.ExecuteNonQuery(); }
+    public int Execute(string sql, params object?[] args) { using var command = Command(sql, args); return command.ExecuteNonQuery(); }
     private SqliteCommand Command(string sql, object?[] args) { var command = (db ?? throw new InvalidOperationException("Sign in first.")).CreateCommand(); command.CommandText = sql; for (var i = 0; i < args.Length; i++) command.Parameters.AddWithValue("$p" + i, args[i] ?? DBNull.Value); return command; }
     public List<JsonObject> Query(string sql, params object?[] args)
     {
@@ -168,7 +180,30 @@ public sealed partial class Workspace : IDisposable
     }.Where(text => text.Length > 0));
     public void SaveKey(string provider, string secret) => Protect(Path.Combine(dataHome, "native-credentials", AccountId, provider + ".bin"), secret);
     public string Key(string provider) => Unprotect(Path.Combine(dataHome, "native-credentials", AccountId, provider + ".bin")) ?? "";
-    public string CreateChat(string? project = null) { var id = Guid.NewGuid().ToString("N"); Execute("INSERT INTO chats(id,account_id,project_id,name,created_at,updated_at) VALUES($p0,$p1,$p2,'New chat',$p3,$p3)", id, AccountId, project, Now); return id; }
+    public string CreateChat(string? project = null, string name = "New chat") {
+        var id = Guid.NewGuid().ToString("N");
+        Execute("INSERT INTO chats(id,account_id,project_id,name,created_at,updated_at) VALUES($p0,$p1,$p2,$p3,$p4,$p4)", id, AccountId, project, name, Now);
+        return id;
+    }
+    internal static string ConversationTitle(string? prompt)
+    {
+        var normalized = System.Text.RegularExpressions.Regex.Replace(prompt?.Trim() ?? "", @"[\s\p{Cc}]+", " ").Trim();
+        if (normalized.Length == 0) return "Conversation";
+        var elements = new System.Globalization.StringInfo(normalized);
+        return elements.SubstringByTextElements(0, Math.Min(56, elements.LengthInTextElements));
+    }
+    internal void NameUntitledChats()
+    {
+        foreach (var chat in Query("""
+            SELECT c.id,(SELECT m.content FROM messages m WHERE m.chat_id=c.id AND m.role='user' AND m.deleted_at IS NULL
+                ORDER BY m.created_at,m.rowid LIMIT 1) AS prompt
+            FROM chats c WHERE c.account_id=$p0 AND c.deleted_at IS NULL AND (c.name IS NULL OR trim(c.name) IN ('','New chat'))
+              AND NOT EXISTS (SELECT 1 FROM settings WHERE key='native.manualChatTitle.' || c.id)
+              AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id=c.id AND m.deleted_at IS NULL)
+            """, AccountId))
+            Execute("UPDATE chats SET name=$p0,updated_at=$p1 WHERE id=$p2",
+                ConversationTitle(chat["prompt"]?.ToString()), Now, chat["id"]!.ToString());
+    }
     public string AddMessage(string chat, string role, string content, string? model = null, string? attachmentDisplay = null) {
         if (Query("SELECT id FROM chats WHERE id=$p0 AND deleted_at IS NULL", chat).Count == 0 || Query("SELECT chat_id FROM side_chats WHERE chat_id=$p0 AND expires_at<=$p1", chat, Now).Count > 0) throw new InvalidOperationException("This conversation is no longer available.");
         var id = Guid.NewGuid().ToString("N");

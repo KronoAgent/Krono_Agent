@@ -66,6 +66,10 @@ public sealed partial class MainPage
     }
     void RefreshSyncedViews()
     {
+        settingsView = null;
+        workspace.NameUntitledChats();
+        PurgeArchivedChats();
+        RefreshArchivedChats();
         // The game view already saved before navigation. Discard its cached copy without saving again.
         if (games is not null && !ReferenceEquals(Body.Content, games)) { games.DiscardCachedView(); games = null; }
         KronoDesign.ApplyTypography(workspace, this); ApplyTheme(workspace.Setting("native.theme"));

@@ -68,7 +68,9 @@ public sealed partial class GamesWorkspace
     public void PauseAndSave(string reason = "Game paused")
     {
         if (disposed || !stateReady) return;
-        paused = true; timer.Stop(); SaveCurrent(false); Draw();
+        var wasPlaying = !paused;
+        paused = true; timer.Stop(); SaveCurrent(false);
+        if (wasPlaying && IsLoaded) Draw();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(status, reason);
     }
     public void DiscardCachedView() { disposed = true; timer.Stop(); }

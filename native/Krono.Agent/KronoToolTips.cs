@@ -107,6 +107,9 @@ public static class KronoToolTips
     [DllImport("user32.dll")]
     static extern bool ScreenToClient(nint hwnd, ref ScreenPoint point);
 
+    internal static bool IsPointerOver(FrameworkElement owner) =>
+        GetCursorPos(out var cursor) && ContainsScreenPoint(owner, cursor.X, cursor.Y);
+
     internal static bool ContainsScreenPoint(FrameworkElement owner, int x, int y)
     {
         if (!owner.IsLoaded || owner.Visibility != Visibility.Visible ||
