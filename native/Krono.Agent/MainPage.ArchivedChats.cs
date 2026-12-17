@@ -64,16 +64,44 @@ public sealed partial class MainPage
         panel.Children.Add(heading);
         archivedChatGroups = new StackPanel { Spacing = 14 };
         panel.Children.Add(archivedChatGroups);
-        ShowContext(null);
+        if (settingsView is null || !ReferenceEquals(Body.Content, settingsView.Value.Page))
+            ShowSettings("Conversations", reuse: true);
+        var settings = settingsView!.Value;
+        settings.Categories.SelectedItem = null;
         archivedChatsPage = KronoDesign.ScrollPage(panel);
-        KronoDesign.Present(Body, archivedChatsPage);
+        KronoDesign.Present(settings.Page, archivedChatsPage);
         RefreshArchivedChats();
         RememberNavigation(new("settings", "Archived chats"));
     }
 
+    void PreviewArchive(string id, string name)
+    {
+        if (settingsView is not { } settings) return;
+        var transcript = new StackPanel { Spacing = 22 };
+        foreach (var row in workspace.Query("""
+            SELECT m.* FROM messages m JOIN chats c ON c.id=m.chat_id
+            WHERE c.id=$p0 AND c.account_id=$p1 AND c.archived=1 AND c.deleted_at IS NULL
+              AND m.deleted_at IS NULL ORDER BY m.created_at,m.rowid
+            """, id, workspace.AccountId))
+            AddBubble(row["role"]!.ToString(), row["content"]?.ToString() ?? "", row["id"]!.ToString(),
+                row["created_at"]!.GetValue<long>(), row["model"]?.ToString(), row["attachment_display"]?.ToString(), transcript);
+        var page = new Grid { RowSpacing = 16 };
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new RowDefinition());
+        var header = new StackPanel { Spacing = 8 };
+        header.Children.Add(Button("Back to archived chats", ShowArchivedChats));
+        header.Children.Add(new TextBlock { Text = name, FontSize = 24, TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Archived conversation · Read-only preview", Opacity = .75 });
+        page.Children.Add(header);
+        var scroll = KronoDesign.ScrollPage(transcript);
+        Grid.SetRow(scroll, 1);
+        page.Children.Add(scroll);
+        KronoDesign.Present(settings.Page, page);
+    }
+
     void RefreshArchivedChats()
     {
-        if (!ReferenceEquals(Body.Content, archivedChatsPage) || archivedChatGroups is not { } list) return;
+        if (!ReferenceEquals(settingsView?.Page.Content, archivedChatsPage) || archivedChatGroups is not { } list) return;
         var chats = workspace.Query("""
             SELECT c.id,c.name,p.id AS project_id,p.name AS project_name FROM chats c
             LEFT JOIN projects p ON p.id=c.project_id AND p.deleted_at IS NULL
@@ -91,7 +119,7 @@ public sealed partial class MainPage
                 var id = row["id"]!.ToString();
                 var name = row["name"]?.ToString() is { Length: > 0 } value ? value : "Conversation";
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                actions.Children.Add(Button("Open", () => OpenNormalChat(id)));
+                actions.Children.Add(Button("Preview", () => PreviewArchive(id, name)));
                 actions.Children.Add(Button("Restore", async () => {
                     await ToggleChatArchive(new(RailKind.Chat, name, id, Archived: true));
                     RefreshArchivedChats();

@@ -31,11 +31,11 @@ public sealed partial class MainPage
     bool resizeQueued;
     double? preferredSideWidth;
 
-    void OpenSideChat(bool animate = true)
+    void OpenSideChat(bool animate = true, string? target = null)
     {
         try {
             if (chatId is null) throw new InvalidOperationException("Start a conversation before opening a side chat.");
-            if (sideChat?.ParentChatId == chatId) {
+            if (sideChat?.ParentChatId == chatId && (target is null || target == sideChat.ConversationId)) {
                 RememberSideWorkspaceView();
                 splitWorkspace = null;
                 if (!ReferenceEquals(SideBody.Content, sideChat)) SideBody.Content = sideChat;
@@ -44,9 +44,10 @@ public sealed partial class MainPage
                 sideChat.FocusComposer();
                 return;
             }
-            var savedView = CurrentSideWorkspace?.Conversation;
+            if (sideChat?.IsRunning == true) { ShowNotice("Wait for the side chat to finish.", success: false); return; }
+            var savedView = target is null ? CurrentSideWorkspace?.Conversation : CurrentSideWorkspace?.Views.GetValueOrDefault(target);
             var existing = workspace.Query("SELECT chat_id FROM side_chats WHERE parent_chat_id=$p0 AND expires_at>$p1 ORDER BY chat_id=$p2 DESC, expires_at DESC LIMIT 1",
-                chatId, Workspace.Now, savedView?.Id).FirstOrDefault()?["chat_id"]?.ToString();
+                chatId, Workspace.Now, target ?? savedView?.Id).FirstOrDefault()?["chat_id"]?.ToString();
             var project = workspace.Query("SELECT project_id FROM chats WHERE id=$p0", chatId).FirstOrDefault()?["project_id"]?.ToString();
             var id = existing ?? workspace.CreateSideChat(chatId);
             RememberSideWorkspaceView();
@@ -73,13 +74,14 @@ public sealed partial class MainPage
     {
         var closingChat = sideChat;
         if (closingChat is not null && CurrentSideWorkspace is { } state)
-            state.Conversation = closingChat.CaptureView();
+            state.Views[closingChat.ConversationId] = state.Conversation = closingChat.CaptureView();
         sideChat = null;
         if (splitWorkspace is null) SetSideChatVisible(false, clearContent: true);
         closingChat?.Dispose();
     }
     async void SetSideChatVisible(bool visible, bool animate = false, bool clearContent = false)
     {
+        if (visible) SyncSideTabs();
         var changed = sideOpen != visible;
         sideOpen = visible;
         UpdateSplitControls();
@@ -91,7 +93,7 @@ public sealed partial class MainPage
         SideSurface.RenderTransform = sideSlide;
         SideGrip.RenderTransform = gripSlide;
         if (visible) {
-            preferredSideWidth ??= double.TryParse(workspace.Setting("native.sideWidth"), out var saved) && double.IsFinite(saved) ? saved : 380;
+            preferredSideWidth ??= double.TryParse(workspace.Setting("native.sideWidth"), out var saved) && double.IsFinite(saved) ? saved : SplitHost.ActualWidth * .5;
             SideGrip.Visibility = SideSurface.Visibility = Visibility.Visible;
             SideGrip.IsHitTestVisible = false;
             SideSurface.IsHitTestVisible = true;
@@ -148,7 +150,7 @@ public sealed partial class MainPage
     double FitSideWidth(double width)
     {
         var available = Math.Max(0, SplitHost.ActualWidth - SideGrip.Width);
-        var max = Math.Min(620, Math.Max(available * .45, available - 340));
+        var max = Math.Max(available * .5, available - 340);
         return Math.Clamp(width, Math.Min(260, available * .32), max);
     }
 
@@ -157,7 +159,7 @@ public sealed partial class MainPage
         if (splitClip is null) SplitHost.Clip = splitClip = new RectangleGeometry();
         splitClip.Rect = new Windows.Foundation.Rect(0, 0, SplitHost.ActualWidth, SplitHost.ActualHeight);
         if (sideOpen && resizePreview is null)
-            SideColumn.Width = new GridLength(FitSideWidth(preferredSideWidth ?? 380));
+            SideColumn.Width = new GridLength(FitSideWidth(preferredSideWidth ?? SplitHost.ActualWidth * .5));
     }
     void OpenNormalChat(string id)
     {

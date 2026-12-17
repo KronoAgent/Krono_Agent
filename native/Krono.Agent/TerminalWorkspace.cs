@@ -22,6 +22,21 @@ public sealed class TerminalWorkspace : Grid, IDisposable
     bool disposed;
     bool backgroundMode;
     internal bool HasRunningCommands => terminals.Values.Any(terminal => terminal.CommandRunning);
+    readonly Grid tabHeader;
+    internal TabView WorkspaceTabs => tabs;
+    bool isSplit;
+    Microsoft.UI.Xaml.Media.Brush TerminalBrush() => isSplit
+        ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent)
+        : KronoDesign.ThemeBrush(TerminalSurface, ActualTheme);
+    internal void SetSplit(bool split)
+    {
+        isSplit = split;
+        tabHeader.Visibility = split ? Visibility.Collapsed : Visibility.Visible;
+        selectedTerminal.Background = TerminalBrush();
+        foreach (var session in terminals.Values) session.Screen.Background = TerminalBrush();
+    }
+    internal void NewSideTab() => _ = Create();
+    internal Task CloseSideTab(TabViewItem tab) => CloseTab(tab, (string)tab.Tag);
     internal TabViewItem? SelectedWorkspaceTab => tabs.SelectedItem as TabViewItem;
     internal void RestoreWorkspaceTab(TabViewItem? tab)
     {
@@ -56,14 +71,15 @@ public sealed class TerminalWorkspace : Grid, IDisposable
         var frame = new Grid();
         frame.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         frame.RowDefinitions.Add(new RowDefinition());
-        frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Create(), fitAll: true));
+        tabHeader = KronoDesign.CreateTabStrip(tabs, () => _ = Create(), fitAll: true);
+        frame.Children.Add(tabHeader);
         frame.Children.Add(selectedTerminal);
-        void PaintContent() => selectedTerminal.Background = KronoDesign.ThemeBrush(TerminalSurface, selectedTerminal.ActualTheme);
+        void PaintContent() => selectedTerminal.Background = TerminalBrush();
         selectedTerminal.Loaded += (_, _) => PaintContent();
         selectedTerminal.ActualThemeChanged += (_, _) => PaintContent();
         KronoInputMotion.RegisterPaletteRefresh(selectedTerminal, PaintContent);
         Grid.SetRow(selectedTerminal, 1);
-        Children.Add(KronoDesign.FrameTabContent(frame, "KronoSidebar"));
+        Children.Add(KronoDesign.FrameTabContent(frame, "KronoSidebar", () => isSplit));
         tabs.SelectionChanged += (_, _) => {
             var terminal = terminals.Values.FirstOrDefault(session => ReferenceEquals(session.Tab, tabs.SelectedItem));
             selectedTerminal.Content = terminal?.Screen;
@@ -83,7 +99,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
         };
         Loaded += async (_, _) => {
             if (disposed) return;
-            var firstOpen = !hasOpened;
+            var firstOpen = !hasOpened || tabs.TabItems.Count == 0;
             hasOpened = true;
             if (firstOpen && tabs.TabItems.Count == 0) await Create();
             if (tabs.SelectedItem is TabViewItem { Tag: string id } && terminals.TryGetValue(id, out var terminal)) {
@@ -102,7 +118,7 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             closing.Remove(id);
             if (disposed || !terminals.Remove(id, out var terminal)) return;
             tabs.TabItems.Remove(tab);
-            if (tabs.TabItems.Count == 0) _ = Create();
+            if (tabs.TabItems.Count == 0 && tabHeader.Visibility == Visibility.Visible) _ = Create();
             if (terminal.Ready) {
                 try { await worker.Request(Guid.NewGuid().ToString(), "terminal:close", new { id }); }
                 catch (Exception error) when (error is InvalidOperationException or IOException) { /* The shell may have exited while closing. */ }
@@ -125,11 +141,15 @@ public sealed class TerminalWorkspace : Grid, IDisposable
             FontFamily = KronoDesign.CodeFont, FontSize = KronoDesign.CodeSize, TextWrapping = TextWrapping.NoWrap,
             SurfaceFeedbackEnabled = false, UseSystemFocusVisuals = false,
             BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
-            Background = KronoDesign.ThemeBrush(TerminalSurface, ActualTheme), VerticalContentAlignment = VerticalAlignment.Top };
+            Background = TerminalBrush(), VerticalContentAlignment = VerticalAlignment.Top };
+        // WinUI otherwise paints the focused text field over the workspace pattern.
+        var transparent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        screen.Resources["TextControlBackgroundFocused"] = transparent;
+        screen.Resources["TextControlBackgroundPointerOver"] = transparent;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(screen, "TerminalOutput");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(screen, agent ? "Agent terminal" : "PowerShell terminal");
-        screen.ActualThemeChanged += (_, _) => screen.Background = KronoDesign.ThemeBrush(TerminalSurface, screen.ActualTheme);
-        KronoInputMotion.RegisterPaletteRefresh(screen, () => screen.Background = KronoDesign.ThemeBrush(TerminalSurface, screen.ActualTheme));
+        screen.ActualThemeChanged += (_, _) => screen.Background = TerminalBrush();
+        KronoInputMotion.RegisterPaletteRefresh(screen, () => screen.Background = TerminalBrush());
         var tab = new TabViewItem { Header = name, Tag = id };
         KronoDesign.StyleTabHeader(tab, TerminalSurface, fitAll: true);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, name);

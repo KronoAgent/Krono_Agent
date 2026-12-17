@@ -420,8 +420,20 @@ public static class KronoDesign
         void Refresh()
         {
             if (new AccessibilitySettings().HighContrast) return;
-            control.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 169, 39, 53));
-            control.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 122, 28, 39));
+            if (control is Button button)
+                button.Template = (ControlTemplate)Application.Current.Resources["KronoPressTemplate"];
+            else if (control is MenuFlyoutItem) {
+                control.BorderThickness = new Thickness(0, 0, 0, 4);
+                control.CornerRadius = new CornerRadius(8);
+            }
+            control.Background = new LinearGradientBrush {
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops = {
+                    new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(255, 205, 56, 70) },
+                    new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(255, 155, 24, 43) }
+                }
+            };
+            control.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 97, 14, 27));
             control.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
         }
         Refresh();
@@ -693,11 +705,11 @@ public static class KronoDesign
         return icon;
     }
 
-    internal static Border FrameTabContent(UIElement content, string surface = "KronoSurface")
+    internal static Border FrameTabContent(UIElement content, string surface = "KronoSurface", Func<bool>? split = null)
     {
         const float radius = 12;
         var frame = new Border { CornerRadius = new CornerRadius(radius), Child = content };
-        void ApplyPalette() => frame.Background = ThemeBrush(surface, frame.ActualTheme);
+        void ApplyPalette() => frame.Background = split?.Invoke() == true ? null : ThemeBrush(surface, frame.ActualTheme);
         frame.Loaded += (_, _) => ApplyPalette();
         frame.ActualThemeChanged += (_, _) => ApplyPalette();
         var visual = ElementCompositionPreview.GetElementVisual(frame);

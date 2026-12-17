@@ -9,6 +9,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.14" />
+    <Compile Include="..\Krono.Agent\LocalTitleModel.cs" Link="LocalTitleModel.cs" />
     <Compile Include="..\Krono.Agent\Workspace.cs" Link="Workspace.cs" />
     <Compile Include="..\Krono.Agent\Workspace.Google.cs" Link="Workspace.Google.cs" />
     <Compile Include="..\Krono.Agent\Workspace.Sync.cs" Link="Workspace.Sync.cs" />

@@ -9,6 +9,8 @@ public sealed partial class MainPage
     {
         public string Kind = WorkspaceHome;
         public bool Open;
+        public HashSet<string> TabKinds = [], HiddenChats = [];
+        public Dictionary<string, SideChatPanel.ViewState> Views = [];
         public TabViewItem? BrowserTab, TerminalTab;
         public Grid? FilesHost;
         public FileBrowserView? Files;

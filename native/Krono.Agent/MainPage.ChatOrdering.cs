@@ -333,8 +333,6 @@ public sealed partial class MainPage
         draftVersion++;
         draftProject = project;
         chatId = loadedContext = null;
-        composer.Text = "";
-        ClearAttachments();
         ShowChats();
         NativeMarkdown.Focus(composer);
     }

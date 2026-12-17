@@ -189,6 +189,7 @@ public sealed partial class Workspace : IDisposable
     {
         var normalized = System.Text.RegularExpressions.Regex.Replace(prompt?.Trim() ?? "", @"[\s\p{Cc}]+", " ").Trim();
         if (normalized.Length == 0) return "Conversation";
+        normalized = LocalTitleModel.Summarize(normalized);
         var elements = new System.Globalization.StringInfo(normalized);
         return elements.SubstringByTextElements(0, Math.Min(56, elements.LengthInTextElements));
     }

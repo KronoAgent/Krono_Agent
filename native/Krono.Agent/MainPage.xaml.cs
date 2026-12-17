@@ -111,6 +111,7 @@ public sealed partial class MainPage : Page
     internal void PrepareWindowClose()
     {
         if (pageClosing) return;
+        try { SaveComposerDraft(); } catch (Exception error) { App.RecordFault("Save draft", error); }
         pageClosing = true;
         streamTimer.Stop();
         updateTimer.Stop();
@@ -356,6 +357,7 @@ public sealed partial class MainPage : Page
         provider = workspace.Setting("native.provider"); if (provider.Length == 0) provider = "openai";
         model = workspace.Setting("native.model." + provider); if (model.Length == 0 && !CompatibleEndpoint) { model = workspace.Setting("native.model"); workspace.SetSetting("native.model." + provider, model); workspace.SetSetting("native.model", ""); }
         if (IsLocalModelProvider(provider)) model = "";
+        ApplyBackgroundSymbols();
         KronoDesign.ApplyTypography(workspace, this); ApplyTheme(workspace.Setting("native.theme"));
         foreach (var id in ProviderCatalog.Ids.Where(ProviderCatalog.Compatible)) {
             if (workspace.Setting("native.tools." + id) != "true") continue;
@@ -446,6 +448,7 @@ public sealed partial class MainPage : Page
         ClearApprovalDetails();
         CloseSideChat();
         sessionTimer.Stop(); worker?.Dispose(); worker = null; browser?.Dispose(); browser = null; terminal?.Dispose(); terminal = null; games?.Dispose(); games = null;
+        SaveComposerDraft(); draftKey = null; draftFiles.Clear();
         try { await workspace.Logout(allDevices); }
         finally {
             ResetNavigationHistory();
@@ -464,7 +467,7 @@ public sealed partial class MainPage : Page
             UpdateToolsLauncher(false);
             streamTimer.Stop(); EndLiveWork(); responseBuffer.Clear(); streaming = null; model = ""; RefreshChatModelLabel();
             splitWorkspace = null; SideBody.Content = null; SetSideChatVisible(false);
-            sideWorkspaceChat = null; sideWorkspaceStates.Clear();
+            sideWorkspaceChat = null; sideWorkspaceStates.Clear(); watchedTabs.Clear();
             browserSideHost = terminalSideHost = null;
             fileBrowser = null; fileChangesChat = null; reviewedChanges = null;
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear();
@@ -502,7 +505,7 @@ public sealed partial class MainPage : Page
     }
     static ComboBox Choices(string label, string[] choices, string selected, Action<string> change)
     {
-        var box = new KronoComboBox { Header = label, ItemsSource = choices, SelectedItem = selected };
+        var box = new KronoComboBox { Header = label, ItemTemplate = (DataTemplate)Application.Current.Resources["ChoiceLabel"], ItemsSource = choices, SelectedItem = selected };
         AutomationProperties.SetAutomationId(box, label.Replace(" ", ""));
         box.SelectionChanged += (_, _) => { if (box.SelectedItem is string value) change(value); }; return box;
     }
@@ -755,6 +758,9 @@ public sealed partial class MainPage : Page
         workspace.Execute("UPDATE chats SET deleted_at=$p0,updated_at=$p0 WHERE id=$p1 AND account_id=$p2 AND deleted_at IS NULL", Workspace.Now, id, account);
         if (chatId == id) OpenDraft(draftProject);
         else ReloadChats();
+        var key = $"native.draft.{account}.chat.{id}";
+        draftFiles.Remove(key);
+        workspace.Execute("DELETE FROM settings WHERE key=$p0", key);
     }
 
     static Button HistoryAction(string name, FrameworkElement icon, Action action)
@@ -793,7 +799,7 @@ public sealed partial class MainPage : Page
         UpdateSplitControls();
         if (ReferenceEquals(Body.Content, chatView)) RestoreSideWorkspaceForChat();
         if (sideOpen && splitWorkspace == "Files" && fileBrowser?.Project != project) OpenWorkspace("Files");
-        if (attachments.Count > 0 && attachmentChat != chatId) ClearAttachments();
+        SwitchComposerDraft(project);
         welcomeChat.Visibility = chatId is null ? Visibility.Visible : Visibility.Collapsed;
         var contextKey = (chatId ?? "draft") + ":" + project;
         if (loadedContext != contextKey) {
@@ -842,7 +848,7 @@ public sealed partial class MainPage : Page
     }
     static TextBlock ComposerLabel(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 
-    void AddBubble(string role, string text, string messageId, long createdAt, string? responseModel, string? attachmentDisplay)
+    void AddBubble(string role, string text, string messageId, long createdAt, string? responseModel, string? attachmentDisplay, StackPanel? preview = null)
     {
         var box = new StackPanel { Spacing = 8 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -863,13 +869,13 @@ public sealed partial class MainPage : Page
             }
             AddCompletedWork(box, messageId, summary);
         }
-        var body = Markdown(visibleText, messages, role == "user" ? 38 : 0);
+        var body = Markdown(visibleText, preview ?? messages, role == "user" ? 38 : 0);
         if (role != "user") {
             AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
             KronoDesign.ColorAssistantMessage(body);
         }
         if (text.Length > 0 || role != "user") box.Children.Add(body);
-        if (summary is not null) AddChangeSummary(box, summary);
+        if (summary is not null && preview is null) AddChangeSummary(box, summary);
         if (role != "user") {
             box.Children.Add(MessageActions(visibleText, createdAt, responseModel));
             box.Children.Add(new TextBlock { Text = "Krono can make mistakes. Verify important details.", FontSize = 11, Opacity = .58, TextWrapping = TextWrapping.Wrap });
@@ -886,6 +892,7 @@ public sealed partial class MainPage : Page
             card.ActualThemeChanged += (_, _) => PaintCard();
             bubble = card;
         }
+        if (preview is not null) { preview.Children.Add(bubble); return; }
         messages.Children.Add(bubble);
         if (role == "user") AddMapMark(bubble, text.Length == 0 ? "Attached files" : text);
     }
@@ -910,9 +917,8 @@ public sealed partial class MainPage : Page
             var text = TextAttachment.Compose(composer.Text, files.Select(file => file.Text).OfType<TextAttachment>().ToArray());
             foreach (var file in files.Where(file => file.Text is null))
                 text += (text.Length == 0 ? "" : "\n\n") + "[Attached file: " + file.Name + "]";
-            var provisionalName = Workspace.ConversationTitle(title);
             var newChat = chatId is null;
-            chatId ??= workspace.CreateChat(draftProject, provisionalName);
+            chatId ??= workspace.CreateChat(draftProject, Workspace.ConversationTitle(title));
             runChat = chatId;
             var reasoning = reasoningEffort;
             var context = workspace.Setting("native.chatContext");
@@ -923,11 +929,11 @@ public sealed partial class MainPage : Page
             var display = files.Length == 0 ? null : JsonSerializer.Serialize(new SentAttachments(composer.Text,
                 files.Select(file => new SentAttachment(file.Name, file.Thumbnail)).ToArray()));
             var messageId = workspace.AddMessage(chatId, "user", text, attachmentDisplay: display);
-            NativeMarkdown.Clear(composer); ClearAttachments();
+            NativeMarkdown.Clear(composer); ClearAttachments(); SaveComposerDraft();
             var firstMessage = workspace.Query("SELECT id FROM messages WHERE chat_id=$p0 LIMIT 2", chatId).Count == 1;
             var unnamed = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString()?.Trim() is null or "" or "New chat";
             var autoTitle = (firstMessage || unnamed) && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
-            if (autoTitle && !newChat) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", provisionalName, chatId);
+            if (autoTitle && !newChat) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", Workspace.ConversationTitle(title), chatId);
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();
@@ -948,18 +954,12 @@ public sealed partial class MainPage : Page
             }));
             if (IsReasoningEffort(reasoning)) request["reasoningEffort"] = reasoning;
             var activeWorker = worker!;
-            var titleProvider = provider;
-            var titleEndpoint = ProviderEndpoint;
             await activeWorker.Request(runId, "run", request);
             if (generation != sessionGeneration) return;
-            var titleContext = responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset);
             var answer = FinalizeRunResponse();
             var answerId = workspace.AddMessage(runChat, "assistant", answer, responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
-            if (autoTitle)
-                _ = GenerateChatTitle(activeWorker, generation, runChat, provisionalName, titleProvider, responseModel,
-                    titleEndpoint, apiKey, title, answer.Length > 0 ? answer : titleContext);
             RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
@@ -1339,9 +1339,22 @@ public sealed partial class MainPage : Page
         catalogPicker.SelectedItem = providerNames.Contains(preferred) ? preferred : "OpenAI";
     }
 
+    void ApplyBackgroundSymbols()
+    {
+        WorkspacePattern.Visibility = LoginPattern.Visibility = workspace.Setting("native.backgroundSymbols") == "false"
+            ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     void BuildAppearanceSettings(StackPanel panel)
     {
         panel.Children.Add(Choices("Appearance", ["system", "dark", "light", "halloween"], workspace.Setting("native.theme") is { Length: > 0 } t ? t : "system", value => { workspace.SetSetting("native.theme", value); ApplyTheme(value, animate: true); }));
+        var symbols = KronoDesign.Toggle("Show background symbols", workspace.Setting("native.backgroundSymbols") != "false");
+        AutomationProperties.SetAutomationId(symbols, "BackgroundSymbols");
+        symbols.Toggled += (_, _) => {
+            workspace.SetSetting("native.backgroundSymbols", symbols.IsOn ? "true" : "false");
+            ApplyBackgroundSymbols();
+        };
+        panel.Children.Add(symbols);
         KronoComboBox FontChoice(string header, string key, string[] choices) {
             var value = workspace.Setting(key) is { Length: > 0 } saved ? saved : choices[0];
             return new KronoComboBox { Header = header, ItemsSource = choices.Append(value).Distinct().ToArray(),

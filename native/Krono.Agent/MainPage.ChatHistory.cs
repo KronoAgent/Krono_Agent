@@ -121,7 +121,7 @@ public sealed partial class MainPage
         menu.Items.Add(archive);
         menu.Items.Add(move);
         if (chat.Id == chatId) {
-            var side = new MenuFlyoutItem { Text = "Open side chat", Icon = new SymbolIcon(Symbol.OpenPane) };
+            var side = new MenuFlyoutItem { Text = "Start a linked conversation", Icon = new SymbolIcon(Symbol.OpenPane) };
             side.Click += (_, _) => {
                 if (chat.Id == chatId) OpenSideChat();
             };
@@ -153,24 +153,6 @@ public sealed partial class MainPage
         workspace.SetSetting("native.manualChatTitle." + id, "true");
         if (activityChatId == id) RunActivity.Message = updated;
         ReloadChats();
-    }
-
-    async Task GenerateChatTitle(AgentWorker activeWorker, int generation, string id, string provisionalName,
-        string providerId, string modelId, string endpoint, string key, string prompt, string reply)
-    {
-        try {
-            var generated = await activeWorker.Request(Guid.NewGuid().ToString(), "chat-title", new {
-                providerId, modelId, endpoint, apiKey = key, prompt = prompt[..Math.Min(800, prompt.Length)],
-                reply = reply[..Math.Min(800, reply.Length)]
-            });
-            if (generation != sessionGeneration || generated?["title"]?.ToString() is not { Length: > 0 } title) return;
-            workspace.Execute("""
-                UPDATE chats SET name=$p0,updated_at=$p1
-                WHERE id=$p2 AND account_id=$p3 AND deleted_at IS NULL AND name=$p4
-                  AND NOT EXISTS(SELECT 1 FROM settings WHERE key='native.manualChatTitle.' || $p2)
-                """, title, Workspace.Now, id, workspace.AccountId, provisionalName);
-            ReloadChats();
-        } catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException) { }
     }
 
     void ChatActionsClicked(object sender, RoutedEventArgs args)

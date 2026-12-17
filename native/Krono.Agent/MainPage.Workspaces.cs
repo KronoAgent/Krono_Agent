@@ -246,6 +246,7 @@ public sealed partial class MainPage
             case "Terminal":
                 if (worker is null) return;
                 terminal ??= new TerminalWorkspace(worker);
+                terminal.SetSplit(true);
                 if ((runId ?? scheduledRun?.Id) is { } active) terminal.SelectAgentRun(active);
                 else terminal.RestoreWorkspaceTab(saved?.TerminalTab);
                 content = terminal;
@@ -259,21 +260,9 @@ public sealed partial class MainPage
             Body.Content = null;
             ShowChats();
         }
-        var host = new Grid { RowSpacing = 8 };
-        host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        host.RowDefinitions.Add(new RowDefinition());
-        var toolbar = new Grid { ColumnSpacing = 5 };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition());
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(new TextBlock { Text = kind, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        if (kind != WorkspaceHome) {
-            var switcher = new Button { Content = "Tools", Flyout = WorkspaceMenu() };
-            Grid.SetColumn(switcher, 1);
-            toolbar.Children.Add(switcher);
-        }
-        host.Children.Add(toolbar);
+        var host = new Grid();
         TakeWorkspaceFromSideHost(content)?.Children.Remove(content);
-        Grid.SetRow(content, 1);
+        Grid.SetRow(content, 0);
         host.Children.Add(content);
         if (ReferenceEquals(content, browser)) browserSideHost = host;
         else if (ReferenceEquals(content, terminal)) terminalSideHost = host;
@@ -284,6 +273,7 @@ public sealed partial class MainPage
 
     void DetachWorkspace(FrameworkElement content)
     {
+        if (ReferenceEquals(content, terminal)) terminal?.SetSplit(false);
         var parent = TakeWorkspaceFromSideHost(content);
         if (parent is null) return;
         if (ReferenceEquals(SideBody.Content, parent)) RememberSideWorkspaceView();
@@ -399,7 +389,7 @@ public sealed partial class MainPage
         previewPane.RowDefinitions.Add(new RowDefinition());
         previewPane.Children.Add(files.Title);
         var content = KronoDesign.ScrollPage(new ScrollViewer { Content = files.Text, Padding = new Thickness(0, 0, 14, 0) }, "KronoSidebar");
-        Grid.SetRow(content, 1);
+        Grid.SetRow(content, 0);
         previewPane.Children.Add(content);
         Grid.SetRow(previewPane, 3);
         layout.Children.Add(previewPane);

@@ -21,14 +21,14 @@ public sealed partial class MainPage
     bool workAutoCollapsed;
     bool workScrollQueued;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
-    const string WorkspaceHome = "New window";
+    const string WorkspaceHome = "New tab";
 
     MenuFlyout WorkspaceMenu()
     {
         var menu = KronoDesign.CreateMenu();
-        foreach (var (name, icon) in new[] { (WorkspaceHome, Symbol.Add), ("Browser", Symbol.World), ("Terminal", Symbol.Document), ("Files", Symbol.Folder) }) {
+        foreach (var (name, icon) in new[] { (SideConversation, Symbol.Comment), ("Browser", Symbol.World), ("Terminal", Symbol.Document), ("Files", Symbol.Folder) }) {
             var item = new MenuFlyoutItem { Text = name, Icon = new SymbolIcon(icon) };
-            item.Click += (_, _) => { try { OpenWorkspace(name); } catch (Exception error) { Error(error); } };
+            item.Click += (_, _) => { try { AddSideTab(name); } catch (Exception error) { Error(error); } };
             menu.Items.Add(item);
         }
         return menu;
@@ -51,8 +51,8 @@ public sealed partial class MainPage
     StackPanel BuildWorkspacePicker()
     {
         var choices = new StackPanel { Spacing = 8 };
-        foreach (var name in new[] { "Browser", "Terminal", "Files" }) {
-            var button = Button(name, () => OpenWorkspace(name));
+        foreach (var name in new[] { SideConversation, "Browser", "Terminal", "Files" }) {
+            var button = Button(name, () => AddSideTab(name));
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             choices.Children.Add(button);
         }
@@ -460,7 +460,7 @@ public sealed partial class MainPage
                 header.ColumnDefinitions.Add(new ColumnDefinition());
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 header.Children.Add(WorkCaption("Raw JSON"));
-                copy = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28,
+                copy = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28, MinHeight = 0,
                     Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
                 KronoInputMotion.AttachFlatHover(copy);
                 KronoToolTips.Set(copy, "Copy JSON");

@@ -81,6 +81,9 @@ public static class KronoWindowCapture {
     struct CursorInfo { public int Size, Flags; public IntPtr Cursor; public int X, Y; }
     [DllImport("user32.dll")]
     static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")]
+    static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    public static bool IsHand() { return CursorHandle() == LoadCursor(IntPtr.Zero, new IntPtr(32649)); }
     public static IntPtr CursorHandle() {
         var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
         return GetCursorInfo(ref info) ? info.Cursor : IntPtr.Zero;
@@ -313,7 +316,7 @@ function OpenSideChatFromMenu {
     $actions = $selection[0].FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
     if (!$actions) { throw 'The selected chat has no actions button' }
     ($actions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
-    Invoke 'Open side chat' -ByName
+    Invoke 'Start a linked conversation' -ByName
 }
 function SelectSettingsCategory([string]$Name) {
     $rail = Find 'SettingsCategories'
@@ -325,7 +328,7 @@ function SelectSettingsCategory([string]$Name) {
 function SelectChoice([string]$Id, [string]$Name, [switch]$ClosesOwner) {
     $box = Find $Id
     $popup = $box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-    $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name, [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
     $deadline = (Get-Date).AddSeconds(10)
     do {
         if ($popup.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { $popup.Expand() }
@@ -1116,15 +1119,85 @@ public static class PluginFixture {
             SelectNav 'Settings'
             SelectSettingsCategory 'Appearance'
             SelectChoice 'Appearance' 'dark'
+            $symbols = (Find 'BackgroundSymbols').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if ($symbols.Current.ToggleState -ne 'On') { throw 'Symbols should default to on' }
+            $symbols.Toggle()
+            Start-Sleep -Milliseconds 300
+            Capture 'native-symbols-off.png'
+            $symbols.Toggle()
             SelectNav 'Chats'
             Find 'Chat deletion fixture' -ByName | Out-Null
-            Invoke 'Chat actions' -ByName
+            Invoke '+ New chat' -ByName
+            SetValue 'Composer' 'unsent new chat'
+            function SelectFixtureChat {
+                $entry = Find 'Chat deletion fixture' -ByName
+                $pattern = $null
+                while ($entry -and !$entry.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                    $entry = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($entry)
+                }
+                $pattern.Select()
+                Start-Sleep -Milliseconds 250
+            }
+            function CheckDraft([string]$Expected) {
+                $value = (Find 'Composer').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+                if ($value -cne $Expected) { throw 'Incorrect conversation draft' }
+            }
+            SelectFixtureChat
+            CheckDraft ''
+            SetValue 'Composer' 'unsent existing chat'
+            Invoke '+ New chat' -ByName
+            CheckDraft 'unsent new chat'
+            SelectFixtureChat
+            CheckDraft 'unsent existing chat'
+            OpenSideChatFromMenu
+            SetValue 'SideComposer' 'unsent side chat'
+            Start-Sleep -Milliseconds 350
+            Invoke 'AddSideTab'
+            Invoke 'Files' -ByName
+            Find 'SideTab-Files' | Out-Null
+            Capture 'native-shared-tabs.png'
+            $target = (Find 'AddSideTab').Current.BoundingRectangle
+            $handle = $script:process.MainWindowHandle
+            [KronoWindowCapture]::SetWindowPos($handle, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+            try {
+                [KronoWindowCapture]::SetPhysicalCursorPos([int]($target.Left + $target.Width/2), [int]($target.Top + $target.Height/2)) | Out-Null
+                Start-Sleep -Milliseconds 100
+                [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
+                Start-Sleep -Milliseconds 180
+                Capture 'native-side-hover.png'
+                if (![KronoWindowCapture]::IsHand()) { throw 'Expected a hand over Add side tab' }
+            } finally { [KronoWindowCapture]::SetWindowPos($handle, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null }
+            foreach ($kind in @('Browser','Terminal')) {
+                Start-Sleep -Milliseconds 300
+                Invoke 'AddSideTab'
+                $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $kind)
+                $deadline = (Get-Date).AddSeconds(5)
+                do {
+                    $entry = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+                        Where-Object { $_.Current.ClassName -like '*MenuFlyoutItem' } | Select-Object -First 1
+                } while (!$entry -and (Get-Date) -lt $deadline)
+                $entry.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Find ('SideTab-' + $kind) | Out-Null
+            }
+            Start-Sleep -Milliseconds 400
+            Capture 'native-all-side-tabs.png'
+            (Find 'SideTab-Side chat').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            $sideValue = (Find 'SideComposer').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($sideValue -ne 'unsent side chat') { throw 'Side tab lost its draft' }
+            Invoke 'Close side chat' -ByName
+            Start-Sleep -Milliseconds 300
+            $actions = (Find 'ChatList').FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions'))
+            $actions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Invoke 'Delete chat' -ByName
             Find 'Delete this chat?' -ByName | Out-Null
             Capture 'native-dark-delete-dialog.png'
             Invoke 'Cancel' -ByName
+            Start-Sleep -Milliseconds 400
             Find 'Chat deletion fixture' -ByName | Out-Null
-            Invoke 'Chat actions' -ByName
+            $actions = (Find 'ChatList').FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions'))
+            $actions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Invoke 'Delete chat' -ByName
             Find 'Delete this chat?' -ByName | Out-Null
             Invoke 'Delete chat' -ByName
@@ -1144,7 +1217,15 @@ public static class PluginFixture {
             if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $emptyProject)) { throw 'Archive showed a project with no archived chats' }
             $archivedRow = Find 'ArchivedChat-archive-proof'
             if ($archivedRow.Current.Name -ne $archiveName) { throw 'Archive did not show the full chat name' }
+            Find 'SettingsCategories' | Out-Null
             Capture 'native-archive-projects.png'
+            $preview = $archivedRow.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Preview'))
+            $preview.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Find 'Back to archived chats' -ByName | Out-Null
+            if (FindOptional 'Composer') { throw 'Archived preview exposed an editor' }
+            Invoke 'Back to archived chats' -ByName
+            $archivedRow = Find 'ArchivedChat-archive-proof'
             $restore = $archivedRow.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Restore'))
             $restore.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -1298,9 +1379,9 @@ public static class PluginFixture {
             if ($final.Trim() -ne 'Activity fixture completed.') { throw 'The final answer included work narration' }
             TestStreamingLayout 'NATIVE_SCROLL_LAYOUT_PROOF'
             Invoke '+ New chat' -ByName
-            SetValue 'Composer' 'NATIVE_TITLE_PROOF'
+            SetValue 'Composer' 'Please fix calculator buttons'
             Invoke 'Send' -ByName
-            Find 'Fixture calculator repair' -ByName | Out-Null
+            Find 'Fix calculator buttons' -ByName | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: centered approval, live work collapse, clean final answer, stable Markdown streaming and separate scroll shortcut'
             return
         }
@@ -1674,10 +1755,10 @@ public static class PluginFixture {
             Invoke 'ToolsWorkspaceLauncher'
             TestStreamingLayout 'NATIVE_SCROLL_PROOF'
             Invoke '+ New chat' -ByName
-            SetValue 'Composer' 'NATIVE_TITLE_PROOF'
+            SetValue 'Composer' 'Please fix calculator buttons'
             Invoke 'Send' -ByName
             WaitForRenderedReply 'The calculator buttons have been repaired.'
-            $titledChat = Find 'Fixture calculator repair' -ByName
+            $titledChat = Find 'Fix calculator buttons' -ByName
             $chatActions = $titledChat.FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions'))
             $chatActions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

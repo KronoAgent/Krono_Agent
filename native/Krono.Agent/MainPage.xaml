@@ -106,7 +106,11 @@
                         PointerCaptureLost="CancelSideResize" PointerCanceled="CancelSideResize">
     <Border Width="2" Margin="0,8" HorizontalAlignment="Center" Background="{ThemeResource KronoOutlineHover}" CornerRadius="1"/>
 </local:SideResizeHandle>
-<Border x:Name="SideSurface" Grid.Column="2" Visibility="Collapsed" CornerRadius="18" BorderThickness="1" BorderBrush="{ThemeResource KronoBorder}" Background="{ThemeResource KronoSidebar}" Padding="16"><ContentControl x:Name="SideBody" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/></Border>
+<Grid x:Name="SideSurface" Grid.Column="2" Visibility="Collapsed" Background="Transparent" Padding="6,3,0,0">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid x:Name="SideTabsHost"/>
+    <ContentControl x:Name="SideBody" Grid.Row="1" Margin="0,4,0,0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+</Grid>
 </Grid>
 </Grid></Border></Grid></NavigationView>
 <ProgressRing x:Name="StartupProgress" IsActive="True" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>

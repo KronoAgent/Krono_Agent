@@ -15,6 +15,10 @@ public sealed partial class BrowserWorkspace
     internal void SetBrowserHost(bool split)
     {
         isSplitBrowser = split;
+        browserContent.Background = split ? null : KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
+        foreach (var page in pages.Values)
+            page.Background = split ? null : KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
+        tabs.Visibility = split ? Visibility.Collapsed : Visibility.Visible;
         RefreshAgentTabVisibility();
     }
 

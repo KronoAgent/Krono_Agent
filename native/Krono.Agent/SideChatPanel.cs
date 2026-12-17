@@ -17,7 +17,6 @@ public sealed class SideChatPanel : Grid, IDisposable
     readonly Action transferQueued;
     readonly Action responseCompleted;
     readonly StackPanel transcript = new() { Spacing = 14 };
-    readonly ComboBox saved = new KronoComboBox { Header = "Side chats", DisplayMemberPath = "Name" };
     readonly TextBlock expiry = new() { FontSize = 12, Opacity = .7, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .8 };
     readonly KronoTextBox input = new() { PlaceholderText = "Ask in this side chat…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 70, MaxHeight = 120 };
@@ -39,8 +38,8 @@ public sealed class SideChatPanel : Grid, IDisposable
     bool previewDirty;
     ContentDialog? transferDialog;
     bool disposed;
-    record SavedSide(string Id, string Name);
     public string ParentChatId => parent;
+    internal string ConversationId => chatId;
     internal sealed record ViewState(string Id, string Draft, double ScrollOffset);
     internal ViewState CaptureView() => new(chatId, input.Text, scroll.VerticalOffset);
     internal void RestoreView(ViewState view)
@@ -63,7 +62,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         header.Children.Add(new TextBlock { Text = "Side chat", FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 23, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(ActionButton("Parent chat", () => openChat(parent)));
-        actions.Children.Add(ActionButton("Close side chat", close)); header.Children.Add(actions); header.Children.Add(saved); header.Children.Add(expiry);
+        actions.Children.Add(ActionButton("Close side chat", close)); header.Children.Add(actions); header.Children.Add(expiry);
         header.Children.Add(new TextBlock { Text = "Uses parent context · Chat only", FontSize = 12, Opacity = .6, TextWrapping = TextWrapping.Wrap }); Children.Add(header);
         scroll = new ScrollViewer { Content = transcript, Padding = new Thickness(0, 0, TranscriptInset, 0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -74,7 +73,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         var footer = new StackPanel { Spacing = 8 }; footer.Children.Add(NativeMarkdown.Editor(input, workspace, sendMessage: Send));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; buttons.Children.Add(send); buttons.Children.Add(stop); footer.Children.Add(buttons);
         footer.Children.Add(ActionButton("Keep as independent chat", Keep)); footer.Children.Add(ActionButton("Transfer latest reply…", Transfer)); Grid.SetRow(footer, 3); Children.Add(footer);
-        AutomationProperties.SetAutomationId(input, "SideComposer"); AutomationProperties.SetAutomationId(send, "SideSend"); AutomationProperties.SetAutomationId(status, "SideStatus"); AutomationProperties.SetAutomationId(expiry, "SideExpiry"); AutomationProperties.SetAutomationId(saved, "SideChatSelector");
+        AutomationProperties.SetAutomationId(input, "SideComposer"); AutomationProperties.SetAutomationId(send, "SideSend"); AutomationProperties.SetAutomationId(status, "SideStatus"); AutomationProperties.SetAutomationId(expiry, "SideExpiry");
         send.Click += async (_, _) => await Send(); stop.Click += async (_, _) => { if (runId is not null) await worker.Send(Guid.NewGuid().ToString(), "cancel", new { id = runId }); };
         worker.Event += (requestId, type, data) => {
             if (disposed || requestId != runId) return;
@@ -86,22 +85,11 @@ public sealed class SideChatPanel : Grid, IDisposable
             var nearEnd = scroll.ScrollableHeight - scroll.VerticalOffset < 80;
             preview.Update(response.ToString(), () => { if (nearEnd && ReferenceEquals(streaming, preview)) scroll.ChangeView(null, scroll.ScrollableHeight, null, true); });
         };
-        saved.SelectionChanged += (_, _) => {
-            if (runId is null && saved.SelectedItem is SavedSide side && side.Id != chatId) {
-                chatId = side.Id;
-                Render();
-            }
-        };
-        Render(); RefreshList(); timer.Tick += (_, _) => UpdateExpiry(); timer.Start();
+        Render(); timer.Tick += (_, _) => UpdateExpiry(); timer.Start();
     }
     Button ActionButton(string text, Action action) { var button = new Button { Content = text }; button.Click += (_, _) => { try { action(); } catch (Exception error) { status.Text = error.Message; } }; return button; }
     Button ActionButton(string text, Func<Task> action) { var button = new Button { Content = text }; button.Click += async (_, _) => { try { await action(); } catch (Exception error) { if (!disposed) status.Text = error.Message; } }; return button; }
     bool Available() => workspace.Query("SELECT chat_id FROM side_chats WHERE chat_id=$p0 AND expires_at>$p1", chatId, Workspace.Now).Count > 0;
-    void RefreshList()
-    {
-        var items = workspace.Query("SELECT c.id,c.name FROM chats c JOIN side_chats s ON s.chat_id=c.id WHERE s.parent_chat_id=$p0 AND s.expires_at>$p1 ORDER BY c.updated_at DESC", parent, Workspace.Now).Select(row => new SavedSide(row["id"]!.ToString(), row["name"]!.ToString())).ToArray();
-        saved.ItemsSource = items; saved.SelectedItem = items.FirstOrDefault(item => item.Id == chatId);
-    }
     void Render(bool animateScroll = false)
     {
         transcript.Children.Clear(); if (!Available()) { UpdateExpiry(); return; }
@@ -132,7 +120,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         if (remaining <= TimeSpan.Zero) {
             if (runId is not null) { _ = worker.Send(Guid.NewGuid().ToString(), "cancel", new { id = runId }); runId = null; }
             workspace.PurgeExpiredSideChats(); timer.Stop(); previewClock.Stop(); ClearPreview(); response.Clear(); streaming = null;
-            transcript.Children.Clear(); input.Text = ""; input.IsEnabled = send.IsEnabled = stop.IsEnabled = false; RefreshList();
+            transcript.Children.Clear(); input.Text = ""; input.IsEnabled = send.IsEnabled = stop.IsEnabled = false;
             expiry.Text = "Expired · temporary messages deleted"; status.Text = "This side chat is no longer available."; return;
         }
         input.IsEnabled = true; send.IsEnabled = runId is null;
@@ -143,7 +131,8 @@ public sealed class SideChatPanel : Grid, IDisposable
         if (disposed || runId is not null || string.IsNullOrWhiteSpace(input.Text) || !Available()) return;
         try {
             var request = providerConfig(); var message = input.Text; workspace.AddMessage(chatId, "user", message); NativeMarkdown.Clear(input);
-            workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", "Side · " + message[..Math.Min(32, message.Length)], chatId);
+            workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1 AND (SELECT COUNT(*) FROM messages WHERE chat_id=$p1)=1",
+                "Side · " + Workspace.ConversationTitle(message), chatId);
             Render(animateScroll: true); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), scroll, TranscriptInset);
             transcript.Children.Add(streaming); response.Clear(); previewDirty = false; previewClock.Start();
             var context = JsonNode.Parse(workspace.Query("SELECT context FROM side_chats WHERE chat_id=$p0", chatId).First()["context"]!.ToString())!;
@@ -165,7 +154,7 @@ public sealed class SideChatPanel : Grid, IDisposable
                 entries = parentEntries.Concat(entries.Skip((int)copied));
             }
             request["messages"] = new JsonArray(entries.Select(row => (JsonNode?)new JsonObject { ["role"] = row["role"]!.ToString(), ["content"] = row["content"]?.ToString() ?? "" }).ToArray());
-            runId = Guid.NewGuid().ToString(); saved.IsEnabled = send.IsEnabled = false; stop.IsEnabled = true; status.Text = "Working independently…";
+            runId = Guid.NewGuid().ToString(); send.IsEnabled = false; stop.IsEnabled = true; status.Text = "Working independently…";
             await worker.Request(runId, "run", request);
             if (!disposed && Available()) {
                 workspace.AddMessage(chatId, "assistant", response.ToString(), request["modelId"]?.ToString());
@@ -173,7 +162,7 @@ public sealed class SideChatPanel : Grid, IDisposable
                 responseCompleted();
             }
         } catch (Exception error) { if (!disposed) status.Text = error.Message; }
-        finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { saved.IsEnabled = true; stop.IsEnabled = false; if (Available()) RefreshList(); Render(animateScroll: true); } }
+        finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { stop.IsEnabled = false; Render(animateScroll: true); } }
     }
     void Keep() { if (runId is not null || !Available()) return; workspace.KeepSideChat(chatId); openChat(chatId); close(); }
     async Task Transfer()

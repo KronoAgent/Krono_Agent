@@ -338,6 +338,35 @@ public sealed partial class MainPage
         attachments.AddRange(files);
     }
 
+    string? draftKey;
+    readonly Dictionary<string, DraftAttachment[]> draftFiles = new();
+
+    void SaveComposerDraft()
+    {
+        if (draftKey is not { } key) return;
+        if (composer.Text.Length > 0) workspace.SetSetting(key, composer.Text);
+        else workspace.Execute("DELETE FROM settings WHERE key=$p0", key);
+        if (attachments.Count == 0) draftFiles.Remove(key);
+        else draftFiles[key] = attachments.ToArray();
+    }
+
+    void SwitchComposerDraft(string? project)
+    {
+        var next = $"native.draft.{workspace.AccountId}." + (chatId is null ? "new." + project : "chat." + chatId);
+        if (draftKey == next) return;
+        SaveComposerDraft();
+        draftVersion++;
+        ClearAttachments();
+        draftKey = next;
+        composer.Text = workspace.Setting(next);
+        composer.SelectionStart = composer.Text.Length;
+        if (draftFiles.Remove(next, out var files)) {
+            AddDraftAttachments(files);
+            attachmentChat = chatId;
+            RenderAttachments();
+        }
+    }
+
     void ClearAttachments()
     {
         attachments.Clear();

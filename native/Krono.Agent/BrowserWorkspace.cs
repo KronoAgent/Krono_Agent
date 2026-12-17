@@ -73,6 +73,9 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
     readonly HashSet<WebView2> queuedCloses = new();
     bool disposed;
     WebView2? Current => tabs.SelectedItem is TabViewItem tab ? views.GetValueOrDefault(tab) : null;
+    internal TabView WorkspaceTabs => tabs;
+    internal void NewSideTab() => _ = Open(DefaultHome, isHome: true);
+    internal Task CloseSideTab(TabViewItem tab) => RequestBrowserTabClose(tab);
     internal TabViewItem? SelectedWorkspaceTab => tabs.SelectedItem as TabViewItem;
     internal void RestoreWorkspaceTab(TabViewItem? tab)
     {
@@ -167,7 +170,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         Grid.SetRow(linkStatus, 2);
         void PaintBrowser()
         {
-            browserContent.Background = KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
+            browserContent.Background = isSplitBrowser ? null : KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
             browserLoading.Foreground = KronoDesign.ThemeBrush("KronoAccentFill", ActualTheme);
             linkStatus.Background = KronoDesign.ThemeBrush("KronoSidebar", ActualTheme);
         }
@@ -180,7 +183,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         frame.Children.Add(KronoDesign.CreateTabStrip(tabs, () => _ = Open(DefaultHome, isHome: true), bar, fitAll: true));
         frame.Children.Add(browserContent);
         Grid.SetRow(browserContent, 1);
-        Children.Add(KronoDesign.FrameTabContent(frame, "KronoSidebar"));
+        Children.Add(KronoDesign.FrameTabContent(frame, "KronoSidebar", () => isSplitBrowser));
         tabs.TabCloseRequested += async (sender, args) => {
             if (args.Tab is TabViewItem tab) await RequestBrowserTabClose(tab);
         };
@@ -272,7 +275,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
         closingTabs.Remove(tab);
         if (disposed || !pages.ContainsKey(tab)) return;
         CloseBrowserTab(tab);
-        if (!disposed && tabs.TabItems.Count == 0) _ = Open(DefaultHome, isHome: true);
+        if (!disposed && !isSplitBrowser && tabs.TabItems.Count == 0) _ = Open(DefaultHome, isHome: true);
     }
 
     (TextBlock Title, ContentControl Icon) CreateBrowserTabHeader(TabViewItem tab, string titleText, FrameworkElement glyph)
@@ -399,7 +402,7 @@ public sealed partial class BrowserWorkspace : Grid, IDisposable
 
         start.Children.Add(retry);
         var content = new Grid { Visibility = Visibility.Collapsed };
-        void Paint() => content.Background = KronoDesign.ThemeBrush("KronoSurface", content.ActualTheme);
+        void Paint() => content.Background = isSplitBrowser ? null : KronoDesign.ThemeBrush("KronoSurface", content.ActualTheme);
         Paint();
         content.ActualThemeChanged += (_, _) => Paint();
         KronoInputMotion.RegisterPaletteRefresh(content, Paint);

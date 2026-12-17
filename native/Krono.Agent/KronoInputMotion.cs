@@ -10,6 +10,32 @@ using Windows.UI.ViewManagement;
 
 namespace Krono_Agent;
 
+public sealed class HandSurface : Grid
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "LoadCursorW")]
+    static extern nint LoadCursor(nint instance, nint name);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern nint SetCursor(nint cursor);
+    static readonly nint Hand = LoadCursor(0, 32649);
+
+    public HandSurface()
+    {
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+        // The native child window can reset the cursor between successive mouse moves.
+        AddHandler(PointerMovedEvent, new PointerEventHandler((_, args) => {
+            if (Hand != 0 && args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+                SetCursor(Hand);
+        }), true);
+    }
+}
+
+public sealed class ChoiceCaption : Microsoft.UI.Xaml.Data.IValueConverter
+{
+    public object Convert(object value, Type type, object parameter, string language) =>
+        value is string { Length: > 0 } label ? char.ToUpperInvariant(label[0]) + label[1..] : value;
+    public object ConvertBack(object value, Type type, object parameter, string language) => throw new NotSupportedException();
+}
+
 public sealed class KronoPressSurface : Grid
 {
     public KronoPressSurface()
@@ -181,6 +207,7 @@ public sealed class KronoComboBox : ComboBox
 
     public KronoComboBox()
     {
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
         HorizontalAlignment = HorizontalAlignment.Left;
         foreach (var property in new[] { FontFamilyProperty, FontSizeProperty, FontWeightProperty, PaddingProperty,
                      DisplayMemberPathProperty, PlaceholderTextProperty })
