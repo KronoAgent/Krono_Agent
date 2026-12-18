@@ -1362,7 +1362,9 @@ public static class PluginFixture {
                 throw 'The approval buttons are not centered together below the message'
             }
             Invoke 'Allow once' -ByName
+            Find 'LiveThinking' | Out-Null
             WaitForRenderedReply 'Internal drafting recap.'
+            if (FindOptional 'LiveThinking') { throw 'The thinking indicator stayed visible during streamed progress' }
             $section = Find 'LiveWorkDetails'
             $expand = $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Progress text closed the workflow' }

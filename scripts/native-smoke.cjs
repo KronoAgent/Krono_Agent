@@ -367,14 +367,18 @@ const server = http.createServer((request, response) => {
       if (lastUser === 'NATIVE_ACTIVITY_PROOF') {
         const result = input.input.find(message => message.type === 'function_call_output' && message.call_id === 'native-activity-write')
         if (result) {
-          response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
-          pendingActivityAnswer = response
-          response.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
-            item: { type: 'message', id: 'activity-progress', phase: 'commentary' } }) + '\n\n')
-          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'activity-progress',
-            delta: 'Internal drafting recap.' }) + '\n\n')
-          const timer = setTimeout(() => response.end(), 20000)
-          response.once('close', () => clearTimeout(timer))
+          const sendProgress = () => {
+            response.write('data: ' + JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'Reasoning after the fixture write.' }) + '\n\n')
+            pendingActivityAnswer = response
+            response.write('data: ' + JSON.stringify({ type: 'response.output_item.added',
+              item: { type: 'message', id: 'activity-progress', phase: 'commentary' } }) + '\n\n')
+            response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', item_id: 'activity-progress',
+              delta: 'Internal drafting recap.' }) + '\n\n')
+            const timer = setTimeout(() => response.end(), 20000)
+            response.once('close', () => clearTimeout(timer))
+          }
+          if (process.env.KRONO_SMOKE_SCOPE === 'chat-activity-ui') setTimeout(sendProgress, 2000)
+          else sendProgress()
         } else {
           const sendActivity = () => {
           fs.writeFileSync(path.join(home, 'activity-proof.txt'), 'old line\n')

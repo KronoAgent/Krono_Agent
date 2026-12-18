@@ -164,7 +164,13 @@ public sealed partial class MainPage
         if (id != runId && id != scheduledRun?.Id) return;
         if (type == "chunk") {
             var kind = data?["type"]?.ToString();
-            if (kind == "thinking") liveWork?.ShowThinking(true);
+            if (kind == "thinking") {
+                SealRunNarration();
+                SetLiveAnswerStarted(false);
+                thinkingEntry = null;
+                liveWork?.ShowThinking(true);
+                return;
+            }
             if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
                     RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
@@ -174,7 +180,7 @@ public sealed partial class MainPage
                     thinkingEntry = "reasoning-" + Guid.NewGuid().ToString("N");
                     RecordRunCall(new(thinkingEntry, "Reasoning", null, null, Reasoning: delta));
                 }
-                liveWork?.ShowThinking(true);
+                liveWork?.ShowThinking(false);
             } else if (kind == "text" && !string.IsNullOrWhiteSpace(data?["content"]?.ToString())) {
                 thinkingEntry = null;
                 BeginStreamingText(data?["textPhase"]?.ToString());
@@ -182,7 +188,6 @@ public sealed partial class MainPage
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
         if (type == "tool-activity" && data?["id"]?.ToString() is { Length: > 0 } callId) {
-            liveWork?.ShowThinking(false);
             var name = data["name"]?.ToString();
             var result = data["succeeded"]?.GetValue<bool>();
             var input = data["inputJson"]?.ToString();
@@ -195,6 +200,7 @@ public sealed partial class MainPage
                 thinkingEntry = null;
                 RecordRunCall(new(callId, name, data["target"]?.ToString(), result, input));
             }
+            if (runCalls.ContainsKey(callId)) liveWork?.ShowThinking(false);
             return;
         }
         if (type != "file-change" || data?["path"]?.ToString() is not { Length: > 0 } path) return;
