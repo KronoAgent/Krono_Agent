@@ -121,6 +121,22 @@ public sealed class KronoTextBox : TextBox
     {
         InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Default) } };
         KronoInputMotion.Attach(this, "KronoTextInput");
+        bool? wasEmpty = null;
+        void AlignEmptyField()
+        {
+            var empty = Text.Length == 0;
+            if (empty == wasEmpty) return;
+            wasEmpty = empty;
+            if (empty) {
+                HorizontalTextAlignment = TextAlignment.Left;
+                TextReadingOrder = TextReadingOrder.UseFlowDirection;
+            } else {
+                ClearValue(HorizontalTextAlignmentProperty);
+                ClearValue(TextReadingOrderProperty);
+            }
+        }
+        Loaded += (_, _) => { if (SurfaceFeedbackEnabled) AlignEmptyField(); };
+        TextChanged += (_, _) => { if (IsLoaded && SurfaceFeedbackEnabled) AlignEmptyField(); };
         void AlignText()
         {
             VerticalContentAlignment = AcceptsReturn ? VerticalAlignment.Top : VerticalAlignment.Center;

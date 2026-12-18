@@ -81,7 +81,7 @@ public static partial class NativeMarkdown
                 TextWrapping = input.TextWrapping, MinHeight = input.MinHeight, MaxHeight = input.MaxHeight,
                 Padding = new Thickness(12, 8, 12, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
                 FlowDirection = input.FlowDirection, IsEnabled = input.IsEnabled,
-                HorizontalTextAlignment = input.HorizontalTextAlignment, TextReadingOrder = input.TextReadingOrder,
+                HorizontalTextAlignment = TextAlignment.DetectFromContent, TextReadingOrder = TextReadingOrder.DetectFromContent,
                 HorizontalAlignment = input.HorizontalAlignment, VerticalAlignment = input.VerticalAlignment,
                 VerticalContentAlignment = VerticalAlignment.Top,
                 IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,
