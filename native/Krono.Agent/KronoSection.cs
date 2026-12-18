@@ -39,7 +39,7 @@ internal sealed class KronoSection : Grid
         }
     }
 
-    internal KronoSection(string title, FrameworkElement content, FrameworkElement? headerDetail = null, bool compact = false)
+    internal KronoSection(string title, FrameworkElement content, FrameworkElement? headerDetail = null, bool compact = false, bool inline = false)
     {
         this.content = content;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -73,12 +73,14 @@ internal sealed class KronoSection : Grid
         var clip = new RectangleGeometry();
         body = new Border {
             Visibility = Visibility.Collapsed, Child = content, CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1), Padding = new Thickness(BodyInset - 1), Clip = clip
+            BorderThickness = new Thickness(inline ? 0 : 1),
+            Padding = inline ? new Thickness(0, 4, 0, 4) : new Thickness(BodyInset - 1), Clip = clip
         };
         body.SizeChanged += (_, args) => clip.Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
         SetRow(body, 1);
         Children.Add(body);
         void Palette() {
+            if (inline) return;
             body.Background = KronoDesign.ThemeBrush("KronoSurface", ActualTheme);
             body.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", ActualTheme);
         }

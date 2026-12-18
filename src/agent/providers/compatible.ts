@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { randomUUID } from 'node:crypto'
 import profiles from './catalog.json'
 import type { CompletionChunk, CompletionRequest, ConnectionTestResult, Model, ModelCapabilities, ProviderAdapter, ProviderConfig } from '../types'
 import { LocalContextOverflow } from '../context-window'
@@ -72,7 +73,7 @@ export class CompatibleProvider implements ProviderAdapter {
       if (message.toolCalls?.length) return { role: 'assistant', content: message.content || null, tool_calls: message.toolCalls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) }
       return { role: message.role, content: message.content }
     })
-    const calls = new Map<number, { id: string; name: string; arguments: string }>()
+    const calls = new Map<number, { id: string; activityId: string; name: string; arguments: string }>()
     const local = isLocalProvider(this.id)
     try {
       const stream = await this.client.chat.completions.create({ model: request.model, messages, stream: true,
@@ -95,12 +96,12 @@ export class CompatibleProvider implements ProviderAdapter {
         }
         if (delta.content) yield { type: 'text', content: delta.content }
         for (const fragment of delta.tool_calls || []) {
-          const call = calls.get(fragment.index) || { id: '', name: '', arguments: '' }
+          const call = calls.get(fragment.index) || { id: '', activityId: fragment.id || randomUUID(), name: '', arguments: '' }
           if (fragment.id) call.id = fragment.id
           call.name += fragment.function?.name || ''; call.arguments += fragment.function?.arguments || ''; calls.set(fragment.index, call)
-          if (call.id && call.name && !announced.has(fragment.index)) {
+          if (!announced.has(fragment.index)) {
             announced.add(fragment.index)
-            yield { type: 'tool_call_start', toolStart: { id: call.id, name: call.name } }
+            yield { type: 'tool_call_start', toolStart: { id: call.activityId, name: call.name || 'Tool call' } }
           }
         }
         if (choice.finish_reason) {
@@ -123,7 +124,8 @@ export class CompatibleProvider implements ProviderAdapter {
         try { args = JSON.parse(call.arguments || '{}') } catch { args = null }
         if (!call.id || !call.name || !args || typeof args !== 'object' || Array.isArray(args))
           throw new CompatibleStreamError('The local model sent an incomplete tool call. Retry the task or choose a model with stronger tool support.')
-        yield { type: 'tool_call', toolCall: { id: call.id, name: call.name, arguments: args as Record<string, unknown>, rawArguments: call.arguments || '{}' } }
+        yield { type: 'tool_call', toolCall: { id: call.id, ...(call.activityId !== call.id ? { activityId: call.activityId } : {}),
+          name: call.name, arguments: args as Record<string, unknown>, rawArguments: call.arguments || '{}' } }
       }
       yield { type: 'done' }
     } catch (error) {

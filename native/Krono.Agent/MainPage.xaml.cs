@@ -936,6 +936,8 @@ public sealed partial class MainPage : Page
             var unnamed = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString()?.Trim() is null or "" or "New chat";
             var autoTitle = (firstMessage || unnamed) && workspace.Setting("native.manualChatTitle." + chatId).Length == 0;
             if (autoTitle && !newChat) workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1", Workspace.ConversationTitle(title), chatId);
+            if (firstMessage && autoTitle && !string.IsNullOrWhiteSpace(title))
+                _ = GenerateFirstChatTitle(chatId, title, generation);
             LoadChat(animateTools: firstMessage);
             responseBuffer.Clear(); streamDirty = false; BeginRunSummary();
             AddLiveWork();

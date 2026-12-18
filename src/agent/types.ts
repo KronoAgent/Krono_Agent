@@ -94,6 +94,7 @@ export interface CompletionChunk {
 
 export interface ToolCall {
   id: string
+  activityId?: string
   name: string
   arguments: Record<string, unknown>
   /** Exact provider JSON when its protocol supplies the arguments as text. */

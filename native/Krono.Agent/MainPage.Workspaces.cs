@@ -84,6 +84,10 @@ public sealed partial class MainPage
         streamTimer.Tick += (_, _) => FlushStream();
         workClock.Tick += (_, _) => {
             if (liveDuration is { } duration) duration.Text = WorkTime(WorkSeconds);
+            if (lastWorkText is { } stamp && Stopwatch.GetElapsedTime(stamp) >= TimeSpan.FromSeconds(2)) {
+                lastWorkText = null;
+                liveWork?.ShowThinking(true);
+            }
         };
         AutomationProperties.SetName(conversationMap, "Conversation map");
     }
@@ -113,6 +117,7 @@ public sealed partial class MainPage
 
     void BeginRunSummary()
     {
+        lastWorkText = null;
         runCalls.Clear();
         runActivityOrder.Clear();
         thinkingEntry = null;
@@ -165,6 +170,7 @@ public sealed partial class MainPage
         if (type == "chunk") {
             var kind = data?["type"]?.ToString();
             if (kind == "thinking") {
+                lastWorkText = null;
                 SealRunNarration();
                 SetLiveAnswerStarted(false);
                 thinkingEntry = null;
@@ -172,6 +178,7 @@ public sealed partial class MainPage
                 return;
             }
             if (kind == "reasoning" && data?["content"]?.ToString() is { Length: > 0 } delta) {
+                lastWorkText = Stopwatch.GetTimestamp();
                 if (thinkingEntry is { } key && runCalls.TryGetValue(key, out var priorReasoning)) {
                     RecordRunCall(priorReasoning with { Reasoning = priorReasoning.Reasoning + delta });
                 } else {
@@ -184,6 +191,7 @@ public sealed partial class MainPage
             } else if (kind == "text" && !string.IsNullOrWhiteSpace(data?["content"]?.ToString())) {
                 thinkingEntry = null;
                 BeginStreamingText(data?["textPhase"]?.ToString());
+                lastWorkText = liveAnswerStarted ? null : Stopwatch.GetTimestamp();
             }
         }
         if (type == "file-tracking-partial") { partialTracking = true; RefreshLiveChanges(); return; }
@@ -200,7 +208,10 @@ public sealed partial class MainPage
                 thinkingEntry = null;
                 RecordRunCall(new(callId, name, data["target"]?.ToString(), result, input));
             }
-            if (runCalls.ContainsKey(callId)) liveWork?.ShowThinking(false);
+            if (runCalls.ContainsKey(callId)) {
+                lastWorkText = null;
+                liveWork?.ShowThinking(false);
+            }
             return;
         }
         if (type != "file-change" || data?["path"]?.ToString() is not { Length: > 0 } path) return;

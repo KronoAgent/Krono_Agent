@@ -22,5 +22,7 @@ if ($Publish) {
         Remove-Item -LiteralPath $publishDirectory -Recurse -Force
     }
     & $dotnetPath publish native/Krono.Agent/Krono.Agent.csproj -c Release -p:Platform=x64 "-p:Version=$version" -r win-x64 --self-contained true -p:PublishTrimmed=false -p:PublishReadyToRun=false -o release/Krono-Agent
+    if ($LASTEXITCODE -ne 0) { throw 'Native Windows publish failed' }
+    & "$PSScriptRoot/bundle-title-model.ps1" -Destination (Join-Path $publishDirectory 'TitleModel')
 } else { & $dotnetPath build native/Krono.Agent/Krono.Agent.csproj -p:Platform=x64 "-p:Version=$version" }
 if ($LASTEXITCODE -ne 0) { throw 'Native Windows build failed' }

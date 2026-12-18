@@ -131,6 +131,24 @@ public sealed partial class MainPage
         return menu;
     }
 
+    async Task GenerateFirstChatTitle(string id, string prompt, int generation)
+    {
+        var original = Workspace.ConversationTitle(prompt);
+        try {
+            var cancellation = updateLifetime.Token;
+            var title = await Task.Run(() => BundledTitleModel.Generate(prompt, cancellation), cancellation);
+            if (title is null || pageClosing || generation != sessionGeneration) return;
+            if (workspace.Execute("""
+                UPDATE chats SET name=$p0,updated_at=$p1
+                WHERE id=$p2 AND account_id=$p3 AND name=$p4 AND deleted_at IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM settings WHERE key=$p5)
+                """, title, Workspace.Now, id, workspace.AccountId, original, "native.manualChatTitle." + id) == 0) return;
+            if (activityChatId == id) RunActivity.Message = title;
+            ReloadChats();
+        } catch (OperationCanceledException) { }
+        catch (Exception error) { App.RecordFault("Local conversation title", error); }
+    }
+
     async Task RenameChat(string id)
     {
         var generation = sessionGeneration;

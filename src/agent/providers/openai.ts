@@ -182,16 +182,28 @@ export class OpenAIProvider implements ProviderAdapter {
       return client.responses.create({ ...parameters, reasoning }, options)
     })
     const phases = new Map<string, CompletionChunk['textPhase']>()
+    const toolActivity = new Map<number, string>()
     for await (const event of stream) {
       if (event.type === 'response.output_item.added' && event.item.type === 'message' && event.item.id)
         phases.set(event.item.id, event.item.phase === 'final_answer' ? 'final' : event.item.phase ?? undefined)
       if (event.type === 'response.output_text.delta') yield { type: 'text', content: event.delta, textPhase: phases.get(event.item_id) }
       if (event.type === 'response.reasoning_summary_text.delta') yield { type: 'reasoning', content: event.delta }
       if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-        yield { type: 'tool_call_start', toolStart: { id: event.item.call_id, name: event.item.name } }
+        const id = toolActivity.get(event.output_index) ?? event.item.call_id
+        if (id && !toolActivity.has(event.output_index)) {
+          if (Number.isInteger(event.output_index)) toolActivity.set(event.output_index, id)
+          yield { type: 'tool_call_start', toolStart: { id, name: event.item.name || 'Tool call' } }
+        }
+      }
+      if (event.type === 'response.function_call_arguments.delta' && !toolActivity.has(event.output_index)) {
+        toolActivity.set(event.output_index, event.item_id)
+        yield { type: 'tool_call_start', toolStart: { id: event.item_id, name: 'Tool call' } }
       }
       if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
-        yield { type: 'tool_call', toolCall: { id: event.item.call_id, name: event.item.name, arguments: JSON.parse(event.item.arguments), rawArguments: event.item.arguments } }
+        const activityId = toolActivity.get(event.output_index)
+        yield { type: 'tool_call', toolCall: { id: event.item.call_id,
+          ...(activityId && activityId !== event.item.call_id ? { activityId } : {}),
+          name: event.item.name, arguments: JSON.parse(event.item.arguments), rawArguments: event.item.arguments } }
       }
       if (event.type === 'response.completed') {
         const usage = event.response.usage

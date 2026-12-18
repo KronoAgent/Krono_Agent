@@ -331,7 +331,7 @@ const server = http.createServer((request, response) => {
         complete(response, lastUser?.includes('NATIVE_TITLE_PROOF') ? '{"title":"Fixture calculator repair"}' : '{}')
         return
       }
-      if (lastUser === 'NATIVE_TITLE_PROOF') {
+      if (lastUser === 'Please fix calculator buttons') {
         complete(response, 'The calculator buttons have been repaired.')
         return
       }
@@ -386,9 +386,12 @@ const server = http.createServer((request, response) => {
           response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
             delta: '## Streaming activity heading\n\n> [!NOTE]\n> Code for this check.\n\n```js\nconst checked = true;\n```\n\n- Bullet item\n\n4. First numbered item\n4. Second numbered item\n\n' }) + '\n\n')
           const item = { type: 'function_call', call_id: 'native-activity-write', name: 'write_file' }
-          response.write('data: ' + JSON.stringify({ type: 'response.output_item.added', item }) + '\n\n')
+          if (process.env.KRONO_SMOKE_SCOPE === 'chat-activity-ui') {
+            response.write('data: ' + JSON.stringify({ type: 'response.function_call_arguments.delta',
+              output_index: 0, item_id: 'native-activity-write', delta: '{"path":' }) + '\n\n')
+          } else response.write('data: ' + JSON.stringify({ type: 'response.output_item.added', item }) + '\n\n')
           setTimeout(() => {
-            response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', item: { ...item,
+            response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', output_index: 0, item: { ...item,
               arguments: JSON.stringify({ path: path.join(home, 'activity-proof.txt'), content: 'first line\nsecond line\n' })
             } }) + '\n\n')
             complete(response, '')

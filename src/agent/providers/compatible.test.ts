@@ -63,12 +63,15 @@ describe('OpenAI-compatible providers over real HTTP', () => {
   it('assembles split parallel calls and preserves assistant text and tool result IDs', async () => {
     const provider = new CompatibleProvider('lmstudio'); await provider.configure({ endpoint, toolsEnabled: true })
     reply = response => {
+      delta(response, { choices: [{ delta: { tool_calls: [{ index: 0 }] } }] })
       delta(response, { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-a', function: { name: 'read_file', arguments: '{"path":' } }, { index: 1, id: 'call-b', function: { name: 'read_file', arguments: '{"path":"b"}' } }] } }] })
       delta(response, { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"a"}' } }] }, finish_reason: 'tool_calls' }] }); response.end('data: [DONE]\n\n')
     }
     const chunks = await collect(provider, { model: 'local-model', messages: [], tools: [{ name: 'read_file', description: '', inputSchema: { type: 'object' } }] })
     const calls = chunks.flatMap(chunk => chunk.toolCall ? [chunk.toolCall] : [])
     expect(calls.map(call => call.arguments)).toEqual([{ path: 'a' }, { path: 'b' }])
+    expect(chunks[0].toolStart).toEqual({ id: calls[0].activityId, name: 'Tool call' })
+    expect(calls[0].id).toBe('call-a')
     reply = textReply
     await collect(provider, { model: 'local-model', messages: [{ role: 'assistant', content: 'Reading.', toolCalls: calls }, { role: 'tool', toolCallId: 'call-a', content: 'A' }, { role: 'tool', toolCallId: 'call-b', content: 'B' }] })
     expect(requests[1].messages).toMatchObject([{ content: 'Reading.', tool_calls: [{ id: 'call-a' }, { id: 'call-b' }] }, { tool_call_id: 'call-a' }, { tool_call_id: 'call-b' }])

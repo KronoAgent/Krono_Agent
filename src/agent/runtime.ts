@@ -222,9 +222,9 @@ export class AgentRuntime {
           }
           if (chunk.type === 'tool_call' && chunk.toolCall) {
             const call = chunk.toolCall
-            announced.delete(call.id)
+            announced.delete(call.activityId ?? call.id)
             const target = call.arguments.command ?? call.arguments.path ?? call.arguments.query ?? call.arguments.url
-            config.emitToolActivity?.({ id: call.id, name: call.name, inputJson: activityInput(call),
+            config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, inputJson: activityInput(call),
               target: typeof target === 'string' ? redactArgument(target).slice(0, 4000) : undefined })
             pending.push(call)
           } else if (chunk.type !== 'done') yield chunk
@@ -233,7 +233,7 @@ export class AgentRuntime {
         if (config.signal?.aborted) throw new Error('Run cancelled')
         if (!isContextOverflow(error) || compactions >= 3) throw error
         for (const [id, name] of announced) config.emitToolActivity?.({ id, name, succeeded: false })
-        for (const call of pending) config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+        for (const call of pending) config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: false })
         await compactContext(provider, { ...request, signal: config.signal }, latestTask, error, compactions++, text)
         continue
       }
@@ -258,12 +258,12 @@ export class AgentRuntime {
         if (config.signal?.aborted) throw new Error('Run cancelled')
         const tool = availableTools.find(candidate => candidate.name === call.name)
         if (!tool) {
-          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+          config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: false })
           throw new Error('Model requested a tool unavailable in the current mode')
         }
         const validation = (tool.inputSchema as ZodTypeAny).safeParse(call.arguments)
         if (!validation.success) {
-          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+          config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: false })
           if (!isLocalProvider(config.providerId)) throw validation.error
           const explanation = `The local model sent invalid parameters for ${tool.name}.`
           if (++invalidLocalCalls >= 3) throw new Error(explanation + ' Try a shorter task or select a model with stronger tool support.')
@@ -293,7 +293,7 @@ export class AgentRuntime {
           if (config.signal?.aborted) throw new Error('Run cancelled')
           if (!approved) {
             if (call.name === 'write_file') writeDeclined = true
-            config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+            config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: false })
             deniedActions.add(step)
             request.messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify({
               success: false, error: 'The user declined approval for this action. Continue with allowed work or explain what remains.',
@@ -305,10 +305,10 @@ export class AgentRuntime {
         }
         yield { type: 'tool_call', toolCall: call }
         const { imagePng, ...raw } = await tool.execute(parsed, context).catch(error => {
-          config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: false })
+          config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: false })
           throw error
         })
-        config.emitToolActivity?.({ id: call.id, name: call.name, succeeded: raw.success })
+        config.emitToolActivity?.({ id: call.activityId ?? call.id, name: call.name, succeeded: raw.success })
         if (call.name === 'write_file' && raw.success) wroteFile = true
         const result = { ...raw, output: redact(raw.output), error: redact(raw.error), artifacts: raw.artifacts?.map(artifact => ({ ...artifact, name: redact(artifact.name)!, content: redact(artifact.content)! })) }
         if (!result.success) {

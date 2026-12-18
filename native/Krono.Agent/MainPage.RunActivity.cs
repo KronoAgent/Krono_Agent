@@ -13,6 +13,7 @@ public sealed partial class MainPage
     readonly DispatcherTimer workClock = new() { Interval = TimeSpan.FromSeconds(1) };
     long workStarted;
     StackPanel? liveTranscript;
+    long? lastWorkText;
     TextBlock? liveDuration;
     TextBlock? liveChanges;
     WorkView? liveWork;
@@ -81,9 +82,7 @@ public sealed partial class MainPage
         liveWork = new WorkView(RenderRunNarration, workspace.ProjectDirectories(project), live: true);
         liveTranscript = new StackPanel { Spacing = 6 };
         AutomationProperties.SetAutomationId(liveTranscript, "LiveRunTranscript");
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { liveWork.Waiting, liveDuration } };
-        liveWorkSection = new KronoSection("Work details", liveWork.LiveContent, status, compact: true) { IsExpanded = true };
+        liveWorkSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true, inline: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(liveWorkSection, "LiveWorkDetails");
         liveAnswerStarted = false;
         workAutoCollapsed = false;
@@ -128,8 +127,7 @@ public sealed partial class MainPage
         if (streaming is not null || liveTranscript is null || liveWork is null) return;
         streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages, final ? 0 : 32);
         var host = final ? liveTranscript : liveWork.LiveContent;
-        if (final) host.Children.Insert(host.Children.Count - 1, streaming);
-        else host.Children.Add(streaming);
+        host.Children.Insert(host.Children.Count - 1, streaming);
     }
 
     FrameworkElement RenderRunNarration(string text)
@@ -241,7 +239,7 @@ public sealed partial class MainPage
         var body = new StackPanel();
         var duration = summary.WorkSeconds is { } seconds ? WorkCaption(WorkTime(seconds)) : null;
         if (duration is not null) duration.Margin = new Thickness(0, 0, 8, 0);
-        var section = new KronoSection("Work details", body, duration, compact: true);
+        var section = new KronoSection("Work details", body, duration, compact: true, inline: true);
         AutomationProperties.SetAutomationId(section, "CompletedWork-" + messageId);
         section.Expanding += (_, _) => {
             if (body.Children.Count != 0) return;
@@ -389,7 +387,6 @@ public sealed partial class MainPage
         readonly string[] projectDirectories;
         readonly Func<string, FrameworkElement> renderNarration;
         internal StackPanel LiveContent { get; } = new() { Spacing = 4 };
-        internal FrameworkElement Waiting => waiting;
 
         internal WorkView(Func<string, FrameworkElement> renderNarration, string[] projectDirectories, bool live = false)
         {
@@ -403,7 +400,7 @@ public sealed partial class MainPage
                 waiting = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
                     Children = { spinner, caption } };
             } else waiting = WorkCaption("No activity was reported by the model.");
-            if (!live) LiveContent.Children.Add(waiting);
+            LiveContent.Children.Add(waiting);
         }
 
         internal void ShowThinking(bool show)
@@ -419,7 +416,7 @@ public sealed partial class MainPage
             entries[call.Id] = call;
             if (call.Narration is { } narration) {
                 if (!live) waiting.Visibility = Visibility.Collapsed;
-                if (first) LiveContent.Children.Add(renderNarration(narration));
+                if (first) LiveContent.Children.Insert(LiveContent.Children.Count - 1, renderNarration(narration));
                 return;
             }
             if (call.Reasoning is not null) {
@@ -484,7 +481,7 @@ public sealed partial class MainPage
                 details.Children.Add(new ScrollViewer { Content = code, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
                 RefreshTool(entries[call.Id]);
             };
-            LiveContent.Children.Add(row);
+            LiveContent.Children.Insert(LiveContent.Children.Count - 1, row);
         }
 
         void AddReasoning(string id)
@@ -501,7 +498,7 @@ public sealed partial class MainPage
                 openReasoning.Add(id, text);
                 body.Children.Add(live ? text : new ScrollViewer { Content = text, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             };
-            LiveContent.Children.Add(row);
+            LiveContent.Children.Insert(LiveContent.Children.Count - 1, row);
             row.IsExpanded = true;
         }
 
