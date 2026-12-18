@@ -31,7 +31,7 @@ describe('native provider contracts', () => {
     expect(mocks.anthropicCreate.mock.calls[0][0].messages[1].content).toHaveLength(2)
     expect(mocks.anthropicCreate.mock.calls[0][1].signal).toBe(signal)
   })
-  it('Gemini preserves signed model parts and exact function IDs without displaying hidden thoughts', async () => {
+  it('Gemini preserves signed model parts and exact function IDs, hides thoughts by default and streams requested thought summaries', async () => {
     mocks.googleStream.mockResolvedValue(events([{ candidates: [{ content: { parts: [{ text: 'private reasoning', thought: true, thoughtSignature: 'opaque' }, { functionCall: { id: 'g1', name: 'read_file', args: { path: 'a.txt' } }, thoughtSignature: 'signature' }] } }] }]))
     const provider = new GoogleProvider(); await provider.configure({ apiKey: 'test-placeholder' })
     const output = []
@@ -46,6 +46,13 @@ describe('native provider contracts', () => {
     const request = mocks.googleStream.mock.calls[1][0]
     expect(request.contents[0].parts).toEqual(state!.googleParts)
     expect(request.contents[1].parts[0].functionResponse).toEqual({ id: 'g1', name: 'read_file', response: { output: 'file result' } })
+    mocks.googleStream.mockResolvedValue(events([{ candidates: [{ content: { parts: [
+      { text: 'Reasoning summary', thought: true }, { text: 'Visible reply' },
+    ] } }] }]))
+    const summary = []
+    for await (const chunk of provider.createCompletion({ model: 'gemini-2.5-flash', messages: [] })) summary.push(chunk)
+    expect(mocks.googleStream.mock.calls[2][0].config.thinkingConfig).toEqual({ includeThoughts: true })
+    expect(summary.slice(0, 2)).toEqual([{ type: 'reasoning', content: 'Reasoning summary' }, { type: 'text', content: 'Visible reply' }])
   })
   it('Chat mode sends Gemini no tools and runtime does not expose provider-only state', async () => {
     mocks.googleStream.mockResolvedValue(events([{ candidates: [{ content: { parts: [{ text: 'hidden', thought: true }, { text: 'Visible reply' }] } }] }]))
@@ -56,16 +63,6 @@ describe('native provider contracts', () => {
     expect(mocks.googleStream.mock.calls[0][0].config.tools).toBeUndefined()
     expect(chunks.map(chunk => chunk.content).filter(Boolean)).toEqual(['Visible reply'])
     expect(chunks.some(chunk => chunk.type === 'provider_state')).toBe(false)
-  })
-  it('streams an explicitly requested Gemini thought summary as reasoning', async () => {
-    mocks.googleStream.mockResolvedValue(events([{ candidates: [{ content: { parts: [
-      { text: 'Reasoning summary', thought: true }, { text: 'Visible reply' },
-    ] } }] }]))
-    const provider = new GoogleProvider(); await provider.configure({ apiKey: 'test-placeholder' })
-    const chunks = []
-    for await (const chunk of provider.createCompletion({ model: 'gemini-2.5-flash', messages: [] })) chunks.push(chunk)
-    expect(mocks.googleStream.mock.calls[0][0].config.thinkingConfig).toEqual({ includeThoughts: true })
-    expect(chunks.slice(0, 2)).toEqual([{ type: 'reasoning', content: 'Reasoning summary' }, { type: 'text', content: 'Visible reply' }])
   })
   it('discovers models from provider catalogs rather than stale hardcoded IDs', async () => {
     mocks.anthropicModels.mockReturnValue(events([{ id: 'current', display_name: 'Current', lifecycle: 'active' }, { id: 'retired', lifecycle: 'retired' }]))

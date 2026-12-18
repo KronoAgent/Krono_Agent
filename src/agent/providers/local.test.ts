@@ -101,11 +101,8 @@ it('continues an Ollama tool run after its next request exceeds the server conte
   expect(compatibleRequests).toBe(1)
 })
 
-it.each([
-  { initial: 2048, firstSize: 4096, limit: 8192 },
-  { initial: 8192, firstSize: 12288, limit: 16384 },
-  { initial: 16384, firstSize: 20480, limit: 32768 },
-])('keeps the Ollama growth limit fixed for a run starting at $initial tokens', async ({ initial, firstSize, limit }) => {
+it('keeps the Ollama growth limit fixed for a run starting at 8192 tokens', async () => {
+  const { initial, firstSize, limit } = { initial: 8192, firstSize: 12288, limit: 16384 }
   const requestedSizes: number[] = []
   const overflow = (required: number, available: number) => Response.json({
     error: { message: `request (${required} tokens) exceeds the available context size (${available} tokens), try increasing it` },

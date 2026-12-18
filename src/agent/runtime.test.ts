@@ -173,15 +173,6 @@ describe('agent execution boundaries', () => {
       role: 'tool', toolCallId: 'invalid', content: expect.stringContaining('invalid parameters for write_test'),
     })
   })
-  it('forwards reasoning effort only to a model that supports it', async () => {
-    const runtime = new AgentRuntime()
-    const fake = provider([])
-    runtime.registerProvider(fake.adapter)
-    for (const modelId of ['reasoning-model', 'plain-model']) {
-      for await (const chunk of runtime.execute([], { mode: 'chat', permissions: 'ask', providerId: 'test', modelId, reasoningEffort: 'high' })) void chunk
-    }
-    expect(fake.requests.map(request => request.reasoningEffort)).toEqual(['high', undefined])
-  })
   it('omits command tools in Project mode and redacts provider credentials in results', async () => {
     const runtime = new AgentRuntime()
     const secret = 'fixture-private-provider-credential'
@@ -194,7 +185,7 @@ describe('agent execution boundaries', () => {
     expect(fake.requests[1].messages.at(-1)?.content).toContain('[redacted]')
     expect(fake.requests[1].messages.at(-1)?.content).not.toContain(secret)
   })
-  it('omits tools in Chat mode and explains the limitation', async () => {
+  it('omits tools in Chat mode, explains the limitation and forwards reasoning effort only to a model that supports it', async () => {
     const runtime = new AgentRuntime()
     const fake = provider([[{ type: 'text', content: 'Hi' }, { type: 'done' }]])
     runtime.registerProvider(fake.adapter)
@@ -203,6 +194,10 @@ describe('agent execution boundaries', () => {
     expect(fake.requests[0].messages[0].content).toContain('cannot use any tools')
     expect(fake.requests[0].messages[0].content).not.toContain('full computer access')
     expect(fake.requests[0].messages[0].content).toContain('Permission selections do not enable actions')
+    for (const modelId of ['reasoning-model', 'plain-model']) {
+      for await (const chunk of runtime.execute([], { mode: 'chat', permissions: 'ask', providerId: 'test', modelId, reasoningEffort: 'high' })) void chunk
+    }
+    expect(fake.requests.slice(1).map(request => request.reasoningEffort)).toEqual(['high', undefined])
   })
   it('keeps the original tool JSON for activity and removes credentials before publishing it', async () => {
     const runtime = new AgentRuntime()
