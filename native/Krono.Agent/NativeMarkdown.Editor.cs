@@ -90,6 +90,17 @@ public static partial class NativeMarkdown
             };
             AutomationProperties.SetAutomationId(Rich, AutomationProperties.GetAutomationId(input));
             AutomationProperties.SetName(Rich, input.Header?.ToString() ?? input.PlaceholderText);
+            void AlignEditor()
+            {
+                var empty = source.Text.Length == 0;
+                Rich.HorizontalTextAlignment = empty ? TextAlignment.Left : TextAlignment.DetectFromContent;
+                Rich.TextReadingOrder = empty ? TextReadingOrder.UseFlowDirection : TextReadingOrder.DetectFromContent;
+            }
+            AlignEditor();
+            Rich.GettingFocus += (_, _) => {
+                AlignEditor();
+                if (source.Text.Length == 0) ApplyParagraphDirections(Rich, "", null);
+            };
             void Paint()
             {
                 Rich.Background = KronoDesign.ThemeBrush("KronoInputFace", Rich.ActualTheme);
@@ -104,6 +115,7 @@ public static partial class NativeMarkdown
             View.Loaded += (_, _) => RefreshMode();
             View.Unloaded += (_, _) => { selecting = composing = false; };
             source.TextChanged += (_, _) => {
+                AlignEditor();
                 if (syncing) return;
                 history.Clear();
                 if (Rich.Visibility == Visibility.Visible) SetDocument();
