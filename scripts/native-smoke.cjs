@@ -377,7 +377,7 @@ const server = http.createServer((request, response) => {
             const timer = setTimeout(() => response.end(), 20000)
             response.once('close', () => clearTimeout(timer))
           }
-          if (process.env.KRONO_SMOKE_SCOPE === 'chat-activity-ui') setTimeout(sendProgress, 2000)
+          if (['chat-activity-ui', 'stream-polish-ui'].includes(process.env.KRONO_SMOKE_SCOPE)) setTimeout(sendProgress, 2000)
           else sendProgress()
         } else {
           const sendActivity = () => {
