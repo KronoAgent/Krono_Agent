@@ -664,7 +664,14 @@ public sealed partial class MainPage : Page
                 else if (scheduledRun is not null) await StopScheduledRun();
                 else if (runId is { } activeRun) await worker!.Send(Guid.NewGuid().ToString(), "cancel", new { id = activeRun });
             };
-            composer.TextChanged += (_, _) => RefreshComposerAction();
+            draftSaveTimer.Tick += (_, _) => {
+                try { SaveComposerDraft(); } catch (Exception error) { App.RecordFault("Save draft", error); }
+            };
+            composer.TextChanged += (_, _) => {
+                RefreshComposerAction();
+                draftSaveTimer.Stop();
+                if (draftKey is not null && !pageClosing) draftSaveTimer.Start();
+            };
             var attach = Button("", PickAttachments);
             attach.Content = new SymbolIcon(Symbol.Add);
             AutomationProperties.SetName(attach, "Attach files…");

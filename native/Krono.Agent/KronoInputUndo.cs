@@ -115,6 +115,11 @@ internal sealed class KronoInputUndo
         };
     }
 
+    internal static void Reset(TextBox field)
+    {
+        if (attached.TryGetValue(field, out var history)) history.Clear();
+    }
+
     internal static void Attach(TextBox field, bool sensitive = false)
     {
         if (attached.TryGetValue(field, out _)) return;

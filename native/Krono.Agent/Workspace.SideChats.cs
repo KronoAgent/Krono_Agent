@@ -28,8 +28,15 @@ public sealed partial class Workspace
     {
         Execute("BEGIN");
         try {
-            Execute("DELETE FROM messages WHERE chat_id IN (SELECT chat_id FROM side_chats WHERE expires_at<=$p0)", Now);
-            Execute("DELETE FROM chats WHERE id IN (SELECT chat_id FROM side_chats WHERE expires_at<=$p0)", Now);
+            var now = Now;
+            Execute("""
+                DELETE FROM settings WHERE key IN (
+                    SELECT 'native.draft.' || c.account_id || '.chat.' || c.id
+                    FROM side_chats s JOIN chats c ON c.id=s.chat_id WHERE s.expires_at<=$p0
+                )
+                """, now);
+            Execute("DELETE FROM messages WHERE chat_id IN (SELECT chat_id FROM side_chats WHERE expires_at<=$p0)", now);
+            Execute("DELETE FROM chats WHERE id IN (SELECT chat_id FROM side_chats WHERE expires_at<=$p0)", now);
             Execute("COMMIT");
         } catch { Execute("ROLLBACK"); throw; }
     }

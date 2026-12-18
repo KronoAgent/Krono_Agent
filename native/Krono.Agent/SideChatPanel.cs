@@ -40,11 +40,11 @@ public sealed class SideChatPanel : Grid, IDisposable
     bool disposed;
     public string ParentChatId => parent;
     internal string ConversationId => chatId;
-    internal sealed record ViewState(string Id, string Draft, double ScrollOffset);
-    internal ViewState CaptureView() => new(chatId, input.Text, scroll.VerticalOffset);
+    string DraftKey => $"native.draft.{workspace.AccountId}.chat.{chatId}";
+    internal sealed record ViewState(string Id, double ScrollOffset);
+    internal ViewState CaptureView() => new(chatId, scroll.VerticalOffset);
     internal void RestoreView(ViewState view)
     {
-        input.Text = view.Draft;
         DispatcherQueue.TryEnqueue(() => {
             if (disposed) return;
             scroll.UpdateLayout();
@@ -57,6 +57,7 @@ public sealed class SideChatPanel : Grid, IDisposable
     {
         this.workspace = workspace; chatId = id; this.providerConfig = providerConfig; this.close = close; this.openChat = openChat; this.transferQueued = transferQueued;
         this.responseCompleted = responseCompleted;
+        input.Text = workspace.Setting(DraftKey);
         RowSpacing = 12; foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) RowDefinitions.Add(new RowDefinition { Height = height });
         var header = new StackPanel { Spacing = 10 };
         header.Children.Add(new TextBlock { Text = "Side chat", FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["KronoDisplayFont"], FontSize = 23, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -131,6 +132,7 @@ public sealed class SideChatPanel : Grid, IDisposable
         if (disposed || runId is not null || string.IsNullOrWhiteSpace(input.Text) || !Available()) return;
         try {
             var request = providerConfig(); var message = input.Text; workspace.AddMessage(chatId, "user", message); NativeMarkdown.Clear(input);
+            SaveDraft();
             workspace.Execute("UPDATE chats SET name=$p0 WHERE id=$p1 AND (SELECT COUNT(*) FROM messages WHERE chat_id=$p1)=1",
                 "Side · " + Workspace.ConversationTitle(message), chatId);
             Render(animateScroll: true); streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), scroll, TranscriptInset);
@@ -164,7 +166,13 @@ public sealed class SideChatPanel : Grid, IDisposable
         } catch (Exception error) { if (!disposed) status.Text = error.Message; }
         finally { runId = null; previewClock.Stop(); streaming = null; if (!disposed) { stop.IsEnabled = false; Render(animateScroll: true); } }
     }
-    void Keep() { if (runId is not null || !Available()) return; workspace.KeepSideChat(chatId); openChat(chatId); close(); }
+    void SaveDraft()
+    {
+        if (input.Text.Length == 0) workspace.Execute("DELETE FROM settings WHERE key=$p0", DraftKey);
+        else workspace.SetSetting(DraftKey, input.Text);
+    }
+
+    void Keep() { if (runId is not null || !Available()) return; SaveDraft(); workspace.KeepSideChat(chatId); openChat(chatId); close(); }
     async Task Transfer()
     {
         if (runId is not null || !Available()) return;
@@ -177,5 +185,11 @@ public sealed class SideChatPanel : Grid, IDisposable
         workspace.QueueSideTransfer(parent, preview.Text); transferQueued(); status.Text = "Transfer accepted · appended when the parent's current run finishes.";
     }
     void ClearPreview() { if (transferDialog?.Content is TextBox preview) preview.Text = ""; transferDialog?.Hide(); transferDialog = null; }
-    public void Dispose() { if (disposed) return; disposed = true; timer.Stop(); previewClock.Stop(); ClearPreview(); response.Clear(); input.Text = ""; transcript.Children.Clear(); worker.Dispose(); }
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        try { if (Available()) SaveDraft(); } catch (Exception error) { App.RecordFault("Save side chat draft", error); }
+        timer.Stop(); previewClock.Stop(); ClearPreview(); response.Clear(); input.Text = ""; transcript.Children.Clear(); worker.Dispose();
+    }
 }

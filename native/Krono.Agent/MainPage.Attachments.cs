@@ -339,10 +339,12 @@ public sealed partial class MainPage
     }
 
     string? draftKey;
+    readonly DispatcherTimer draftSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     readonly Dictionary<string, DraftAttachment[]> draftFiles = new();
 
     void SaveComposerDraft()
     {
+        draftSaveTimer.Stop();
         if (draftKey is not { } key) return;
         if (composer.Text.Length > 0) workspace.SetSetting(key, composer.Text);
         else workspace.Execute("DELETE FROM settings WHERE key=$p0", key);
@@ -358,8 +360,8 @@ public sealed partial class MainPage
         draftVersion++;
         ClearAttachments();
         draftKey = next;
-        composer.Text = workspace.Setting(next);
-        composer.SelectionStart = composer.Text.Length;
+        NativeMarkdown.RestoreDraft(composer, workspace.Setting(next));
+        draftSaveTimer.Stop();
         if (draftFiles.Remove(next, out var files)) {
             AddDraftAttachments(files);
             attachmentChat = chatId;

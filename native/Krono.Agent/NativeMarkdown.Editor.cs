@@ -38,6 +38,17 @@ public static partial class NativeMarkdown
     {
         if (liveEditors.TryGetValue(input, out var editor)) editor.Clear();
         else input.Text = "";
+        KronoInputUndo.Reset(input);
+    }
+
+    internal static void RestoreDraft(TextBox input, string draft)
+    {
+        if (liveEditors.TryGetValue(input, out var editor)) editor.RestoreDraft(draft);
+        else {
+            input.Text = draft;
+            input.Select(draft.Length, 0);
+        }
+        KronoInputUndo.Reset(input);
     }
 
     internal static void ShowSaved(TextBox input)
@@ -278,6 +289,20 @@ public static partial class NativeMarkdown
             finally { syncing = false; }
             history.Clear();
             if (Rich.Visibility == Visibility.Visible) SetDocument(0, 0);
+        }
+
+        public void RestoreDraft(string draft)
+        {
+            selecting = composing = showingSaved = false;
+            syncing = true;
+            try {
+                source.Text = draft;
+                source.Select(draft.Length, 0);
+            } finally { syncing = false; }
+            history.Clear();
+            RefreshMode();
+            var end = Normalize(draft).Length;
+            if (Rich.Visibility == Visibility.Visible) SetDocument(end, end);
         }
 
         public void RefreshMode()

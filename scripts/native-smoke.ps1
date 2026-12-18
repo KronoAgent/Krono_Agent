@@ -1189,6 +1189,16 @@ public static class PluginFixture {
             $actions = (Find 'ChatList').FindFirst([Windows.Automation.TreeScope]::Descendants,
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Chat actions'))
             $actions.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $deleteItem = Find 'Delete chat' -ByName
+            $deleteBounds = $deleteItem.Current.BoundingRectangle
+            $windowHandle = $script:process.MainWindowHandle
+            [KronoWindowCapture]::SetWindowPos($windowHandle, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+            try {
+                [KronoWindowCapture]::SetPhysicalCursorPos([int]($deleteBounds.Left + 40), [int]($deleteBounds.Top + $deleteBounds.Height / 2)) | Out-Null
+                [KronoWindowCapture]::MouseStep(1, 0, 1) | Out-Null
+                Start-Sleep -Milliseconds 160
+                Capture 'native-delete-menu-hover.png' -Screen
+            } finally { [KronoWindowCapture]::SetWindowPos($windowHandle, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null }
             Invoke 'Delete chat' -ByName
             Find 'Delete this chat?' -ByName | Out-Null
             Capture 'native-dark-delete-dialog.png'
@@ -1793,6 +1803,16 @@ public static class PluginFixture {
                 OpenOverviewProject 'Zulu project'
                 Find 'What would you like to work on?' -ByName | Out-Null
                 if ((Find 'ChatProjectButton').Current.Name -ne 'Zulu project') { throw 'Empty project did not open as a draft' }
+                function CheckComposerDraft([string]$Expected) {
+                    $text = (Find 'Composer').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+                    if ($text -cne $Expected) { throw 'A draft was lost or appeared in the wrong conversation' }
+                }
+                SetValue 'Composer' 'Zulu draft'
+                Invoke 'New chat in Alpha project' -ByName
+                CheckComposerDraft ''
+                SetValue 'Composer' 'Alpha draft'
+                Invoke 'New chat in Zulu project' -ByName
+                CheckComposerDraft 'Zulu draft'
                 $name = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'New chat')
                 if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)) { throw 'Draft appeared in the sidebar without a message' }
                 SelectChoice 'Permissions' 'project'
@@ -1811,9 +1831,12 @@ public static class PluginFixture {
                 SelectNav 'Chats'
                 Invoke '+ New chat' -ByName
                 if ((Find 'ChatProjectButton').Current.Name -eq 'Zulu project') { throw 'No project mode retained the project' }
+                CheckComposerDraft ''
+                SetValue 'Composer' 'No project draft'
                 SelectConfiguredModel 'gpt-native-fixture-model'
                 SelectChoice 'Permissions' 'ask'
                 Invoke 'New chat in Zulu project' -ByName
+                CheckComposerDraft 'Zulu draft'
                 if ((Find 'ComposerModelButton').Current.Name -ne 'gpt-5-mini') { throw 'Project model was not retained' }
                 $permissions = (Find 'Permissions').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
                 if ($permissions[0].Current.Name -ne 'project') { throw 'Project permissions were not retained' }

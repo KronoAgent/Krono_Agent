@@ -425,6 +425,14 @@ public static class KronoDesign
             else if (control is MenuFlyoutItem) {
                 control.BorderThickness = new Thickness(0, 0, 0, 4);
                 control.CornerRadius = new CornerRadius(8);
+                control.Resources["MenuFlyoutItemBackgroundPointerOver"] =
+                    new SolidColorBrush(Windows.UI.Color.FromArgb(255, 193, 49, 65));
+                control.Resources["MenuFlyoutItemBackgroundPressed"] =
+                    new SolidColorBrush(Windows.UI.Color.FromArgb(255, 141, 23, 40));
+                control.Resources["MenuFlyoutItemForegroundPointerOver"] =
+                    new SolidColorBrush(Microsoft.UI.Colors.White);
+                control.Resources["MenuFlyoutItemForegroundPressed"] =
+                    new SolidColorBrush(Microsoft.UI.Colors.White);
             }
             control.Background = new LinearGradientBrush {
                 EndPoint = new Windows.Foundation.Point(0, 1),
