@@ -92,7 +92,7 @@ public sealed partial class MainPage
         var archive = new MenuFlyoutItem { Text = chat.ArchiveLabel, Icon = new SymbolIcon(Symbol.Folder) };
         var move = new MenuFlyoutItem { Text = "Move to project…", Icon = new SymbolIcon(Symbol.MoveToFolder) };
         var delete = new MenuFlyoutItem { Text = "Delete chat", Icon = new SymbolIcon(Symbol.Delete) };
-        KronoDesign.MarkDestructive(delete);
+        KronoDesign.MarkDestructive(delete, flat: true);
         pin.Click += (_, _) => ToggleChatPin(chat);
         rename.Click += (_, _) => {
             menu.Hide();

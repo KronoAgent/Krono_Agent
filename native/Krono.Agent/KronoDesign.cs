@@ -415,7 +415,7 @@ public static class KronoDesign
         visual.StartAnimation("Translation", motion);
     }
 
-    internal static void MarkDestructive(Control control)
+    internal static void MarkDestructive(Control control, bool flat = false)
     {
         void Refresh()
         {
@@ -423,7 +423,7 @@ public static class KronoDesign
             if (control is Button button)
                 button.Template = (ControlTemplate)Application.Current.Resources["KronoPressTemplate"];
             else if (control is MenuFlyoutItem) {
-                control.BorderThickness = new Thickness(0, 0, 0, 4);
+                control.BorderThickness = flat ? new Thickness(0) : new Thickness(0, 0, 0, 4);
                 control.CornerRadius = new CornerRadius(8);
                 control.Resources["MenuFlyoutItemBackgroundPointerOver"] =
                     new SolidColorBrush(Windows.UI.Color.FromArgb(255, 193, 49, 65));
