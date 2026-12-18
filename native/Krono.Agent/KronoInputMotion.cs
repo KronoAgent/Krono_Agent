@@ -18,6 +18,20 @@ public sealed class HandSurface : Grid
     static extern nint SetCursor(nint cursor);
     static readonly nint Hand = LoadCursor(0, 32649);
 
+    internal static void AttachSidebar(UIElement sidebar)
+    {
+        sidebar.AddHandler(PointerMovedEvent, new PointerEventHandler((_, args) => {
+            if (Hand == 0 || args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse) return;
+            for (var target = args.OriginalSource as DependencyObject; target is not null && target != sidebar;
+                target = VisualTreeHelper.GetParent(target)) {
+                if (target is TextBox or RichEditBox or PasswordBox or ScrollBar or Thumb) return;
+                if (target is not (NavigationViewItem or ListViewItem or TreeViewItem or ButtonBase)) continue;
+                if (target is Control { IsEnabled: true }) SetCursor(Hand);
+                return;
+            }
+        }), true);
+    }
+
     public HandSurface()
     {
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);

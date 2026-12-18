@@ -56,6 +56,8 @@ public sealed partial class MainPage : Page
         PointerCanceled += (_, _) => outsideInputPointer = null;
         DismissedInputFocus.LostFocus += (_, _) => DismissedInputFocus.IsTabStop = false;
         BrowserNavigation.Icon = BrowserWorkspace.BrowserTabIcon();
+        HandSurface.AttachSidebar(Nav);
+        HandSurface.AttachSidebar(ContextScroll);
         UpdateButton.Icon = KronoDesign.NavigationIcon(Symbol.Download);
         UpdateButton.Icon.Foreground = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme);
         ActualThemeChanged += (_, _) => UpdateButton.Icon.Foreground = KronoDesign.ThemeBrush("KronoAccentForeground", ActualTheme); transcript = new ScrollViewer { Content = messages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight };
