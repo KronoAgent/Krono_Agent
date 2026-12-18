@@ -45,14 +45,16 @@ describe('OpenAI Responses transport', () => {
   })
   it('parses complete tool arguments and returns function outputs on the wire', async () => {
     create.mockResolvedValue(events([
-      { type: 'response.function_call_arguments.delta', delta: '{"path":' },
-      { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c1', name: 'read_file', arguments: '{"path":"test.txt"}' } },
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: 'fc1', call_id: 'c1', name: 'read_file', arguments: '' } },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc1', output_index: 0, delta: '{"path":' },
+      { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc1', call_id: 'c1', name: 'read_file', arguments: '{"path":"test.txt"}' } },
     ]))
     const provider = new OpenAIProvider(); await provider.configure({ apiKey: 'test-placeholder' })
     const chunks = []
     for await (const chunk of provider.createCompletion({ model: 'test-model', messages: [{ role: 'tool', toolCallId: 'previous', content: 'result' }] })) chunks.push(chunk)
-    expect(chunks).toHaveLength(1)
-    expect(chunks[0].toolCall?.arguments).toEqual({ path: 'test.txt' })
+    expect(chunks).toHaveLength(2)
+    expect(chunks[0]).toEqual({ type: 'tool_call_start', toolStart: { id: 'c1', name: 'read_file' } })
+    expect(chunks[1].toolCall?.arguments).toEqual({ path: 'test.txt' })
     expect(create.mock.calls[0][0].input[0]).toEqual({ type: 'function_call_output', call_id: 'previous', output: 'result' })
   })
   it('requests priority processing only for a supported model that explicitly opts in', async () => {
