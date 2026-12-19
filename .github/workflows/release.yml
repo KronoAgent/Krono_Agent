@@ -8,12 +8,12 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
       - run: npm ci
@@ -64,7 +64,7 @@ jobs:
           ./scripts/build-installer.ps1
           $installer = Get-Item release/Krono-Agent-Setup-x64.exe
           if ($installer.Length -gt 512MB) { throw 'Installer exceeds the updater download limit.' }
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             release/Krono-Agent-Setup-x64.exe
