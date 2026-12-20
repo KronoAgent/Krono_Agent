@@ -383,6 +383,9 @@ public sealed partial class MainPage
         readonly Dictionary<string, Action<RunCall>> refreshTools = new();
         readonly Dictionary<string, RunCall> entries = new();
         readonly Dictionary<string, TextBlock> openReasoning = new();
+        readonly HashSet<string> visibleActiveTools = new();
+        static readonly TimeSpan MinimumToolStatus = TimeSpan.FromMilliseconds(550);
+        bool thinkingRequested = true;
         readonly bool live;
         readonly string[] projectDirectories;
         readonly Func<string, FrameworkElement> renderNarration;
@@ -405,7 +408,13 @@ public sealed partial class MainPage
 
         internal void ShowThinking(bool show)
         {
-            show &= !entries.Values.Any(call => call.Reasoning is null && call.Narration is null && call.Succeeded is null && !call.Stopped);
+            thinkingRequested = show;
+            RefreshThinking();
+        }
+
+        void RefreshThinking()
+        {
+            var show = thinkingRequested && visibleActiveTools.Count == 0;
             if (spinner is not null) spinner.IsActive = show;
             waiting.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -432,6 +441,10 @@ public sealed partial class MainPage
             if (!live) waiting.Visibility = Visibility.Collapsed;
             var status = WorkCaption(Status(call));
             var shownAt = Stopwatch.GetTimestamp();
+            if (live && call.Succeeded is null && !call.Stopped) {
+                visibleActiveTools.Add(call.Id);
+                RefreshThinking();
+            }
             status.Margin = new Thickness(6, 0, 8, 0);
 
             var details = new StackPanel { Spacing = 6 };
@@ -441,18 +454,25 @@ public sealed partial class MainPage
             Button? copy = null;
             void RefreshTool(RunCall current) {
                 row.SetTitle(CallTitle(current));
-                if (live && current.Succeeded is not null && Stopwatch.GetElapsedTime(shownAt) < TimeSpan.FromMilliseconds(150))
+                if (visibleActiveTools.Contains(current.Id) && current.Succeeded is not null &&
+                    Stopwatch.GetElapsedTime(shownAt) < MinimumToolStatus)
                     _ = FinishStatus(current);
-                else status.Text = Status(current);
+                else UpdateStatus(current);
                 if (code is not null) code.Text = current.InputJson ?? (live && !current.Stopped && current.Succeeded is null
                     ? "Waiting for tool input…" : "No complete JSON input was received for this call.");
                 if (copy is not null) copy.IsEnabled = current.InputJson is not null;
             }
             async Task FinishStatus(RunCall current)
             {
-                var remaining = TimeSpan.FromMilliseconds(150) - Stopwatch.GetElapsedTime(shownAt);
+                var remaining = MinimumToolStatus - Stopwatch.GetElapsedTime(shownAt);
                 if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
-                if (entries[current.Id] == current) status.Text = Status(current);
+                if (entries[current.Id] == current) UpdateStatus(current);
+            }
+            void UpdateStatus(RunCall current)
+            {
+                status.Text = Status(current);
+                if ((current.Succeeded is not null || current.Stopped) && visibleActiveTools.Remove(current.Id))
+                    RefreshThinking();
             }
             refreshTools.Add(call.Id, RefreshTool);
             row.Expanding += (_, _) => {
@@ -466,12 +486,7 @@ public sealed partial class MainPage
                 KronoInputMotion.AttachFlatHover(copy);
                 KronoToolTips.Set(copy, "Copy JSON");
                 AutomationProperties.SetName(copy, "Copy JSON");
-                copy.Click += (_, _) => {
-                    if (entries[call.Id].InputJson is not { } input) return;
-                    var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                    data.SetText(input);
-                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
-                };
+                KronoDesign.WireCopy(copy, () => entries[call.Id].InputJson);
                 Grid.SetColumn(copy, 1);
                 header.Children.Add(copy);
                 details.Children.Add(header);

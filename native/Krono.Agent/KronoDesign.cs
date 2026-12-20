@@ -415,6 +415,23 @@ public static class KronoDesign
         visual.StartAnimation("Translation", motion);
     }
 
+    internal static void WireCopy(Button button, Func<string?> getText)
+    {
+        var original = button.Content;
+        int revision = 0;
+        button.Click += async (_, _) => {
+            if (getText() is not { } text) return;
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(text);
+            try { Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }
+            catch (Exception error) { App.RecordFault("Copy to clipboard", error); return; }
+            var copy = ++revision;
+            button.Content = new SymbolIcon(Symbol.Accept);
+            await Task.Delay(900);
+            if (copy == revision) button.Content = original;
+        };
+    }
+
     internal static void MarkDestructive(Control control, bool flat = false)
     {
         void Refresh()

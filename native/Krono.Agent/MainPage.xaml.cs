@@ -475,7 +475,7 @@ public sealed partial class MainPage : Page
             runCalls.Clear(); runChanges.Clear(); lineChanges.Clear();
             ClearAttachments();
             mode = "agent"; permissions = "ask"; if (modeSelector is not null) modeSelector.SelectedItem = mode; if (permissionSelector is not null) permissionSelector.SelectedItem = permissions;
-            activityChatId = null; RunActivity.IsOpen = false; Approval.Visibility = Visibility.Collapsed;
+            activityChatId = null; Approval.Visibility = Visibility.Collapsed;
             StopAgentSound();
             HideError();
             discoveredModels.Clear();
@@ -954,7 +954,7 @@ public sealed partial class MainPage : Page
             var dirs = workspace.ProjectDirectories(project);
             var memories = workspace.Query("SELECT content FROM memories WHERE deleted_at IS NULL AND (project_id IS NULL OR project_id=$p0)", project).Select(p => p["content"]!.ToString()).ToArray();
             runId = Guid.NewGuid().ToString();
-            activityChatId = runChat; RefreshComposerAction(); RunActivity.Title = "Agent running"; RunActivity.Message = workspace.Query("SELECT name FROM chats WHERE id=$p0", chatId).First()["name"]?.ToString(); RunActivity.IsClosable = false; UpdateActivityVisibility();
+            activityChatId = runChat; RefreshComposerAction(); UpdateActivityVisibility();
             ReloadChats();
             var history = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY id=$p1,created_at,rowid", chatId, messageId).Select(p => new { role = p["role"]!.ToString(), content = p["content"]!.ToString() }).ToArray();
             if (workspace.Setting("native.chatContext") == "Recent messages") history = history.TakeLast(20).ToArray();
@@ -971,7 +971,6 @@ public sealed partial class MainPage : Page
             var answerId = workspace.AddMessage(runChat, "assistant", answer, responseModel);
             assistantSaved = true;
             SaveRunSummary(answerId);
-            RunActivity.Title = "Response ready"; RunActivity.IsClosable = true; if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null; UpdateActivityVisibility();
             PlayAgentSound(AgentSound.Completion);
         } catch (Exception error) {
             if (generation == sessionGeneration) {
@@ -984,20 +983,15 @@ public sealed partial class MainPage : Page
                     Error(error);
                 }
                 if (!assistantSaved && runId is not null && runChat is not null) SaveStoppedRun(runChat, responseModel, failure);
-                RunActivity.Title = "Agent stopped";
-                RunActivity.IsClosable = true;
-                if (ReferenceEquals(Body.Content, chatView) && chatId == runChat) activityChatId = null;
-                UpdateActivityVisibility();
             }
         }
-        finally { if (generation == sessionGeneration) { streamTimer.Stop(); if (filesDirty) RefreshRunFiles(); EndLiveWork(); streaming = null; runId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.Visibility = Visibility.Collapsed; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
+        finally { if (generation == sessionGeneration) { streamTimer.Stop(); if (filesDirty) RefreshRunFiles(); EndLiveWork(); streaming = null; runId = null; activityChatId = null; RefreshComposerAction(); chatList.IsEnabled = true; Approval.Visibility = Visibility.Collapsed; approvalId = null; ClearApprovalDetails(); if (workspace.AccountId.Length > 0) { workspace.FlushSideTransfers(); LoadChat(); ReloadChats(); } } }
     }
     void WorkerEvent(string id, string type, JsonNode? data) {
         ReceiveAgentWorkspace(id, type, data);
         if (id != runId) return;
         if (type == "approval" && data is not null) DisplayApproval(data);
         if (type == "chunk" && data?["type"]?.ToString() == "text") { responseBuffer.Append(data["content"]?.ToString()); streamDirty = true; }
-        if (type == "chunk" && data?["type"]?.ToString() == "tool_call") RunActivity.Title = "Using " + data["toolCall"]?["name"];
     }
     void DisplayApproval(JsonNode data)
     {
@@ -1013,15 +1007,9 @@ public sealed partial class MainPage : Page
     void UpdateActivityVisibility()
     {
         var inActivityChat = activityChatId is not null && activityChatId == chatId && ReferenceEquals(Body.Content, chatView);
-        RunActivity.IsOpen = activityChatId is not null && !inActivityChat;
         var showApproval = approvalId is not null && inActivityChat;
         if (!showApproval) approvalDialog?.Hide();
         Approval.Visibility = showApproval ? Visibility.Visible : Visibility.Collapsed;
-    }
-    void ActivityClosed(InfoBar sender, InfoBarClosedEventArgs args) { if (runId is null && scheduledRun is null) activityChatId = null; }
-    void OpenActivityChat(object sender, RoutedEventArgs args) {
-        try { if (activityChatId is null) return; var id = activityChatId; games?.PauseForAgent(); OpenNormalChat(id); if (runId is null && scheduledRun is null) activityChatId = null; UpdateActivityVisibility(); }
-        catch (Exception error) { Error(error); }
     }
     async void Approve(object sender, RoutedEventArgs args) { try { await AnswerApproval(true); } catch (Exception error) { Error(error); } }
     async void Deny(object sender, RoutedEventArgs args) { try { await AnswerApproval(false); } catch (Exception error) { Error(error); } }

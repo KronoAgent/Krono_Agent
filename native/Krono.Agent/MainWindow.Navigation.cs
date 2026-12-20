@@ -158,6 +158,12 @@ public sealed partial class MainWindow
 
     nint HandleNavigationCommand(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
     {
+        const uint SystemCommand = 0x0112;
+        const uint MinimizeCommand = 0xF020;
+        if (message == SystemCommand && (wParam & 0xfff0) == MinimizeCommand) {
+            ShowWindow(window, 6); // SW_MINIMIZE activates the next top-level window.
+            return 0;
+        }
         if (message == 0x0024 && lParam != 0) {
             var result = DefSubclassProc(window, message, wParam, lParam);
             if (Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest) is { } display) {
@@ -180,6 +186,7 @@ public sealed partial class MainWindow
     [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(nint window, NavigationWindowProc callback, nuint id, nuint reference);
     [DllImport("comctl32.dll")] static extern bool RemoveWindowSubclass(nint window, NavigationWindowProc callback, nuint id);
     [DllImport("comctl32.dll")] static extern nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll")] static extern bool ShowWindow(nint window, int command);
 
     [StructLayout(LayoutKind.Sequential)]
     struct NativePoint { public int X, Y; }

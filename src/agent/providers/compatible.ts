@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import profiles from './catalog.json'
 import type { CompletionChunk, CompletionRequest, ConnectionTestResult, Model, ModelCapabilities, ProviderAdapter, ProviderConfig } from '../types'
 import { LocalContextOverflow } from '../context-window'
-import { OllamaContext } from './ollama-context'
+import { OllamaContext, ollamaFetch } from './ollama-context'
 
 export const COMPATIBLE_PROFILES = profiles
 export type CompatibleId = keyof typeof profiles
@@ -38,6 +38,7 @@ export class CompatibleProvider implements ProviderAdapter {
     if (!key && (profiles[this.id].requiresKey || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('This provider or remote endpoint requires an API key.')
     this.toolsEnabled = config.toolsEnabled === true
     this.client = new OpenAI({ apiKey: key || 'local', baseURL: url.href.replace(/\/$/, ''), maxRetries: 0, timeout: 120_000,
+      ...(this.id === 'ollama' ? { fetch: ollamaFetch } : {}),
       // Refuse redirects so credentials cannot follow an endpoint to another host.
       fetchOptions: { redirect: 'error' }, dangerouslyAllowBrowser: false })
   }

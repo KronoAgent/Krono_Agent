@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         AppWindow.SetIcon(iconPath);
-        tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath, RestoreFromTray, CheckUpdatesFromTray, ExitFromTray);
+        tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath, RestoreFromTray, ToggleTrayWindow, CheckUpdatesFromTray, ExitFromTray);
         maximizeOnRestore = startInTray && tray.IsAvailable;
         if (!maximizeOnRestore && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             presenter.Maximize();
@@ -64,6 +64,13 @@ public sealed partial class MainWindow : Window
         }
         maximizeOnRestore = false;
         Activate();
+    }
+
+    void ToggleTrayWindow()
+    {
+        if (AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
+            { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized }) HideToTray();
+        else RestoreFromTray();
     }
 
     internal bool TryStartInTray()

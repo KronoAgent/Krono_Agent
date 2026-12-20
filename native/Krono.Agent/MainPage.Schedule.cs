@@ -58,7 +58,7 @@ public sealed partial class MainPage
         var generation = sessionGeneration; var task = run.Task; scheduledRun = run; scheduleStopped = false;
         BeginRunSummary();
         RefreshComposerAction();
-        activityChatId = run.Chat; RunActivity.Title = "Scheduled task running"; RunActivity.Message = task.Name; RunActivity.IsClosable = false; UpdateActivityVisibility();
+        activityChatId = run.Chat; UpdateActivityVisibility();
         ReloadChats();
         responseBuffer.Clear(); streamDirty = false;
         AddLiveWork();
@@ -90,7 +90,6 @@ public sealed partial class MainPage
                     responseBuffer.Append(data["content"]?.ToString());
                     streamDirty = true;
                 }
-                if (type == "chunk" && data?["type"]?.ToString() == "tool_call") RunActivity.Title = "Scheduled task using " + data["toolCall"]?["name"];
             };
             var options = task.Chat is null ? null : workspace.GetChatOptions(run.Chat);
             var history = workspace.Query("SELECT role,content FROM messages WHERE chat_id=$p0 AND deleted_at IS NULL ORDER BY created_at,rowid", run.Chat)
@@ -108,13 +107,11 @@ public sealed partial class MainPage
                 SaveStoppedRun(run.Chat, task.Model, "Run cancelled.");
                 transcriptSaved = true;
                 workspace.FinishScheduledRun(run.Id, "cancelled");
-                RunActivity.Title = "Scheduled task stopped";
             }
             else {
                 SaveRunSummary(workspace.AddMessage(run.Chat, "assistant", FinalizeRunResponse(), task.Model));
                 transcriptSaved = true;
                 workspace.FinishScheduledRun(run.Id, "completed");
-                RunActivity.Title = "Scheduled result ready";
                 PlayAgentSound(AgentSound.Completion);
             }
         } catch (Exception error) {
@@ -125,13 +122,12 @@ public sealed partial class MainPage
             if (!transcriptSaved) SaveStoppedRun(run.Chat, task.Model, message);
             if (!cancelled) Error(error);
             workspace.FinishScheduledRun(run.Id, cancelled ? "cancelled" : "failed", cancelled ? null : message[..Math.Min(1000, message.Length)]);
-            RunActivity.Title = cancelled ? "Scheduled task stopped" : "Scheduled task failed";
         } finally {
             if (generation == sessionGeneration) {
                 streamTimer.Stop(); EndLiveWork(); streaming = null;
                 scheduledWorker?.Dispose(); scheduledWorker = null; scheduledRun = null;
                 RefreshComposerAction(); approvalId = null; Approval.Visibility = Visibility.Collapsed; ClearApprovalDetails();
-                RunActivity.IsClosable = true; UpdateActivityVisibility();
+                activityChatId = null; UpdateActivityVisibility();
                 if (ReferenceEquals(Body.Content, chatView)) { ReloadChats(); if (chatId == run.Chat) LoadChat(); }
                 if (ScheduleShowing) RefreshScheduleHistory();
             }

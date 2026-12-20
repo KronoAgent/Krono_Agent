@@ -106,11 +106,7 @@ public static partial class NativeMarkdown
             var copyLabel = alert ? "Copy callout" : "Copy code";
             AutomationProperties.SetName(copy, copyLabel);
             KronoToolTips.Set(copy, copyLabel);
-            copy.Click += (_, _) => {
-                var data = new DataPackage();
-                data.SetText((streamingBox is null ? code : streamingBox.Code) ?? BoxText((RichTextBlock)contents.Children[1]));
-                Clipboard.SetContent(data);
-            };
+            KronoDesign.WireCopy(copy, () => (streamingBox is null ? code : streamingBox.Code) ?? BoxText((RichTextBlock)contents.Children[1]));
             Grid.SetColumn(copy, 1);
             header.Children.Add(copy);
             contents.Children.Add(header);

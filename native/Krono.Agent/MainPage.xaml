@@ -188,11 +188,6 @@
     <ScrollViewer x:Name="ErrorNoticeScroll" MaxWidth="540" MaxHeight="240" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
         <StackPanel x:Name="ErrorNotices" Spacing="8"/>
     </ScrollViewer>
-    <InfoBar x:Name="RunActivity" IsOpen="False" IsClosable="False" IsIconVisible="False" Background="{ThemeResource KronoSurface}" BorderBrush="{ThemeResource KronoBorder}" Closed="ActivityClosed">
-        <InfoBar.ActionButton>
-            <Button Content="Open chat" VerticalAlignment="Center" Margin="0,-4,0,4" Click="OpenActivityChat"/>
-        </InfoBar.ActionButton>
-    </InfoBar>
     <StackPanel x:Name="SuccessNotices" MaxWidth="430" Spacing="8" IsHitTestVisible="False"/>
 </StackPanel>
 </Grid></Page>

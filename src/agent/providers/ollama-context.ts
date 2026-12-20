@@ -2,8 +2,18 @@ import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ReadableStream } from 'node:stream/web'
 import { z } from 'zod'
+import { Agent } from 'undici'
 import { LocalContextOverflow } from '../context-window'
 import type { CompletionChunk, CompletionRequest, Message, ToolCall } from '../types'
+
+// Runs already carry a deadline and a cancellation signal. Ollama may spend
+// several minutes processing the prompt without sending an intermediate frame.
+const ollamaDispatcher = new Agent().compose(dispatch => (options, handler) =>
+  dispatch({ ...options, bodyTimeout: 0, headersTimeout: 0 }, handler))
+export const ollamaFetch: typeof fetch = (input, init) => {
+  const options = { ...init, dispatcher: ollamaDispatcher }
+  return fetch(input, options)
+}
 
 export class OllamaContext {
   private readonly runs = new WeakMap<Message[], { size: number; limit: number }>()
@@ -83,7 +93,7 @@ export async function* completeWithOllamaContext(origin: string, request: Comple
   const timeout = AbortSignal.timeout(30 * 60 * 1000)
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout
   try {
-    const response = await fetch(origin + '/api/chat', {
+    const response = await ollamaFetch(origin + '/api/chat', {
       method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: request.model, messages, stream: true,

@@ -143,7 +143,6 @@ public sealed partial class MainPage
                 WHERE id=$p2 AND account_id=$p3 AND name=$p4 AND deleted_at IS NULL
                   AND NOT EXISTS(SELECT 1 FROM settings WHERE key=$p5)
                 """, title, Workspace.Now, id, workspace.AccountId, original, "native.manualChatTitle." + id) == 0) return;
-            if (activityChatId == id) RunActivity.Message = title;
             ReloadChats();
         } catch (OperationCanceledException) { }
         catch (Exception error) { App.RecordFault("Local conversation title", error); }
@@ -169,7 +168,6 @@ public sealed partial class MainPage
         workspace.Execute("UPDATE chats SET name=$p0,updated_at=$p1 WHERE id=$p2 AND account_id=$p3 AND deleted_at IS NULL",
             updated, Workspace.Now, id, workspace.AccountId);
         workspace.SetSetting("native.manualChatTitle." + id, "true");
-        if (activityChatId == id) RunActivity.Message = updated;
         ReloadChats();
     }
 

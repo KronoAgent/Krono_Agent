@@ -1481,13 +1481,19 @@ public static class PluginFixture {
                 throw 'Approval buttons do not share a vertical center'
             }
             Invoke '+ New chat' -ByName
-            Find 'Open chat' -ByName | Out-Null
+            if (FindOptional 'Open chat' -ByName) { throw 'A run banner was shown over another chat' }
             $allowName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Allow once')
             if ($script:window.FindFirst([Windows.Automation.TreeScope]::Descendants, $allowName)) {
                 throw 'An approval is visible in a different chat'
             }
             Start-Sleep -Milliseconds 5200
-            Invoke 'Open chat' -ByName
+            $working = Find 'Agent working' -ByName
+            $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+            while ($working -and $working.Current.ControlType -ne [Windows.Automation.ControlType]::ListItem) {
+                $working = $walker.GetParent($working)
+            }
+            if (!$working) { throw 'The working chat was not found in the sidebar' }
+            $working.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
             Find 'Allow once' -ByName | Out-Null
             Invoke 'Allow once' -ByName
             $deadline = (Get-Date).AddSeconds(3)
@@ -3337,12 +3343,11 @@ public static class PluginFixture {
     OpenGameTile 1
     Invoke 'GameCell0'
     Find 'Cell 1: X' -ByName | Out-Null
-    Find 'Agent running' -ByName | Out-Null
+    if (FindOptional 'Agent running' -ByName) { throw 'A run banner covered the game' }
     Invoke-RestMethod -Method Post ($Fixture + '/release-parent') | Out-Null
     $deadline = (Get-Date).AddSeconds(10)
     do { Start-Sleep -Milliseconds 200; $proof = Invoke-RestMethod ($Fixture + '/side-proof') } while ($proof.queued -gt 0 -and (Get-Date) -lt $deadline)
     if ($proof.queued -ne 0 -or $proof.transferred -ne 1) { throw 'Side transfer did not append after the safe boundary' }
-    Find 'Response ready' -ByName | Out-Null
     if ((Find 'GameStatus').Current.Name -like 'Paused*') {
         if (!(New-Object -ComObject WScript.Shell).AppActivate($script:process.Id)) { throw 'Could not reactivate the game window' }
         Invoke 'Pause / resume' -ByName
@@ -3351,7 +3356,7 @@ public static class PluginFixture {
     Invoke ('GameCell' + $ticCell)
     Find ('Cell ' + ($ticCell + 1) + ': X') -ByName | Out-Null
     Capture 'native-game-agent-ready.png'
-    Invoke 'Open chat' -ByName
+    SelectNav 'Chats'
     OpenSideChatFromMenu
     Invoke 'Keep as independent chat' -ByName
     $proof = Invoke-RestMethod ($Fixture + '/side-proof')
@@ -3859,8 +3864,12 @@ public static class PluginFixture {
     PressEnterOn 'ScheduleFirstRun'
     if (@((Invoke-RestMethod ($Fixture + '/schedule-proof')).runs).Count -ne 0) { throw 'Scheduled task ran before opting in' }
     Toggle 'ScheduleEnabled'
-    Find 'Scheduled result ready' -ByName | Out-Null
-    $scheduled = Invoke-RestMethod ($Fixture + '/schedule-proof')
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        $scheduled = Invoke-RestMethod ($Fixture + '/schedule-proof')
+        if ($scheduled.response -eq 'Native scheduled result.') { break }
+        Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $deadline)
     if ($scheduled.runs.Count -ne 1 -or $scheduled.runs[0].state -ne 'completed' -or $scheduled.response -ne 'Native scheduled result.') { throw 'Due scheduled task did not complete exactly once' }
     Find 'Open run conversation' -ByName | Out-Null
     Capture 'native-scheduled-task.png'

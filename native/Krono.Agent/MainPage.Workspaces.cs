@@ -634,16 +634,22 @@ public sealed partial class MainPage
         return string.Join('\n', lines.Select((line, index) => (index + 1).ToString().PadLeft(width) + "  " + line));
     }
 
+    static Button CopyAction(string label, Func<string?> getText)
+    {
+        var button = new Button { Content = new SymbolIcon(Symbol.Copy), Width = 28, Height = 28 };
+        KronoInputMotion.StyleButton(button);
+        AutomationProperties.SetName(button, label);
+        KronoToolTips.Set(button, label);
+        KronoDesign.WireCopy(button, getText);
+        return button;
+    }
+
     internal static Grid MessageActions(string text, long createdAt, string? model = null, bool user = false)
     {
         var actions = new Grid { ColumnSpacing = 6 };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actions.Children.Add(HistoryAction(user ? "Copy message" : "Copy response", new SymbolIcon(Symbol.Copy), () => {
-            var clipboard = new DataPackage();
-            clipboard.SetText(text);
-            Clipboard.SetContent(clipboard);
-        }));
+        actions.Children.Add(CopyAction(user ? "Copy message" : "Copy response", () => text));
         var time = MessageTimestamp(createdAt);
         Grid.SetColumn(time, 1);
         actions.Children.Add(time);

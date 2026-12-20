@@ -119,11 +119,7 @@ public sealed partial class MainPage
         AutomationProperties.SetAutomationId(label, "ErrorMessage");
         AutomationProperties.SetLiveSetting(label, AutomationLiveSetting.Assertive);
         content.Children.Add(label);
-        var copy = HistoryAction("Copy error", new SymbolIcon(Symbol.Copy), () => {
-            var clipboard = new DataPackage();
-            clipboard.SetText(fullText);
-            Clipboard.SetContent(clipboard);
-        });
+        var copy = CopyAction("Copy error", () => fullText);
         AutomationProperties.SetAutomationId(copy, "CopyError");
         header.Children.Add(copy);
         if (fullText.Length > previewLimit) {

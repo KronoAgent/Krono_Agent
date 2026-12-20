@@ -12,7 +12,7 @@ internal sealed class TrayIcon : IDisposable
     readonly nint window, icon;
     readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     readonly SubclassProc windowProc;
-    readonly Action open, quit;
+    readonly Action open, toggle, quit;
     readonly Func<Task<(string Message, bool Success)>> checkUpdates;
     readonly bool hooked;
     bool disposed, checkingUpdates;
@@ -20,10 +20,11 @@ internal sealed class TrayIcon : IDisposable
 
     public bool IsAvailable { get; private set; }
 
-    public TrayIcon(nint window, string iconPath, Action open, Func<Task<(string Message, bool Success)>> checkUpdates, Action quit)
+    public TrayIcon(nint window, string iconPath, Action open, Action toggle, Func<Task<(string Message, bool Success)>> checkUpdates, Action quit)
     {
         this.window = window;
         this.open = open;
+        this.toggle = toggle;
         this.checkUpdates = checkUpdates;
         this.quit = quit;
         windowProc = WindowProc;
@@ -59,6 +60,8 @@ internal sealed class TrayIcon : IDisposable
         if (message == NotifyMessage) {
             switch ((uint)lParam & 0xffff) {
                 case LeftButtonUp:
+                    toggle();
+                    return 0;
                 case KeySelect:
                     open();
                     return 0;
