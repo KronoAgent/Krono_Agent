@@ -632,10 +632,13 @@ public sealed partial class MainPage : Page
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
             AutomationProperties.SetAutomationId(map, "ConversationMapViewport");
             transcriptArea.Children.Add(map);
-            var end = HistoryAction("Scroll to bottom", new FontIcon { Glyph = "\uE74B", FontSize = 18 },
-                () => transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: false));
+            var end = new Button { Content = new FontIcon { Glyph = "\uE74B", FontSize = 18 } };
+            AutomationProperties.SetName(end, "Scroll to bottom");
+            KronoToolTips.Set(end, "Scroll to bottom");
+            end.Click += (_, _) => transcript.ChangeView(null, transcript.ScrollableHeight, null, disableAnimation: false);
             AutomationProperties.SetAutomationId(end, "ScrollToChatBottom");
             end.Style = (Style)Application.Current.Resources["KronoPrimaryButton"];
+            end.MinHeight = 36;
             end.Width = end.Height = 36;
             end.Padding = new Thickness(0);
             end.HorizontalAlignment = HorizontalAlignment.Right;
