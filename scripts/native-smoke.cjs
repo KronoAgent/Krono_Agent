@@ -332,6 +332,12 @@ const server = http.createServer((request, response) => {
         return
       }
       if (lastUser === 'Please fix calculator buttons') {
+        if (process.env.KRONO_SMOKE_SCOPE === 'stream-polish-ui') {
+          response.write('data: ' + JSON.stringify({ type: 'response.output_text.delta',
+            delta: 'The calculator buttons have been repaired.' }) + '\n\n')
+          complete(response, '')
+          return
+        }
         complete(response, 'The calculator buttons have been repaired.')
         return
       }

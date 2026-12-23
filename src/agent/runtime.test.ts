@@ -49,7 +49,7 @@ describe('agent execution boundaries', () => {
         [{ type: 'text', content: 'Checking the folder.' },
           { type: 'tool_call', toolCall: { id: 'list', name: 'list_files', arguments: { path: '.' } } },
           { type: 'tool_call', toolCall: { id: 'read', name: 'read_file', arguments: { path: 'input.txt' } } }],
-        [{ type: 'text', content: '[[FI' }, { type: 'text', content: 'NAL]]\n' }, { type: 'text', content: 'Finished.' }],
+        [{ type: 'text', content: '  [[fi' }, { type: 'text', content: 'nal]]\n' }, { type: 'text', content: 'Finished.' }],
       ])
       const runtime = new AgentRuntime()
       runtime.registerProvider(fake.adapter)

@@ -881,12 +881,14 @@ public sealed partial class MainPage : Page
             }
             AddCompletedWork(box, messageId, summary);
         }
-        var body = Markdown(visibleText, preview ?? messages, role == "user" ? 38 : 0);
-        if (role != "user") {
-            AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
-            KronoDesign.ColorAssistantMessage(body);
+        if (!string.IsNullOrEmpty(visibleText)) {
+            var body = Markdown(visibleText, preview ?? messages, role == "user" ? 38 : 0);
+            if (role != "user") {
+                AutomationProperties.SetAutomationId(body, "CompletedResponseBody");
+                KronoDesign.ColorAssistantMessage(body);
+            }
+            box.Children.Add(body);
         }
-        if (text.Length > 0 || role != "user") box.Children.Add(body);
         if (summary is not null && preview is null) AddChangeSummary(box, summary);
         if (role != "user") {
             box.Children.Add(MessageActions(visibleText, createdAt, responseModel));

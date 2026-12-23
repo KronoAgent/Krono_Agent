@@ -1389,10 +1389,13 @@ public static class PluginFixture {
             Invoke-RestMethod -Method Post ($Fixture + '/finish-activity-answer') | Out-Null
             $final = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
             if ($final.Trim() -ne 'Activity fixture completed.') { throw 'The final answer included work narration' }
+            Find 'CompletedFileChanges' | Out-Null
             TestStreamingLayout 'NATIVE_SCROLL_LAYOUT_PROOF'
             Invoke '+ New chat' -ByName
             SetValue 'Composer' 'Please fix calculator buttons'
             Invoke 'Send' -ByName
+            $unmarkedAnswer = (Find 'CompletedResponseBody').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($unmarkedAnswer.Trim() -ne 'The calculator buttons have been repaired.') { throw 'Unmarked terminal text was not saved as the answer' }
             Find 'Fix calculator buttons' -ByName | Out-Null
             Write-Output 'NATIVE_SMOKE_PASS: centered approval, live work collapse, clean final answer, stable Markdown streaming and separate scroll shortcut'
             return

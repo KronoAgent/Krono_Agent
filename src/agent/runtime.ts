@@ -164,7 +164,7 @@ export class AgentRuntime {
       let lineStart = true
       let markedFinal = false
       let skipMarkerNewline = false
-      const marker = '[[FINAL]]'
+      const finalMarkers = ['[[final]]', 'final answer:', 'final response:', '**final answer:**', '**final response:**', 'תשובה סופית:']
       let providerState: Record<string, unknown> | undefined
       if (config.mode !== 'chat') yield { type: 'thinking' }
       try {
@@ -187,12 +187,16 @@ export class AgentRuntime {
               }
               if (!content) break
               const canMark = config.mode !== 'chat' && chunk.textPhase !== 'commentary' && !markedFinal && lineStart
-              if (canMark && marker.startsWith(content) && content !== marker) {
+              const markerLine = canMark ? content.replace(/^[ \t]+/, '') : ''
+              const markerText = markerLine.toLowerCase()
+              if (canMark && finalMarkers.some(marker => marker.startsWith(markerText) && marker !== markerText)) {
                 prefix = content
                 break
               }
-              if (canMark && content.startsWith(marker) && /^(?:[\r\n]|$)/.test(content.slice(marker.length))) {
-                content = content.slice(marker.length)
+              const marker = canMark ? finalMarkers.find(marker =>
+                markerText.startsWith(marker) && /^(?:\s|$)/.test(markerText.slice(marker.length))) : undefined
+              if (marker) {
+                content = markerLine.slice(marker.length).replace(/^[ \t]+/, '')
                 markedFinal = true
                 skipMarkerNewline = true
                 if (content === '\r') content = ''

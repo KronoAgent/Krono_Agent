@@ -19,6 +19,7 @@ public sealed partial class MainPage
     WorkView? liveWork;
     KronoSection? liveWorkSection;
     bool liveAnswerStarted;
+    string? liveTextPhase;
     bool workAutoCollapsed;
     bool workScrollQueued;
     long WorkSeconds => workStarted == 0 ? 0 : (long)Stopwatch.GetElapsedTime(workStarted).TotalSeconds;
@@ -85,11 +86,12 @@ public sealed partial class MainPage
         liveWorkSection = new KronoSection("Work details", liveWork.LiveContent, liveDuration, compact: true, inline: true) { IsExpanded = true };
         AutomationProperties.SetAutomationId(liveWorkSection, "LiveWorkDetails");
         liveAnswerStarted = false;
+        liveTextPhase = null;
         workAutoCollapsed = false;
         liveTranscript.Children.Add(liveWorkSection);
         liveChanges = WorkCaption("");
         AutomationProperties.SetAutomationId(liveChanges, "LiveFileChanges");
-        liveTranscript.Children.Add(liveChanges);
+        liveTranscript.Children.Add(ChangeStatusCard(liveChanges));
         RefreshLiveChanges();
         if (!inTray) workClock.Start();
     }
@@ -119,12 +121,13 @@ public sealed partial class MainPage
     void BeginStreamingText(string? phase)
     {
         var final = phase == "final" || (phase is null && liveAnswerStarted);
-        if (final != liveAnswerStarted) {
+        if (final != liveAnswerStarted || (streaming is not null && !final && phase != liveTextPhase)) {
             SealRunNarration();
             SetLiveAnswerStarted(final);
         }
         liveWork?.ShowThinking(false);
         if (streaming is not null || liveTranscript is null || liveWork is null) return;
+        liveTextPhase = phase;
         streaming = new StreamingMarkdown(workspace.Setting("native.codePalette"), messages, final ? 0 : 32);
         var host = final ? liveTranscript : liveWork.LiveContent;
         host.Children.Insert(host.Children.Count - 1, streaming);
@@ -193,6 +196,11 @@ public sealed partial class MainPage
 
     string FinalizeRunResponse()
     {
+        // Providers without phase metadata may omit the final marker. When the
+        // run succeeds, the last unclassified text after the last tool is the reply.
+        if (!liveAnswerStarted && streaming is not null && liveTextPhase is null &&
+            !string.IsNullOrWhiteSpace(responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset)))
+            SetLiveAnswerStarted(true);
         if (!liveAnswerStarted) SealRunNarration();
         var result = SplitFinalReply(responseBuffer.ToString(narrationOffset, responseBuffer.Length - narrationOffset).Trim());
         if (result.Narration is { } narration)
@@ -256,11 +264,16 @@ public sealed partial class MainPage
     {
         var totals = summary.Totals ?? TotalLineChanges(summary.Changes.Select(CountLineChanges));
         if (summary.Changes.Length == 0) {
-            if (summary.Calls is { Length: > 0 }) box.Children.Add(ColoredCounts(ChangeCaption(0, totals), totals));
+            if (summary.Calls is not { Length: > 0 } && !totals.Partial) return;
+            var caption = ChangeCaption(0, totals);
+            var status = ChangeStatusCard(ColoredCounts(caption, totals));
+            AutomationProperties.SetAutomationId(status, "CompletedFileChanges");
+            box.Children.Add(status);
             return;
         }
         var contents = new StackPanel { Spacing = 4 };
         var section = new KronoSection(ChangeCaption(summary.Changes.Length, totals), contents);
+        AutomationProperties.SetAutomationId(section, "CompletedFileChanges");
         section.SetHeadingContent(label => PaintLineCounts(label, ChangeCaption(summary.Changes.Length, totals), totals));
         section.Expanding += (_, _) => {
             if (contents.Children.Count != 0) return;
@@ -279,6 +292,22 @@ public sealed partial class MainPage
             }
         };
         box.Children.Add(section);
+    }
+
+    static Border ChangeStatusCard(TextBlock label)
+    {
+        var card = new Border {
+            Child = label, Padding = new Thickness(12, 7, 12, 7),
+            CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1)
+        };
+        void Paint() {
+            card.Background = KronoDesign.ThemeBrush("KronoSurface", card.ActualTheme);
+            card.BorderBrush = KronoDesign.ThemeBrush("KronoBorder", card.ActualTheme);
+        }
+        card.Loaded += (_, _) => Paint();
+        card.ActualThemeChanged += (_, _) => Paint();
+        KronoInputMotion.RegisterPaletteRefresh(card, Paint);
+        return card;
     }
 
     static string ChangeCaption(int files, LineChanges count) => $"{(count.Partial ? "Tracked files" : "Changed files")} · {files}   {LineCaption(count)}";
